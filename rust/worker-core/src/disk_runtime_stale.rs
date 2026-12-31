@@ -12,13 +12,29 @@ use std::fs;
 use std::{io, path::Path};
 
 /// Trim the unused state of `cache` down to `cap` (everything unused when `pressure`).
-#[cfg(target_os = "linux")]
 pub(super) fn trim_unused(
     cache: &Path,
     guards: &Guards,
     cap: u64,
     pressure: bool,
     apply: bool,
+    report: &mut Report,
+) -> io::Result<()> {
+    trim_unused_with(cache, guards, cap, pressure, apply, false, &mut |_| {}, report)
+}
+
+/// As [`trim_unused`]; `identified` refuses a target without Cargo's own markers and
+/// `before_remove` runs just before an entry is rechecked and removed.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn trim_unused_with(
+    cache: &Path,
+    guards: &Guards,
+    cap: u64,
+    pressure: bool,
+    apply: bool,
+    _identified: bool,
+    before_remove: &mut dyn FnMut(&Path),
     report: &mut Report,
 ) -> io::Result<()> {
     use crate::shared_target::{candidates_older, policy_bins, UNUSED_AFTER};
@@ -68,6 +84,7 @@ pub(super) fn trim_unused(
         else {
             continue;
         };
+        before_remove(&candidate);
         if let Some(credit) = remove_cache_entry(&canonical, &candidate, size, apply, report) {
             bytes = bytes.saturating_sub(credit);
         }
@@ -76,12 +93,15 @@ pub(super) fn trim_unused(
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn trim_unused(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn trim_unused_with(
     _: &Path,
     _: &Guards,
     _: u64,
     _: bool,
     _: bool,
+    _: bool,
+    _: &mut dyn FnMut(&Path),
     _: &mut Report,
 ) -> io::Result<()> {
     Ok(())

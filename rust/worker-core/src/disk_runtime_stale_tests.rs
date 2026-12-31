@@ -177,3 +177,165 @@ fn a_real_build_survives_the_trim_of_old_state_beside_it() {
     assert!(target.join("debug/proof").is_file());
     assert!(report.freed_bytes >= 128, "{report:?}");
 }
+
+fn identified(cache: &Path) {
+    fs::write(
+        cache.join(".rustc_info.json"),
+        br#"{"rustc_fingerprint":1}"#,
+    )
+    .unwrap();
+}
+
+fn trim_checked(
+    cache: &Path,
+    identified: bool,
+    before: &mut dyn FnMut(&Path),
+    report: &mut Report,
+) -> io::Result<()> {
+    stale::trim_unused_with(
+        cache,
+        &Guards::default(),
+        0,
+        true,
+        true,
+        identified,
+        before,
+        report,
+    )
+}
+
+fn held_lease(tmp: &Path) -> fs::File {
+    let lease = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(tmp.join("cargo-target.plangraph-lock"))
+        .unwrap();
+    assert_eq!(flock(&lease, libc::LOCK_SH), 0);
+    lease
+}
+
+/// A build that touches an entry after the scan keeps it.
+#[test]
+fn an_entry_touched_after_the_scan_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cargo-target");
+    let entry = unit(&cache, "debug/incremental/crate-old", 10);
+    let mut report = Report::default();
+    trim_checked(
+        &cache,
+        false,
+        &mut |path| fs::write(path.join("object"), [1u8; 64]).unwrap(),
+        &mut report,
+    )
+    .unwrap();
+    assert!(entry.exists(), "{report:?}");
+}
+
+/// A process that takes an entry after the scan keeps it.
+#[test]
+fn an_entry_a_process_takes_after_the_scan_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cargo-target");
+    let entry = unit(&cache, "debug/incremental/crate-old", 10);
+    let mut child = None;
+    let mut report = Report::default();
+    trim_checked(
+        &cache,
+        false,
+        &mut |path| {
+            child = Some(
+                std::process::Command::new("sleep")
+                    .arg("60")
+                    .current_dir(path)
+                    .spawn()
+                    .unwrap(),
+            )
+        },
+        &mut report,
+    )
+    .unwrap();
+    let mut child = child.unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(entry.exists(), "{report:?}");
+}
+
+/// Under a lease another build holds, a policy binary has no lock to prove it free: it stays.
+#[test]
+fn under_a_held_lease_old_policy_binaries_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cargo-target");
+    let old = unit(&cache, "policy-bin/aaaa", 12);
+    let newer = unit(&cache, "policy-bin/bbbb", 9);
+    let _lease = held_lease(tmp.path());
+    let mut report = Report::default();
+    trim(&cache, false, &mut report);
+    assert!(old.exists() && newer.exists(), "{report:?}");
+}
+
+/// Under a held lease an entry with no lock file is unproven and says so; a lock below the
+/// second level counts.
+#[test]
+fn under_a_held_lease_the_lock_proof_reaches_deep_and_absence_is_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cargo-target");
+    let none = unit(&cache, "debug/build/crate-nolock", 10);
+    let deep = unit(&cache, "debug/incremental/crate-deep", 10);
+    fs::create_dir_all(deep.join("a/b")).unwrap();
+    fs::write(deep.join("a/b/s-3.lock"), b"").unwrap();
+    age(&deep, 10);
+    let _lease = held_lease(tmp.path());
+    let mut report = Report::default();
+    trim(&cache, false, &mut report);
+    assert!(none.exists(), "no lock, no proof");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("crate-nolock") && line.contains("no session lock")),
+        "{:?}",
+        report.skipped
+    );
+    assert!(!deep.exists(), "{:?}", report.skipped);
+}
+
+/// A folder that cannot be scanned ends the pass with a note, not with an error that hides
+/// the trim already done.
+#[test]
+fn a_scan_error_is_noted_and_does_not_fail_the_trim() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cargo-target");
+    unit(&cache, "debug/incremental/crate-old", 10);
+    let sealed = unit(&cache, "release/incremental/crate-sealed", 10);
+    let parent = cache.join("release/incremental");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0)).unwrap();
+    let mut report = Report::default();
+    let result = trim_checked(&cache, false, &mut |_| {}, &mut report);
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(report.alarm, "{report:?}");
+    assert!(sealed.exists());
+}
+
+/// A target the ordinary pass refuses as unidentified loses nothing here either.
+#[test]
+fn an_unidentified_target_is_refused_when_identification_is_required() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cargo-target");
+    let entry = unit(&cache, "debug/incremental/crate-old", 10);
+    let mut report = Report::default();
+    trim_checked(&cache, true, &mut |_| {}, &mut report).unwrap();
+    assert!(entry.exists());
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("not an identified Cargo target")),
+        "{:?}",
+        report.skipped
+    );
+    identified(&cache);
+    trim_checked(&cache, true, &mut |_| {}, &mut report).unwrap();
+    assert!(!entry.exists(), "{:?}", report.skipped);
+}
