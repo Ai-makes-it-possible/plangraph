@@ -1,0 +1,1 @@
+- Allow a corrected build pin after a bound standalone native writer disk refusal for either supported request filename. Record CPU pressure that blocks the retry and fence saved receiver refusals, including scrubbed-checkout diagnostics, before replay can reserve drives. Scrub credential assignments before publishing startup refusals.

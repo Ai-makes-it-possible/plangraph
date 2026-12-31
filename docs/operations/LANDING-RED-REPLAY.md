@@ -18,3 +18,6 @@ Reopening the controller state exposes both heads in their respective typed rece
 The controller page still publishes the original refusal. The fixture covers receipt
 persistence and publication. Queue decisions, job dispatch and verification of the
 reviewer's serving evidence belong to the controller and writer entry points.
+
+The replay fixture writes its votes in the legacy full form (no compact summary). The controller
+reads both forms, so the replay does not depend on which form a sender uses.
