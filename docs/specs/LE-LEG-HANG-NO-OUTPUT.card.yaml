@@ -1,0 +1,38 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-LEG-HANG-NO-OUTPUT:
+    outcome: "Implement and review startup supervision stops a silent leg and tries the next fixed leg, with bounded timing and per-leg receipts."
+    read_set:
+      - "rust/pg-spawnd/src/native_writer_host.rs"
+      - "rust/pg-spawnd/src/native_writer_flow.rs"
+      - "rust/pg-spawnd/src/native_writer_timing.rs"
+      - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
+      - "rust/worker-core/src/events/mod.rs"
+      - "src/plangraph/spawner/stall_probe.py"
+      - "rust/worker-core/src/events/opencode.rs"
+      - "rust/pg-spawnd/src/review_silence.rs"
+    write_set:
+      - "rust/pg-spawnd/src/native_writer_session.rs"
+      - "rust/pg-spawnd/src/native_writer_session/tests.rs"
+      - "docs-map.d/078e4dc2948127f0dfd2e150e67b1bcd37dcd1b652cfd1c9e5668c0dfad50759.map"
+      - "docs/native-writer-progress-admission.md"
+      - "capabilities.d/LE-LEG-HANG-NO-OUTPUT.toml"
+      - "changelog.d/LE-LEG-HANG-NO-OUTPUT.md"
+      - "rust/pg-spawnd/src/spawn.rs"
+      - "rust/pg-spawnd/src/launch.rs"
+      - "rust/pg-spawnd/src/launch_tests.rs"
+      - "rust/pg-spawnd/src/placement.rs"
+      - "rust/pg-spawnd/src/review_route.rs"
+      - "rust/worker-core/src/run/chain_record.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail -E 'kind(bin) & binary(=pg-spawnd) & test(=native_writer_host::session::tests::native_turn_creates_cargo_target_before_starting_codex)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail -E 'kind(bin) & binary(=pg-spawnd) & test(=launch::tests::startup_deadline_advances_the_same_card_once_per_leg)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 32000

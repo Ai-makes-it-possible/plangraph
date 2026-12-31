@@ -1,0 +1,9 @@
+- Native Keeper can grant spawner logins a run-bound claim, renewal and release right. The new setting defaults to off.
+- Keeper records the acquiring run in the claim event, requires an integer epoch for spawner renewal and release, and audits invalid lease requests.
+- The Rust spawner sends the acquiring run ID on lease requests for its native batches and recovers it from saved admissions after restart. Issuance can be disabled while the same batches continue to renew and return existing claims. A spawner login without a saved admission takes a new epoch through a fresh batch start.
+- Worker and l1 batch claims use the configured `pg` client. Separate authorized spawner logins can still journal completion.
+- Run-bound batch grants and renewals verify the run ID and epoch. The batch watcher keeps the admission while the same run and epoch are in review. Failed returns stay pending until live Keeper evidence confirms that the saved claim ended.
+- Enabling spawner claims for standalone writers and fleet sessions still requires those callers to send a run ID.
+- Keeper renewals return a run ID only for the stored and matched binding, and the single-claim contract lists the phase-worker role.
+- Keeper preserves legacy completion journaling. A run-bound holder can journal bare completions and review facts for other runs. Writer facts and reports with unknown fields require the bound run at the current epoch. Run-bound batch admissions verify the live run before publication, and batch returns require an acknowledgment for the item or live Keeper confirmation. Keeper reads retain compatibility fallback with a run ID in the environment.
+- The launch-owned batch watcher reconciles parked grants at the original epoch, attempts every verified return after a confirmed loss, and retains the admission until all original grants are accounted for.

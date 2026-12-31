@@ -44,6 +44,7 @@ The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environ
 
 ## Reuse
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.
+The [H8 batch proof projection](ONE-PIPELINE-BATCH-PAGE.md#internal-proof-projection) reads typed batch receipts and is exercised through Rust fixtures.
 
 ## Tests
 `throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises range and grouping, disk scales by computer, legend strokes and markers, gaps, empty data, chart previews, keyboard dismissal and downloaded files. UI-FLOW-SCALE bounds the lazy visit.

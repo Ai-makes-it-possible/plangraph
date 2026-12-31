@@ -79,6 +79,9 @@ pub struct Admission {
     /// Keys whose recorded epochs this launch acquired. Older receipts prove no ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_claimed: Option<BTreeSet<String>>,
+    /// The acquiring run must be sent on lease writes for these grants.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_bound: bool,
     /// Identifies retries of the same card and brief when the caller supplied no batch ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_launch: Option<String>,
@@ -95,6 +98,11 @@ impl Step for Admission {
 
     fn valid(&self, common: &Common) -> bool {
         nonblank(&self.claimant)
+            && (!self.run_bound
+                || self
+                    .launch_claimed
+                    .as_ref()
+                    .is_some_and(|keys| keys.len() == self.epochs.len()))
             && nonblank(&self.computer)
             && self
                 .branch
@@ -171,31 +179,6 @@ pub struct Landing {
 pub struct LandingQueue {
     #[serde(flatten)]
     pub landing: Landing,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Install {
-    pub entries: Vec<Activation>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Activation {
-    pub computer: String,
-    pub contains_merge_commit: bool,
-    pub activation: String,
-    pub revision: String,
-    pub acceptance_digest: String,
-    pub answers: BTreeMap<String, GoalAnswer>,
-    pub watch_start: DateTime<Utc>,
-    pub watch_end: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalAnswer {
-    Passed,
-    Failed,
-    Unclear,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -401,6 +384,7 @@ fn write_receipt<T: Step>(
         Duration::ZERO
     };
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
+    check()?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
     let compact = receipt.detail.items_digest().is_some();
     let sync = || -> io::Result<()> {
@@ -466,6 +450,10 @@ fn write_receipt<T: Step>(
         sync()
     }
 }
+
+#[path = "chain_record_publication.rs"]
+mod publication;
+pub use publication::{write_install_checked, Activation, GoalAnswer, Install};
 
 #[path = "chain_record_transport.rs"]
 mod transport;

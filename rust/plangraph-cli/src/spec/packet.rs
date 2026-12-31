@@ -10,7 +10,7 @@ use saphyr::{LoadableYamlNode, Yaml};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-pub(super) struct Verified<'a> {
+pub(crate) struct Verified<'a> {
     pub(super) key: String,
     pub(super) base: &'a str,
     pub(super) digests: Value,
@@ -19,7 +19,7 @@ pub(super) struct Verified<'a> {
 }
 
 /// Validate identity, hashes, row links, and dispatch declarations over the supplied bytes.
-pub(super) fn validate<'a>(
+pub(crate) fn validate<'a>(
     id: &str,
     project: Option<&str>,
     spec: &'a str,

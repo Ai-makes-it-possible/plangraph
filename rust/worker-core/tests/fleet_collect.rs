@@ -1,11 +1,14 @@
 use pg_worker_core::{
     admission::{self, RunClass},
-    fleet_collect::{self, Observation, Readiness},
+    fleet_collect::{self, Readiness},
     fleet_series::{self, Sample, HISTORY_SAMPLES},
-    host_probe::HostProbe,
     hosts::HostRegistry,
 };
 use serde_json::json;
+
+#[path = "fleet_collect/fixtures.rs"]
+mod fixtures;
+use fixtures::observed;
 
 /// A Linux writer host entry for a local command or a simulated peer.
 fn writer_host(state: &std::path::Path, id: &str, transport: &str) -> serde_json::Value {
@@ -13,37 +16,6 @@ fn writer_host(state: &std::path::Path, id: &str, transport: &str) -> serde_json
         "state_dir":state,"warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
         "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
         "session_mb":4096,"repos":{}})
-}
-
-/// A probe reply with the previous real counter observation already projected.
-fn observed(host: &str, at: u64) -> Observation {
-    Observation {
-        probe: HostProbe {
-            host_id: host.into(),
-            os: "linux".into(),
-            mem_total_mb: 32000,
-            mem_available_mb: 16000,
-            swap_total_mb: 4000,
-            swap_free_mb: 3000,
-            cpus: 8,
-            load1: Some(2.0),
-            load5: Some(3.0),
-            load15: None,
-            psi_mem_avg10: Some(0.2),
-            psi_cpu_avg10: Some(0.4),
-            swap_in_pages: Some(100),
-            ts_ms: at * 1000,
-        },
-        swap_in_pages_per_s: Some(0.5),
-        disk_pct: Some(30.0),
-        runs: 1,
-        ready: 1,
-        running_writers: Some(1),
-        writer_inventory_error: None,
-        sessions: ["example-session".to_owned()].into(),
-        oom_kill: Some(2),
-        top_rss: vec![],
-    }
 }
 
 /// One collector pass publishes both projections from one reading and uses the history bound.
@@ -274,11 +246,11 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
         )
         .unwrap();
     }
-    fs::write(
-        home.path().join("peer.json"),
-        serde_json::to_vec(&observed("heather", at)).unwrap(),
-    )
-    .unwrap();
+    let legacy_peer = serde_json::to_value(observed("heather", at)).unwrap();
+    let mut peer_with_disk = legacy_peer.clone();
+    peer_with_disk["state_disk_free_bytes"] = json!(125_u64 << 30);
+    let peer_path = home.path().join("peer.json");
+    fs::write(&peer_path, peer_with_disk.to_string()).unwrap();
     pg_worker_core::executable_test_support::write_executable(
         bin.join("ssh"),
         r#"#!/bin/sh
@@ -328,7 +300,7 @@ esac
     assert_eq!(lines[0]["ready"], 1);
     assert_eq!(lines[0]["running_writers"], 1);
     assert_eq!(lines[0]["readiness_at"], checked_at.timestamp());
-    let local: Observation =
+    let local: fleet_collect::Observation =
         serde_json::from_slice(&fs::read(state.join("fleet/local.json")).unwrap()).unwrap();
     assert_eq!((local.runs, local.ready), (1, 1));
     assert_eq!(local.running_writers, Some(1));
@@ -351,6 +323,7 @@ esac
         request["hosts"][1]["work_free_bytes"],
         serde_json::Value::Null
     );
+    fixtures::assert_disk_observations(&state, &request, &local);
     let choice = admission::decide(&serde_json::from_value(request).unwrap()).unwrap();
     assert!(
         choice.refusals.iter().any(|r| r.host == "heather"
@@ -385,6 +358,33 @@ esac
     let refusal = peer["readiness_refusal"].as_str().unwrap();
     assert!(refusal.contains("doctor: failed"), "{refusal}");
 
+    fs::write(
+        ready_dir.join("heather.json"),
+        report("heather", true, json!([])).to_string(),
+    )
+    .unwrap();
+    let peer_reading = || {
+        let reply = sample();
+        assert!(reply.status.success(), "{reply:?}");
+        let request: serde_json::Value = serde_json::from_slice(
+            &fs::read(state.join("placement-shadow/implement.json")).unwrap(),
+        )
+        .unwrap();
+        request["hosts"][1].clone()
+    };
+    let healthy = peer_reading();
+    assert_eq!(healthy["state_disk_free_bytes"], 125_u64 << 30);
+    assert_eq!(healthy["work_free_bytes"], 300_u64 << 30);
+    assert_eq!(healthy["cargo_free_bytes"], 200_u64 << 30);
+    assert_eq!(healthy["mem_available_mb"], 16000);
+    assert_eq!(healthy["load1"], 2.0);
+    assert_eq!(healthy["running_writers"], 1);
+    fs::write(&peer_path, legacy_peer.to_string()).unwrap();
+    let legacy = peer_reading();
+    assert!(legacy["state_disk_free_bytes"].is_null());
+    assert_eq!(legacy["work_free_bytes"], healthy["work_free_bytes"]);
+    assert_eq!(legacy["mem_available_mb"], healthy["mem_available_mb"]);
+    fixtures::assert_peer_diagnostics(&peer_path, &legacy_peer, peer_reading);
     // A local publication failure still writes the outage and is visible to systemd.
     registry["hosts"].as_array_mut().unwrap().truncate(1);
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();

@@ -22,6 +22,7 @@ mod launch_text;
 pub(crate) mod live;
 pub(crate) mod no_progress;
 pub(crate) mod notices;
+mod picks;
 pub(crate) mod places;
 pub(crate) mod pool;
 pub(crate) mod quota;

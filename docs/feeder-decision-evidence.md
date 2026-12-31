@@ -8,6 +8,10 @@ publishes an atomic 30-minute observation, including a reason code for a failed
 evaluation. Readback makes no Keeper writes and publishes no scheduled
 observation.
 
+An unreadable or invalid [trial pick](writer-feeder.md#trial-picks) sets
+`pick_state_error` in the scheduled sample. Oversight reports it in
+`pick_store_faults` even when the same tick also has an ordinary source failure.
+
 The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compares
 these observations with the writers that run. A feeder writer whose status file is
 on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running
@@ -39,6 +43,12 @@ failures in the refusal. Full hosts and hosts with unknown writer occupancy
 have no open writer places. The refusal reports missing occupancy evidence,
 including the invalid record when the collector can identify it. Stale or
 unreachable load readings supply no load or rank.
+The report includes `observation_error` when the collector could not use a
+sample and `state_disk_free_bytes` when it measured the state filesystem and
+readiness passed. State and build headroom expire with the original readiness
+timestamp, even while CPU and memory readings are still current. Work and build
+headroom use the host-ready report for their respective mounts. These observation
+fields may be absent from older evidence.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.
@@ -144,3 +154,5 @@ rules for stale runs and unlisted hosts are in [flow watchdog](flow-watchdog.md)
 Ordered writer decisions include `writer_selection` on the tick, its starts
 and the recorded shadow. See the [model order](writer-feeder.md#writer-model-order)
 for the fields and skip reasons.
+
+The [placement readiness check](feeder-placement-readiness-expiry.md) uses the time of evaluation to decide whether a host sample is still valid.

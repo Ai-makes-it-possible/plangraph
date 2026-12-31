@@ -1,0 +1,31 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL:
+    outcome: "A stored record refused by secret screening blocks only its own key in recall and sync."
+    read_set:
+      - "rust/og-memory/src/http_failure_tests.rs"
+      - "rust/og-memory/src/io.rs"
+      - "rust/og-memory/src/readback.rs"
+      - "docs/og-memory-gq-mapping.md"
+      - "rust/og-memory/src/lib.rs"
+      - "rust/og-memory/src/local_copy.rs"
+      - "rust/og-memory/src/writer_privacy.rs"
+    write_set:
+      - "rust/og-memory/src/http_recall.rs"
+      - "rust/og-memory/src/http_unfinished_tests.rs"
+      - "docs/og-memory-contract.md"
+      - "capabilities.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.toml"
+      - "changelog.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.md"
+      - "rust/og-memory/src/local_copy_tests.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p og-memory --no-tests=fail -E 'kind(lib) & binary(=og_memory) & test(=http::unfinished_tests::an_unreadable_state_or_row_is_named_and_left_as_it_is)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p og-memory --no-tests=fail -E 'kind(lib) & binary(=og_memory) & test(=local_copy::tests::local_copy_uses_the_same_key_only_quarantine)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

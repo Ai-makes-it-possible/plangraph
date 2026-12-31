@@ -32,12 +32,13 @@ const PASS_INTERVAL: Duration = Duration::from_secs(30);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const RELEASE_REFUSED: &str = "replan_keeper_release_refused: ";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Tool {
     Spawner,
     Gh,
     Keeper,
-    KeeperRelease(u64),
+    KeeperLiveClaim,
+    KeeperRelease(u64, Option<String>),
     Bus,
 }
 
@@ -79,8 +80,22 @@ impl Exec for SystemExec<'_> {
                 run_command(cmd, COMMAND_TIMEOUT)?
             }
             Tool::Keeper => run_command(module("plangraph.keeper.cli"), COMMAND_TIMEOUT)?,
-            Tool::KeeperRelease(epoch) => {
-                let mut command = module("plangraph.keeper.cli");
+            Tool::KeeperLiveClaim => {
+                let tools = std::env::var_os("PATH").unwrap_or_default();
+                return pg_spawnd::lane_keeper::live_claim(&args[0], tools, None)
+                    .map(|item| item.to_string())
+                    .map_err(parameter);
+            }
+            Tool::KeeperRelease(epoch, ref run_id) => {
+                let mut command = if let Some(run_id) = run_id {
+                    let mut command = pg_spawnd::lane_keeper::lease_cli(run_id);
+                    command.args(args);
+                    command
+                } else {
+                    let mut command = module("plangraph.keeper.cli");
+                    command.env_remove("PG_CLAIM_RUN_ID");
+                    command
+                };
                 // The CLI otherwise resolves the current epoch through Keeper before writing.
                 command.env("PG_EPOCH", epoch.to_string());
                 let (code, stdout, stderr) = run_command(command, COMMAND_TIMEOUT)?;
@@ -120,6 +135,31 @@ impl CommandPorts<'_> {
                 .run(Tool::Keeper, &strings(&["--json", "show", key]))?,
             "keeper",
         )
+    }
+
+    /// Confirm that the live item no longer carries the original holder's saved epoch.
+    fn refused_return_settled(&self, key: &str, epoch: u64, holder: Option<&str>) -> bool {
+        let Ok(item) = self.exec.run(Tool::KeeperLiveClaim, &[key.into()]) else {
+            return false;
+        };
+        let Ok(item) = parse(&item, "keeper_claim") else {
+            return false;
+        };
+        let (Some(current), Some(state)) = (item["epoch"].as_u64(), item["state"].as_str()) else {
+            return false;
+        };
+        if item["key"] != key || current < epoch {
+            return false;
+        }
+        current > epoch
+            || matches!(state, "done" | "cancelled")
+            || match item.get("claimed_by") {
+                Some(Value::String(current)) if !current.is_empty() => {
+                    holder.is_some_and(|saved| current != saved)
+                }
+                Some(Value::Null | Value::String(_)) => !matches!(state, "claimed" | "in_review"),
+                _ => false,
+            }
     }
 }
 
@@ -257,9 +297,17 @@ impl Ports for CommandPorts<'_> {
             .map(|_| ())
     }
 
-    fn release_claim(&self, item: &str, epoch: u64) -> Result<(), ToolError> {
+    /// Return the saved claim or verify that Keeper has already moved on.
+    fn release_claim(
+        &self,
+        item: &str,
+        epoch: u64,
+        run_id: Option<&str>,
+        holder: Option<&str>,
+    ) -> Result<(), ToolError> {
         let args = strings(&["--json", "release", "--", item]);
-        match self.exec.run(Tool::KeeperRelease(epoch), &args) {
+        let tool = Tool::KeeperRelease(epoch, run_id.map(str::to_owned));
+        match self.exec.run(tool, &args) {
             Ok(out) if parse(&out, "keeper_release")?["key"] == item => Ok(()),
             Ok(_) => Err(parameter(
                 "replan_keeper_release_unacknowledged: wrong item",
@@ -271,7 +319,15 @@ impl Ports for CommandPorts<'_> {
                         .strip_prefix(&format!("epoch_stale: epoch {epoch} != current "))
                         .and_then(|current| current.parse::<u64>().ok())
                         .is_some_and(|current| current > epoch)
-                        || detail == format!("bad_state: {item} is open, not claimed")
+                        || match run_id {
+                            None => detail == format!("bad_state: {item} is open, not claimed"),
+                            Some(_) => {
+                                matches!(
+                                    detail.split_once(": ").map(|(code, _)| code),
+                                    Some("forbidden" | "locked" | "bad_state")
+                                ) && self.refused_return_settled(item, epoch, holder)
+                            }
+                        }
                 }) =>
             {
                 Ok(())

@@ -3,6 +3,9 @@
 #![cfg(unix)]
 #[path = "common/binary.rs"]
 mod binary;
+#[cfg(target_os = "linux")]
+#[path = "common/keeper_cli.rs"]
+mod keeper_cli_fixture;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 use test_python::cargo_manifest;

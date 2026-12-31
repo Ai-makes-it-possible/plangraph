@@ -624,8 +624,11 @@ for the restarted invocation. Verify that record before comparing scan counts.
 For landing-train job list reuse, see the [GitHub answer store](land-queue.md#state).
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
-Its apply waits out a refresh of the merge index, see
-[scheduled close during a refresh](keeper/merged-close.md#scheduled-close-during-a-refresh).
+Its apply waits out [a merge index refresh](keeper/merged-close.md#scheduled-close-during-a-refresh)
+and records [installation watch](keeper/merged-close.md#installation-watches)
+evidence on the controller. The watch stays pending until the authoritative
+Stage 2d landing result, revision-pinned deployment scope and controller-owned
+receipt transport are available.
 After a history rewrite, see
 [commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
 It warms the range, selects candidates and prepares their Git evidence on a
@@ -908,6 +911,9 @@ nothing and an item that is no longer claimed:
 
 ## Decision row read for feeder live starts
 
+The feeder trial reads the item's card risk tags through authenticated
+`GET /v1/show?fmt=json&pick_card=1&key=PROJECT:ITEM`.
+
 `plangraph feed decision-row D-<number>` prints one active decision cell or the
 reason it cannot grant a start. It reads the explicit log or the
 [configured decision source](decision-record.md). A missing, ambiguous, withdrawn
@@ -940,7 +946,10 @@ let the operating system allocate a fixture port without a handoff race.
 
 ## Claim heartbeat
 
-Batch claims and batch renewal use an l1 or worker Keeper login. Release requires the current claimant or a router and the current epoch.
+Batch claims and renewals accept l1 or worker logins. Keeper can also issue grants to a spawner for a run when issuance is enabled. The native batch watcher renews and returns its own grants using the acquiring run and epoch from the saved admission. The current claimant or a router may return the current epoch under the normal Keeper checks.
+Set `PG_CLAIM_RUN_ID` to the acquiring run ID for an explicit [run-bound spawner lease request](contract/keeper-contract-v1-routes.md). The native client and `plangraph keeper --as ROLE` forward it on lease writes.
+Lease writes carrying the run ID require the native client. Reads can still use the compatibility client when the configured Python lacks a compatible shared library.
+The native batch watcher keeps the admission while the saved run and epoch are in review.
 
 `plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
 `PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run

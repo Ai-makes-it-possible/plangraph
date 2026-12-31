@@ -112,6 +112,20 @@ pin their absence and missing roles (plus permanent disables for declarations).
 
 ## Route shadow comparison
 
+For a terminal run, the spawner uses the last launched attempt with an
+outcome, then the saved `chosen_leg`. It matches `launching_leg` to the plan
+only when the run also records a job ID and a positive child PID. A routed
+run without a recorded leg reports `unwitnessed`. The requested model comes
+from the leg's `model`, then the run's `requested_model`, then its `model`.
+Names longer than 512 characters are omitted so Keeper can accept the row.
+
+For native Codex runs, a stop counts as `cancelled` and exit 11 means
+`usage_limit`. Exit 3 means `check_fail` unless admission was refused
+(`contract_defect`). Exit 4 means `outage` outside a batch. For a failed
+batch step, the saved reason can identify a busy check, a failed check or
+a rejected push. A blocked diff counts as `needs_input` and a deferred or
+failed push as `merge_refused`.
+
 Run `plangraph route-shadow --since YYYY-MM-DD` for a tab-separated report, or
 add `--json` for the same rows and coverage counts in JSON. The date starts at
 midnight UTC. Set `PG_URL` and provide an unscoped Keeper reader token via

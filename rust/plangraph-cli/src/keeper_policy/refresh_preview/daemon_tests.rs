@@ -388,3 +388,5 @@ include!("daemon_tests/messages_wait.rs");
 include!("daemon_tests/feeder_backoff.rs");
 include!("daemon_tests/moved.rs");
 include!("daemon_tests/signals.rs");
+#[path = "daemon_tests/install_watch.rs"]
+mod install_watch;

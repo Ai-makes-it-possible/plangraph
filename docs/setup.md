@@ -27,6 +27,9 @@ the resource settings. It exits with the admission reason when placement is
 refused. The command reads the hand-writer roots from the environment or
 `$HOME/.config/plangraph/hand-writer-reaper.env`, the same file as the installed
 units, even when `XDG_CONFIG_HOME` is set.
+Use [the work places setup component](setup-components.md#work-places) to
+write that file's hand-writer root, cleaner roots, and shared Cargo target
+from the site's directory choices.
 If the settings file is unreadable or malformed, the command reports the error
 before emitting Cargo settings.
 
