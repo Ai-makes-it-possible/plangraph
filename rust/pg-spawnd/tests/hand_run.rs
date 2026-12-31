@@ -66,8 +66,59 @@ impl Fixture {
 }
 
 #[test]
-fn writer_refuses_missing_empty_or_checkout_local_target_before_spawn() {
-    let fixture = Fixture::new();
+fn hand_started_writer_clone_reuses_its_leased_cargo_target() {
+    let fixture = detached_fixture();
+    let writer = fixture.executable(
+        "codex",
+        r#"
+test "$CARGO_TARGET_DIR" = "$CARGO_BUILD_BUILD_DIR" || exit 2
+test "$CARGO_TARGET_DIR" != "$PLANGRAPH_CARGO_TARGET_DIR" || exit 3
+printf '%s' "$CARGO_TARGET_DIR" > "$HOME/target-path"
+if [ "$1" = resume ]; then
+    test -f "$CARGO_TARGET_DIR/warm"
+else
+    printf warm > "$CARGO_TARGET_DIR/warm"
+fi"#,
+    );
+    let output = fixture
+        .command(Some(&fixture.target))
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
+        .arg("--")
+        .arg(&writer)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let path = fixture.root.path().join("target-path");
+    let first = fs::read_to_string(&path).unwrap();
+    let target = Path::new(&first);
+    assert_eq!(
+        target.parent(),
+        Some(fixture.target.with_file_name("cargo-target-pool").as_path())
+    );
+    assert!(!pg_worker_core::cargo_pool::lease_file_path(target)
+        .unwrap()
+        .exists());
+    let output = fixture
+        .command(Some(&fixture.target))
+        .args(["--unit", "writer-fixture", "--result", "result", "--"])
+        .arg(&writer)
+        .arg("resume")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(path).unwrap(), first);
+    assert!(fs::read_to_string(fixture.checkout.join("result"))
+        .unwrap()
+        .contains("rc=0"));
+}
+
+#[test]
+fn foreground_writer_refuses_missing_empty_or_checkout_local_target_before_spawn() {
+    let fixture = detached_fixture();
     let marker = fixture.root.path().join("spawned");
     let writer = fixture.executable(
         "codex",
@@ -81,25 +132,46 @@ fn writer_refuses_missing_empty_or_checkout_local_target_before_spawn() {
             .arg(&writer)
             .output()
             .unwrap();
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("CARGO_TARGET_DIR"));
-        assert!(!marker.exists());
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("CARGO_TARGET_DIR") || stderr.contains("explicit shared target"),
+            "{stderr}"
+        );
+        assert!(!marker.exists(), "the writer must not start");
     }
+    // The same writer starts once the shared target is named, and runs on a leased slot of its pool.
     let output = fixture
         .command(Some(&fixture.target))
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
         .arg("--")
         .arg(&writer)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{output:?}");
+    let ran = fs::read_to_string(&marker).expect("the child wrote its spawn marker");
     assert_eq!(
-        fs::read_to_string(marker).unwrap(),
-        fixture.target.display().to_string()
+        Path::new(&ran).parent(),
+        Some(fixture.target.with_file_name("cargo-target-pool").as_path())
     );
+}
+
+#[test]
+fn detached_writer_refuses_bad_targets_before_systemd_starts() {
+    let fixture = detached_fixture();
+    let writer = fixture.executable("codex", "exit 0");
+    let local = fixture.checkout.join("rust/target");
+    for value in [Some(Path::new("")), Some(local.as_path()), None] {
+        let output = fixture
+            .command(value)
+            .args(["--unit", "writer-fixture", "--result", "result", "--"])
+            .arg(&writer)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("CARGO_TARGET_DIR"));
+        assert!(!fixture.root.path().join("spawned").exists());
+    }
 }
 
 fn detached_fixture() -> Fixture {
@@ -119,7 +191,9 @@ fn detached_fixture() -> Fixture {
             shift
         done
         shift
-        exec "$@"
+        # Type=exec acknowledges the executable start, independently of its exit status.
+        "$@"
+        exit 0
     "#,
     );
     fixture

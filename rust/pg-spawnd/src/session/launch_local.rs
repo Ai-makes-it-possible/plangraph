@@ -241,8 +241,27 @@ pub(super) fn local(
         return Ok(0);
     }
     // Resolved before the durable "starting" row and the registration: a bad setting must fail the launch cleanly.
-    let (mut target_env, pin) = match cargo_env::launch_env(&paths.home, &std::env::current_dir()?)
-    {
+    let cargo = || {
+        if matches!(
+            args.role.rsplit('-').next(),
+            Some("writer" | "implement" | "fix")
+        ) && cargo_env::writer_checkout(Path::new(&args.cwd))
+        {
+            let predecessor = args
+                .respawn
+                .then(|| request.spec["run_id"].as_str())
+                .flatten();
+            cargo_env::writer_slot(Path::new(&args.cwd), predecessor)
+                .map(|slot| (vec![], None, Some(slot)))
+        } else {
+            cargo_env::launch_env(
+                &paths.home,
+                &std::env::current_dir().map_err(|e| e.to_string())?,
+            )
+            .map(|(env, pin)| (env, pin, None))
+        }
+    };
+    let (mut target_env, pin, mut writer_slot) = match cargo() {
         Ok(env) => env,
         Err(error) => {
             log("refused", None);
@@ -278,7 +297,8 @@ pub(super) fn local(
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
     }
-    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted)?;
+    let repo = writer_slot.as_ref().map(|slot| slot.checkout());
+    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted, repo)?;
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;
@@ -294,6 +314,16 @@ pub(super) fn local(
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
         .env_remove("FLEET_DEFER_RECORD");
+    let slot_ready = writer_slot.as_mut().map_or(Ok(()), |slot| {
+        slot.configure(&mut command)?;
+        cargo_env::supervise(slot, lifecycle.id())
+    });
+    if slot_ready.is_err() {
+        lifecycle.finish("failed", 127, Some("launch_unavailable"))?;
+        log("failed", Some(&name));
+        eprintln!("fleet-launch: launch executable unavailable");
+        return Ok(2);
+    }
     let (output, peers, launched_ms) =
         match ready::run(request, paths, command, seq, &reserved, launched_ms) {
             Ok(result) => result,
@@ -343,6 +373,11 @@ pub(super) fn local(
                 }
                 lifecycle.save("background_job_id", json!(job))?;
                 lifecycle.save("background_stop_acknowledged", json!(stopped))?;
+                if !stopped {
+                    // The writer may still run: the record keeps it as a survivor, so the Cargo
+                    // lease is held until recovery proves it ended.
+                    lifecycle.save("survivors", json!([job]))?;
+                }
             }
             let reason = format!("FAILED no session for {name}: {detail}");
             log("failed", Some(&name));

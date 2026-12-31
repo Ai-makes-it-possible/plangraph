@@ -452,3 +452,55 @@ fn a_cancelled_run_target_is_reclaimed_without_the_warm_cache_grace() {
         "an unrelated build retains its own cache"
     );
 }
+
+/// Private writer targets share the pool budget: finished ones go oldest first, leased ones stay.
+#[test]
+fn trim_frees_the_oldest_finished_targets_down_to_the_budget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let state = tmp.path().join("state");
+    let mut paths = Vec::new();
+    let mut held = None;
+    for id in ["run-old", "run-new", "run-held"] {
+        let slot = acquire_run_target(&primary, id, u64::MAX).unwrap();
+        warm(&slot.path);
+        fs::write(slot.path.join("debug/deps/blob"), vec![0u8; 1 << 20]).unwrap();
+        paths.push(slot.path.clone());
+        let dir = state.join("runs").join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("record.json"), r#"{"status":"failed"}"#).unwrap();
+        if id == "run-held" {
+            held = Some(slot);
+        }
+    }
+    let past = |path: &Path, secs: u64| {
+        fs::File::options()
+            .write(true)
+            .open(path.join(".pg-run-used"))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(secs))
+            .unwrap();
+    };
+    past(&paths[0], 7200);
+    past(&paths[1], 3600);
+    past(&paths[2], 9000);
+    let mut report = Report::default();
+    let none =
+        cargo_run_target::trim_run_targets(&primary, Some(&state), true, u64::MAX, &mut report)
+            .unwrap();
+    assert_eq!(none, 0, "a pool inside its budget loses nothing");
+    assert!(paths.iter().all(|path| path.exists()));
+    let freed = cargo_run_target::trim_run_targets(
+        &primary,
+        Some(&state),
+        true,
+        (2 << 20) + (100 << 10),
+        &mut report,
+    )
+    .unwrap();
+    assert!(freed >= 1 << 20, "{freed} {report:?}");
+    assert!(!paths[0].exists(), "the oldest finished target goes first");
+    assert!(paths[1].exists(), "the newer one fits the budget");
+    assert!(paths[2].exists(), "a held lease is never trimmed");
+    drop(held);
+}

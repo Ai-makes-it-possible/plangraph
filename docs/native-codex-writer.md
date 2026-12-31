@@ -104,7 +104,8 @@ verified stage. Terminal collection records the last observed head locally.
 The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
 host, then uses it as both the Cargo target and build directory in the sandbox.
-Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the
+Owned fast checks can inherit a live lease from their supervisor. Pool cleanup and disk
+hygiene protect the
 target of an unfinished run even between leases. A lease that another
 process holds (a reclaim of the run's target, the shared primary before the gate
 policy build) is waited for, at most 30 minutes, which covers one real build. The

@@ -17,6 +17,14 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+#[cfg(target_os = "linux")]
+#[path = "cargo_writer_slot.rs"]
+mod writer_slot;
+#[cfg(target_os = "linux")]
+pub(crate) use writer_slot::bound_owner;
+#[cfg(target_os = "linux")]
+pub use writer_slot::WriterSlot;
+
 /// Directory-name prefix of a run's target in the pool root.
 pub const RUN_PREFIX: &str = "run-";
 
@@ -331,6 +339,10 @@ fn remove_idle_target(
     apply: bool,
     journal: (Option<&Path>, Option<&Path>, &str),
 ) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    let checkout = writer_slot::bound_checkout(path)?;
+    #[cfg(target_os = "linux")]
+    let journal = (checkout.as_deref().or(journal.0), journal.1, journal.2);
     let mut cargo_locks = None;
     remove_guarded_if(root, path, apply, journal, |target| {
         if !crate::cargo_pool_trim::target_has_no_references(target) {
@@ -346,4 +358,4 @@ fn remove_idle_target(
 mod sweep;
 #[cfg(target_os = "linux")]
 pub(crate) use sweep::sweep_run_targets_under_pressure;
-pub use sweep::{sweep_at_for_tests, sweep_run_targets};
+pub use sweep::{sweep_at_for_tests, sweep_run_targets, trim_run_targets};

@@ -72,6 +72,17 @@ impl SlotLease {
     pub fn exclusive(&self) -> bool {
         self.lease_file.is_some()
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn lock_file(&self) -> io::Result<fs::File> {
+        self._flock.file().try_clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn hand_off(&mut self) {
+        self._flock.leave_locked_on_close();
+        self.lease_file = None;
+    }
 }
 
 impl Drop for SlotLease {
@@ -421,6 +432,14 @@ pub fn enforce_pool(
 ) -> io::Result<u64> {
     crate::cargo_run_target::sweep_run_targets(primary, state, apply, report)?;
     let (ordinary, review) = pool_slot_sets(primary, report);
+    // Private writer targets share the ordinary slots' budget: finished ones go oldest first.
+    crate::cargo_run_target::trim_run_targets(
+        primary,
+        state,
+        apply,
+        cap_bytes.saturating_mul(ordinary.len().max(1) as u64),
+        report,
+    )?;
     let total = enforce_pool_cap(primary, &ordinary, cap_bytes, apply, report)?;
     Ok(total.saturating_add(enforce_review_slots(
         primary, &review, cap_bytes, apply, report,
@@ -511,6 +530,67 @@ pub fn slot_lease(primary: &Path, slot: &Path) -> io::Result<Option<(usize, Slot
         .ok()
         .flatten()
         .map(|record| (index, record)))
+}
+
+/// The identity of the lease receipt handed off by a writer launcher.
+pub const WRITER_SLOT_ENV: &str = "PG_WRITER_CARGO_LEASE";
+
+/// Pass the writer's reserved target to Cargo and child tools.
+pub fn configure_writer_slot(command: &mut std::process::Command, target: &Path) {
+    command
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_BUILD_BUILD_DIR", target)
+        .env_remove(WRITER_SLOT_ENV);
+    #[cfg(target_os = "linux")]
+    if let Ok(Some(identity)) = writer_receipt_identity(target) {
+        command.env(WRITER_SLOT_ENV, identity);
+    }
+}
+
+/// The receipt is atomically replaced on each acquisition, even at the same target path.
+#[cfg(target_os = "linux")]
+fn writer_receipt_identity(target: &Path) -> io::Result<Option<String>> {
+    use std::os::unix::fs::MetadataExt;
+    match fs::symlink_metadata(lease_file_path(target)?) {
+        Ok(meta) if meta.is_file() => Ok(Some(format!(
+            "{}:{}:{}:{}",
+            meta.dev(),
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        ))),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Locate the live writer lease explicitly inherited from a launcher.
+#[cfg(target_os = "linux")]
+pub fn inherited_writer_slot(primary: &Path) -> io::Result<Option<(PathBuf, SlotLeaseRecord)>> {
+    let Some(path) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let Ok(identity) = std::env::var(WRITER_SLOT_ENV) else {
+        return Ok(None);
+    };
+    if !path.is_absolute() || !crate::cargo_run_target::is_managed_run_target(&path) {
+        return Ok(None);
+    }
+    if writer_receipt_identity(&path)?.as_deref() != Some(identity.as_str()) {
+        return Ok(None);
+    }
+    let Some((_, record)) = slot_lease(primary, &path)? else {
+        return Ok(None);
+    };
+    if record.foreign()
+        || path.is_symlink()
+        || crate::cargo_cache::try_shared_lease(&path)?.is_some()
+        || writer_receipt_identity(&path)?.as_deref() != Some(identity.as_str())
+    {
+        return Ok(None);
+    }
+    Ok(Some((path, record)))
 }
 
 /// Read each pool slot's lease record in slot order, with missing or unreadable records as None.
