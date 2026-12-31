@@ -81,6 +81,20 @@ fn compose(env: &Env, rows: Value, inputs: &Inputs, now: i64) -> io::Result<Valu
     Ok(envelope)
 }
 
+/// `--claude ALIAS=FILE`: with the host switch on, read the Claude subscription limits into FILE
+/// (at most every ten minutes) and take the file as a native input of this publication.
+fn claude_input(env: &Env, spec: &str, inputs: &mut Inputs) -> bool {
+    if !inputs.take("--native", spec) {
+        return false;
+    }
+    if let Some((account, file)) = spec.split_once('=') {
+        if env.get(WRITE_SWITCH).is_some_and(|v| v == "1") {
+            super::quota::claude_usage::run(env, Some(account), Some(file.into()), true);
+        }
+    }
+    true
+}
+
 /// `plangraph quota --export PATH` and `--push SSH_DESTINATION`, with the native inputs.
 pub(super) fn run(env: &Env, verb: &str, args: &[String]) -> i32 {
     let mut inputs = Inputs::default();
@@ -88,10 +102,13 @@ pub(super) fn run(env: &Env, verb: &str, args: &[String]) -> i32 {
     let target = rest.next().filter(|t| !t.is_empty());
     let mut valid = true;
     while let Some(flag) = rest.next() {
-        valid &= rest.next().is_some_and(|value| inputs.take(flag, value));
+        valid &= rest.next().is_some_and(|value| match flag.as_str() {
+            "--claude" => claude_input(env, value, &mut inputs),
+            _ => inputs.take(flag, value),
+        });
     }
     let (Some(target), true) = (target, valid) else {
-        eprintln!("usage: plangraph quota --export PATH | --push SSH_DESTINATION [--native ALIAS=FILE] [--observation-limits SMALLEST:LARGEST]");
+        eprintln!("usage: plangraph quota --export PATH | --push SSH_DESTINATION [--native ALIAS=FILE] [--claude ALIAS=FILE] [--observation-limits SMALLEST:LARGEST]");
         return 2;
     };
     let result = (|| {
@@ -223,6 +240,50 @@ mod tests {
     fn the_quota_unit_leaves_the_age_policy_to_the_reader() {
         let unit = include_str!("../../../../deploy/systemd/pg-quota-facts@.service");
         assert!(!unit.contains("FEEDER_POLICY"));
-        assert!(unit.contains("plangraph quota --push ${HOST_LINK_SSH} $QUOTA_PUSH_ARGS"));
+        assert!(unit.contains("plangraph quota --push ${HOST_LINK_SSH} --claude "));
+        assert!(unit.contains(" $QUOTA_PUSH_ARGS\n"));
+    }
+
+    #[test]
+    fn the_quota_unit_observes_the_claude_subscription_itself() {
+        let unit = include_str!("../../../../deploy/systemd/pg-quota-facts@.service");
+        assert!(unit.contains(
+            "--claude claude=%h/.local/state/plangraph/claude-usage.json $QUOTA_PUSH_ARGS"
+        ));
+        // One run may spend 60 s on Claude Code and 45 s on the transfer.
+        assert!(unit.contains("TimeoutStartSec=150s"));
+    }
+
+    #[test]
+    fn the_claude_input_observes_only_with_the_switch_and_feeds_the_merge() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("claude-fake");
+        let body = json!({"result":"Current week (all models): 8% used \u{b7} resets Jan 7, 2999, 11am (UTC)"});
+        std::fs::write(&script, format!("#!/bin/sh\ncat <<'EOF'\n{body}\nEOF\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = dir.path().join("claude-usage.json");
+        let spec = format!("claude={}", file.display());
+        let mut env = Env::new();
+        env.insert("PLANGRAPH_CLAUDE_BIN".into(), script.display().to_string());
+        // Without the switch nothing is observed.
+        let mut inputs = Inputs::default();
+        assert!(claude_input(&env, &spec, &mut inputs));
+        assert!(!file.exists());
+        env.insert(WRITE_SWITCH.into(), "1".into());
+        let mut inputs = Inputs::default();
+        assert!(claude_input(&env, &spec, &mut inputs));
+        assert!(!inputs.is_empty());
+        let composed = inputs
+            .compose(
+                &json!({"observed_at":NOW,"rows":[]}),
+                chrono::Utc::now().timestamp(),
+            )
+            .unwrap();
+        assert_eq!(composed.added.len(), 1, "{:?}", composed.problems);
+        assert_eq!(composed.added[0]["provider"], "claude");
+        assert_eq!(composed.added[0]["remaining_percentage"], 92.0);
+        // A bad alias is refused before anything runs.
+        assert!(!claude_input(&env, "bad alias=/x", &mut Inputs::default()));
     }
 }

@@ -194,7 +194,12 @@ fn recent(out: &Path, now: SystemTime) -> bool {
 }
 
 /// `plangraph quota native-observe --provider claude [--account ALIAS] [--out FILE]`.
-pub(super) fn run(env: &Env, account: Option<&str>, out: Option<PathBuf>, write: bool) -> i32 {
+pub(in crate::feeder) fn run(
+    env: &Env,
+    account: Option<&str>,
+    out: Option<PathBuf>,
+    write: bool,
+) -> i32 {
     if account.is_none() {
         eprintln!("native quota: no account binding, report only");
     }

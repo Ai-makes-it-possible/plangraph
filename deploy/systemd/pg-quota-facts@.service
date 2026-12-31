@@ -8,7 +8,9 @@ WorkingDirectory=%h/code/plangraph
 # database setting of the quota alarms (QUOTA_SNAPSHOT_DB).
 EnvironmentFile=%h/.config/plangraph/host-links/%i.env
 EnvironmentFile=-%h/.config/plangraph/quota-alarms.env
-ExecStart=%h/.local/bin/plangraph quota --push ${HOST_LINK_SSH} $QUOTA_PUSH_ARGS
-TimeoutStartSec=60s
+# With PLANGRAPH_NATIVE_QUOTA_WRITE=1 the push first reads the Claude subscription limits (at most every
+# ten minutes) and publishes them as the claude rows.
+ExecStart=%h/.local/bin/plangraph quota --push ${HOST_LINK_SSH} --claude claude=%h/.local/state/plangraph/claude-usage.json $QUOTA_PUSH_ARGS
+TimeoutStartSec=150s
 UMask=0077
 NoNewPrivileges=true

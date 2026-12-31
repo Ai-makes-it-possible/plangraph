@@ -46,6 +46,8 @@ malformed line, or a reset in the past gives no row for that window: unknown, ne
 may run for 60 seconds. With `PLANGRAPH_NATIVE_QUOTA_WRITE=1`, `--account` and `--out`, the file is written
 like the Codex file, and a file younger than 10 minutes is kept without asking Claude Code again.
 `native-merge` and `--native ALIAS=FILE` take the `claude` rows beside the `codex` rows of the account.
+`--export` and `--push` take `--claude ALIAS=FILE`, which with the switch on runs this observation into FILE
+and merges it; the shipped `pg-quota-facts@.service` passes it, so no further script is needed.
 
 ## Publishing the quota snapshot
 
