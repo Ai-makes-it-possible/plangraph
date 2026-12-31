@@ -94,8 +94,9 @@ pub trait MountProbe {
 
 /// Check the build hold before using an inherited pin or sampling placement headroom.
 pub fn resolve_child() -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
-    resolve_child_with(|| profile::resolve_local(None, false))
+    let placement = resolve_child_with(|| profile::resolve_local(None, false))?;
+    crate::disk_pressure::admit_placement(&placement)?;
+    Ok(placement)
 }
 
 /// Get the target for startup writability checks independently of build admission.
@@ -330,11 +331,19 @@ fn resolve_with_policy(
     let mut samples = Vec::new();
     let mut skipped = Vec::new();
     let mut identities = HashMap::new();
+    let held = crate::disk_pressure::held_in(choice.state.as_deref());
     let (mount, space) =
         disks::select_with_policy(&paths, share, policy.as_ref(), "build", |mount| {
             let result = verify(mount, &points, probe, true)
                 .map_err(io::Error::other)
                 .and_then(|identity| {
+                    // A held drive takes no new build while another one has room.
+                    if held.contains(&identity.0) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::StorageFull,
+                            format!("disk_low: build hold on device {}", identity.0),
+                        ));
+                    }
                     let space = probe
                         .sample(mount)
                         // A shortage says what the drive has and what was asked.

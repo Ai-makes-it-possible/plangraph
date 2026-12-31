@@ -1,0 +1,1 @@
+- Refuse a build on a held disk only when its build folder, temp folder or checkout lies on the held device, and place builds on a drive that is not held.

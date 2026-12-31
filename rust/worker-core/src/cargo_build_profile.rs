@@ -52,8 +52,9 @@ pub fn has_configured_mounts(lookup: &dyn Fn(&str) -> Option<OsString>) -> io::R
 
 /// Admit a build or revalidate headroom on a saved run's mount.
 pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
-    resolve_local(pin, false)
+    let placement = resolve_local(pin, false)?;
+    crate::disk_pressure::admit_placement(&placement)?;
+    Ok(placement)
 }
 
 /// Admit the Cargo build that prepares a writer's publication policy.
@@ -70,8 +71,7 @@ fn resolve_writer_with(
     lookup: &dyn Fn(&str) -> Option<OsString>,
     legacy: impl FnOnce() -> io::Result<PathBuf>,
 ) -> io::Result<Placement> {
-    crate::disk_pressure::admit_with(lookup)?;
-    BuildConfig::local_with(lookup)?.resolve_with_cache(
+    let placement = BuildConfig::local_with(lookup)?.resolve_with_cache(
         None,
         Admission {
             writer_floor: true,
@@ -80,13 +80,16 @@ fn resolve_writer_with(
         lookup(FREE_PERCENT).as_deref(),
         &BuildMountProbe,
         legacy,
-    )
+    )?;
+    crate::disk_pressure::admit_placement_with(lookup, &placement)?;
+    Ok(placement)
 }
 
 /// Read the build placement without advancing the round-robin cursor.
 pub fn preview() -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
-    resolve_local(None, true)
+    let placement = resolve_local(None, true)?;
+    crate::disk_pressure::admit_placement(&placement)?;
+    Ok(placement)
 }
 
 /// Resolve local placement independently of the host's sampled admission hold.
@@ -110,20 +113,21 @@ fn resolve_local_with(pin: Option<&Placement>, admission: Admission) -> io::Resu
 
 /// Admit on the receiving host, moving legacy pins onto configured build drives.
 pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
     let config = BuildConfig::local()?;
     let admission = Admission {
         resume,
         ..Admission::default()
     };
-    resolve_native_with(
+    let placement = resolve_native_with(
         &config,
         pin,
         admission,
         host,
         env::var_os(FREE_PERCENT).as_deref(),
         &BuildMountProbe,
-    )
+    )?;
+    crate::disk_pressure::admit_placement(&placement)?;
+    Ok(placement)
 }
 
 /// The build drive of a writer that is about to start, on a `probe` that reads each drive once

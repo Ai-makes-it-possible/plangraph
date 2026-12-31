@@ -94,3 +94,20 @@ fn pressure_events_reach_the_host_link_outbox_after_a_failed_delivery() {
         ]
     );
 }
+
+/// A hold refuses a build only when a device the build uses is the held one; an unknown device
+/// keeps the refusal as wide as before.
+#[test]
+fn a_hold_refuses_only_builds_on_the_held_device() {
+    let state = tempfile::tempdir().unwrap();
+    let limits = Limits::new(5 * GIB, 10 * GIB, 15 * GIB).unwrap();
+    let free = BTreeMap::from([(7, 9 * GIB), (8, 90 * GIB)]);
+    disk_pressure::record(state.path(), 100, free, limits).unwrap();
+    let on = |places: &[Option<u64>]| disk_pressure::require_capacity_on(state.path(), places);
+    assert!(on(&[Some(8), Some(8)]).is_ok());
+    assert!(on(&[Some(8), Some(7)]).is_err());
+    assert!(on(&[Some(8), None]).is_err());
+    assert!(disk_pressure::require_capacity(state.path()).is_err());
+    let missing = tempfile::tempdir().unwrap().path().join("none");
+    assert!(disk_pressure::require_capacity_on(&missing, &[Some(8)]).is_ok());
+}

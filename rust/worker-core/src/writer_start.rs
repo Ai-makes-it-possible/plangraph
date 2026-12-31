@@ -189,7 +189,6 @@ fn next_start_with_work(
     work_sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
     build_probe: &impl MountProbe,
 ) -> io::Result<Drives> {
-    crate::disk_pressure::admit_with(lookup)?;
     let once = OneReading {
         inner: build_probe,
         read: RefCell::default(),
@@ -205,6 +204,15 @@ fn next_start_with_work(
     };
     let preview = intent == Intent::Ask;
     let build = cargo_build_target::start_build(lookup, pin, host, preview, &probe)?;
+    // A hold refuses only a start whose work or build drive is the held one.
+    let mut places = Vec::new();
+    if let Some((path, _)) = &work {
+        places.push(crate::disk_pressure::path_device(path));
+    }
+    if let Some(placement) = &build {
+        places.push(placement.device);
+    }
+    crate::disk_pressure::admit_devices_with(lookup, &places)?;
     Ok(Drives { work, build })
 }
 

@@ -112,6 +112,10 @@ name. Routed hygiene pressure alerts include that mount when it is present in
 the stored event, so the operator can match the alert to the filesystem behind
 a build hold.
 
+A build hold on one filesystem refuses only builds that use it: the build folder, the temp
+folder or the checkout. Placement passes a held build drive over for one that is not held. A
+build whose drives cannot be identified, or an unreadable pressure record, refuses on any hold.
+
 Writers and fixers without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.
 Spawned builds also use host-configured cache variables. See the sccache

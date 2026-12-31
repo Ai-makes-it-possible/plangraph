@@ -324,14 +324,20 @@ fn record_observed(
 
 /// Reject new builds while a measured filesystem is held.
 pub fn require_capacity(state: &Path) -> io::Result<()> {
+    require_capacity_on(state, &[None])
+}
+
+/// Reject a build whose own filesystems are held: `places` are the devices of its build
+/// folder, temp folder and checkout. A place that is not known (`None`) leaves the check as
+/// wide as [`require_capacity`]: any held device refuses.
+pub fn require_capacity_on(state: &Path, places: &[Option<u64>]) -> io::Result<()> {
     let snapshot = read(state).map_err(|error| {
         io::Error::other(format!("disk_low: cannot read build pressure: {error}"))
     })?;
-    if let Some((device, sample)) = snapshot
-        .devices
-        .into_iter()
-        .find(|(_, sample)| sample.held_since.is_some())
-    {
+    let unknown = places.iter().any(Option::is_none);
+    if let Some((device, sample)) = snapshot.devices.into_iter().find(|(device, sample)| {
+        sample.held_since.is_some() && (unknown || places.contains(&Some(*device)))
+    }) {
         return Err(io::Error::new(
             io::ErrorKind::StorageFull,
             format!(
@@ -343,12 +349,72 @@ pub fn require_capacity(state: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Apply local pressure admission to build launches using the configured state directory.
-pub(crate) fn admit() -> io::Result<()> {
-    admit_with(&|key| env::var_os(key))
+/// Apply pressure admission, on the state directory of the environment that `lookup` reads, to
+/// a build that uses only the devices in `places`.
+pub(crate) fn admit_on_with(
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    places: &[Option<u64>],
+) -> io::Result<()> {
+    crate::cleanup_policy::site_state_from(lookup)
+        .map_or(Ok(()), |state| require_capacity_on(&state, places))
 }
 
-/// [`admit`] on the state directory of the environment that `lookup` reads.
-pub(crate) fn admit_with(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> io::Result<()> {
-    crate::cleanup_policy::site_state_from(lookup).map_or(Ok(()), |state| require_capacity(&state))
+/// Admit a build placed on `placement`, with its temp folder and checkout (the working
+/// directory) taken from the environment that `lookup` reads.
+pub(crate) fn admit_placement_with(
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    placement: &crate::cargo_build_target::Placement,
+) -> io::Result<()> {
+    admit_devices_with(lookup, &[placement.device])
+}
+
+/// Admit a build that also uses the devices in `own`: its temp folder and checkout (the
+/// working directory) are added here.
+pub(crate) fn admit_devices_with(
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    own: &[Option<u64>],
+) -> io::Result<()> {
+    let temp = lookup("TMPDIR")
+        .filter(|value| !value.is_empty())
+        .map_or_else(env::temp_dir, Into::into);
+    let mut places = own.to_vec();
+    places.push(path_device(&temp));
+    places.push(env::current_dir().ok().and_then(|dir| path_device(&dir)));
+    admit_on_with(lookup, &places)
+}
+
+/// [`admit_placement_with`] in the process environment.
+pub(crate) fn admit_placement(placement: &crate::cargo_build_target::Placement) -> io::Result<()> {
+    admit_placement_with(&|key| env::var_os(key), placement)
+}
+
+/// The filesystems the sampler holds in the record under `state`; empty when none is held, there
+/// is no state directory or the record cannot be read (the admission that follows refuses on an
+/// unreadable record).
+pub(crate) fn held_in(state: Option<&Path>) -> std::collections::BTreeSet<u64> {
+    state
+        .and_then(|state| read(state).ok())
+        .map(|snapshot| {
+            snapshot
+                .devices
+                .into_iter()
+                .filter(|(_, sample)| sample.held_since.is_some())
+                .map(|(device, _)| device)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The device a path lies on, `None` when it cannot be read.
+pub(crate) fn path_device(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        fs::metadata(path).ok().map(|meta| meta.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
 }

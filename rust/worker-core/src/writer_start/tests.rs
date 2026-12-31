@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 
 const GB: u64 = 1_000_000_000;
 
-/// A recorded pressure hold refuses both the feeder question and the native take.
+/// A recorded pressure hold on the build drive refuses both the feeder question and the native take.
 #[cfg(unix)]
 #[test]
 fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
@@ -26,7 +26,7 @@ fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
     record(
         &state,
         100,
-        [(7, 4 * GB)].into(),
+        [(1, 4 * GB)].into(),
         Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap(),
     )
     .unwrap();
@@ -40,10 +40,43 @@ fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
             "{intent:?}: {refused}"
         );
         assert!(
-            refused.to_string().contains("build hold on device 7"),
+            refused.to_string().contains("build hold on device 1"),
             "{intent:?}: {refused}"
         );
     }
+}
+
+/// A hold on another drive refuses nothing, and a held build drive is passed over for a free one.
+#[cfg(unix)]
+#[test]
+fn a_hold_refuses_only_starts_on_the_held_drive_and_placement_avoids_it() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (first, second) = (root.join("first"), root.join("second"));
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let state = root.join("state");
+    let list = std::env::join_paths([&first, &second]).unwrap();
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        cargo_build_target::BUILD_MOUNTS => Some(list.clone()),
+        _ => None,
+    };
+    let probe = Mounts(vec![first.clone(), second.clone()]);
+    let sample = |_: &Path| unreachable!("the host has no work mount list");
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let take = || next_start(&lookup, &[], None, "fixture", Intent::Take, sample, &probe);
+    // The first drive (device 1) is held: the start goes to the second one.
+    record(&state, 100, [(1, 4 * GB)].into(), limits).unwrap();
+    let drives = take().unwrap();
+    assert_eq!(drives.build.unwrap().mount, Some(second.clone()));
+    // A hold on a drive nothing of the start uses refuses nothing.
+    record(&state, 200, [(1, 40 * GB), (9, 4 * GB)].into(), limits).unwrap();
+    assert!(take().is_ok());
+    // Every build drive held: refused, naming the hold.
+    record(&state, 300, [(1, 4 * GB), (2, 4 * GB)].into(), limits).unwrap();
+    assert_eq!(take().unwrap_err().kind(), io::ErrorKind::StorageFull);
 }
 
 /// Mounted build drives of 1000 GB each; only the one whose name ends in `-small` has 65 GB free.
