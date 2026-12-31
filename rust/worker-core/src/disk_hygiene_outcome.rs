@@ -291,9 +291,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn an_unfinished_clone_count_does_not_hide_zero_progress() {
         let mut report = HygieneReport::new(Duration::ZERO, false);
-        report
-            .devices
-            .insert(1, outer_drive("/work", 3, 3));
+        report.devices.insert(1, outer_drive("/work", 3, 3));
         report.keep_boundary("/work/hand/clone/rust/target".into(), "count_budget");
         assert!(!report.partial());
         let alerts = report.pressure_events();

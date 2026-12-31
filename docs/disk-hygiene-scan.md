@@ -42,7 +42,9 @@ strict proof.
 A probe, inventory, Git read or scan that ran out of time keeps its path as `run_budget` (in
 discovery `discovery_budget`). It is no failure: it sets no error and no process-reader fault,
 and the pass goes on with what it can. Every other error behaves as a fault. An item whose final
-check did not finish is not removed.
+check did not finish is not removed. A clone count that ran out of time keeps its unreached targets as
+`count_budget`; that reason does not make the pass partial, so a pass that freed nothing still
+fails with the zero-progress error.
 
 The report row has:
 
