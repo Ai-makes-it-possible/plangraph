@@ -364,21 +364,31 @@ fn trial_origin_allows_plain_ssh_and_rejects_credentials() {
     }
 }
 
-/// A missing, relative or non-executable provider refuses the pick instead of sealing it.
+/// Each of the two provider commands must be present, absolute, unredacted and executable.
 #[test]
 fn trial_selection_requires_runnable_providers() {
-    for (name, value) in [
-        ("missing", None),
-        ("relative", Some("bin/ci-provider")),
-        ("not executable", Some("/nonexistent/ci-provider")),
+    let hex = "ab".repeat(20);
+    for provider in [
+        "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
+        "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
     ] {
-        let feeder = trial_feeder();
-        let mut command = trial(&feeder);
-        match value {
-            Some(path) => command.env("PLANGRAPH_BATCH_CI_CLASS_COMMAND", path),
-            None => command.env_remove("PLANGRAPH_BATCH_CI_CLASS_COMMAND"),
-        };
-        let tick = response(&mut command);
-        assert!(tick["waiting_pick"]["id"].is_null(), "{name}: {tick}");
+        for case in ["missing", "relative", "redacted", "not executable"] {
+            let feeder = trial_feeder();
+            std::os::unix::fs::symlink("git", feeder.at(&format!("bin/{hex}"))).unwrap();
+            feeder.write("bin/plain", "not a program");
+            let mut command = trial(&feeder);
+            match case {
+                "missing" => command.env_remove(provider),
+                "relative" => command.env(provider, "bin/ci-provider"),
+                "redacted" => command.env(provider, feeder.at(&format!("bin/{hex}"))),
+                _ => command.env(provider, feeder.at("bin/plain")),
+            };
+            let tick = response(&mut command);
+            assert_eq!(
+                tick["trial_reason"], "pick_batch_provider_unavailable",
+                "{provider} {case}: {tick}"
+            );
+            assert!(tick["waiting_pick"].is_null(), "{provider} {case}: {tick}");
+        }
     }
 }
