@@ -520,6 +520,9 @@ caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error
 if its directory is absent. The record helper also bounds reads from regular
 files for [ended-run process cleanup](operations/worker-disks.md#ended-run-processes).
+For a ready handover, the spawner calls `private_temp_dir` for the frozen
+handoff and card and for the restart prompt backup. On Unix the helper
+creates each directory with mode `0700` even when the process umask is zero.
 A write with a time limit passes a check that runs before it starts and directly before the rename; past the limit nothing is published and no temporary file stays.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
@@ -840,3 +843,4 @@ including hooks defined conditionally and reads delegated to module-level helper
 Use individually named skips with reasons for tests that need an exception.
 
 A Cargo build placement skips a mount whose drive the build pressure sampler holds, and refuses (StorageFull, naming the device) only when every listed mount is held; see [spawner disk admission](operations/spawner-disk-admission.md).
+A build work mount whose top directory belongs to another account still counts as writable when its own `plangraph` folder on the same filesystem is writable for the build user; every other ownership and mount check is unchanged.

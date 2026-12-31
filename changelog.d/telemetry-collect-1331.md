@@ -1,0 +1,1 @@
+- Collect hand-started writer session usage across the fleet, retain it privately on the controller, and report gaps in collection.

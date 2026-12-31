@@ -288,6 +288,7 @@ temporary worktree. Cleanup runs after successful checks and failures. The
 pushing checkout's Python interpreter remains available to launch preflight.
 Rust regressions in `pg-policy`'s `pushed_tree` integration target exercise these
 paths by feeding the real hook Git's ref records from isolated repositories.
+The managed hook builds `plangraph` from the protected base beside the policy tool, under the build lease and before the hook clock starts, and passes it as `PLANGRAPH_CI_BIN`; preflight only reads host load and busy facts from it, so a candidate cannot change the policy that judges it.
 
 The `guard-hook` binary wraps effective Claude Code PreToolUse guards with
 a deadline and one incident record per outage. Build and wire it after a
