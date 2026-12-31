@@ -12,6 +12,21 @@ fn pass(
     writers: &[PathBuf],
     references: &serde_json::Value,
 ) -> HygieneReport {
+    pass_with(state, repo, writers, references, |_| {
+        Ok(disk_runtime::DiskSpace {
+            free: 40 << 30,
+            total: 100 << 30,
+        })
+    })
+}
+
+fn pass_with(
+    state: &Path,
+    repo: &Path,
+    writers: &[PathBuf],
+    references: &serde_json::Value,
+    space: impl Fn(&Path) -> std::io::Result<disk_runtime::DiskSpace> + Send + Sync + 'static,
+) -> HygieneReport {
     let pins = state.join("pins.json");
     fs::write(&pins, "[]").unwrap();
     let args = [
@@ -39,12 +54,7 @@ fn pass(
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
         |_| HygieneInventory::decode(&serde_json::to_vec(references).unwrap()),
-        |_| {
-            Ok(disk_runtime::DiskSpace {
-                free: 40 << 30,
-                total: 100 << 30,
-            })
-        },
+        space,
         || Ok((vec![], vec![], None)),
         Default::default(),
     )
@@ -129,4 +139,88 @@ fn an_idle_clone_target_goes_above_the_floor_oldest_first_and_nothing_in_use_doe
         removed.iter().all(|row| row.contains(" bytes=")),
         "{removed:?}"
     );
+}
+
+/// Run `name` again in a child process that may remove hand-writer output.
+fn in_child(name: &str) -> bool {
+    const PASS: &str = "PG_TEST_IDLE_CLONE_PASS";
+    if std::env::var_os(PASS).is_some() {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([&format!("idle_clone_tests::{name}"), "--nocapture"])
+        .env(PASS, "1")
+        .env("PLANGRAPH_HAND_WRITER_APPLY", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    false
+}
+
+fn scratch() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().canonicalize().unwrap();
+    let repo = state.join("repo");
+    fs::create_dir(&repo).unwrap();
+    let init = pg_worker_core::git_test_support::command(&repo)
+        .args(["init", "-q"])
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    (dir, state, repo)
+}
+
+const NO_REFERENCES: &str =
+    r#"{"version":1,"cwds":[],"open_paths":[],"cargo_targets":[],"own_processes_complete":true}"#;
+
+/// Clones go oldest first by the newest file in their build output, not by the folder's own date.
+#[test]
+fn clone_targets_go_in_the_order_of_their_newest_file() {
+    if !in_child("clone_targets_go_in_the_order_of_their_newest_file") {
+        return;
+    }
+    let (_dir, state, repo) = scratch();
+    let writers = state.join("writers");
+    let (_, [a_target, _]) = built(&writers, "a-clone", 3 * DAY);
+    let (_, [b_target, _]) = built(&writers, "b-clone", 2 * DAY);
+    // The folder of a is the older one, but its newest file is younger than that of b.
+    let at = std::time::SystemTime::now() - Duration::from_secs(36 * 3600);
+    fs::File::open(a_target.join("artifact"))
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+    let references: serde_json::Value = serde_json::from_str(NO_REFERENCES).unwrap();
+    let report = pass(&state, &repo, &[writers], &references);
+    assert!(!a_target.exists() && !b_target.exists(), "{report:?}");
+    let removed: Vec<_> = report
+        .summary
+        .actions
+        .iter()
+        .filter(|row| row.starts_with("removed ") && row.contains("/rust/target"))
+        .collect();
+    assert!(removed[0].contains("b-clone"), "{removed:?}");
+}
+
+/// Once removals bring the drive to its floor, output younger than a day stays.
+#[test]
+fn output_under_a_day_old_stays_once_the_floor_is_met() {
+    if !in_child("output_under_a_day_old_stays_once_the_floor_is_met") {
+        return;
+    }
+    let (_dir, state, repo) = scratch();
+    let writers = state.join("writers");
+    let (_, [old_target, _]) = built(&writers, "old", 2 * DAY);
+    let (_, [recent_target, _]) = built(&writers, "recent", 180);
+    let references: serde_json::Value = serde_json::from_str(NO_REFERENCES).unwrap();
+    let probe = old_target.clone();
+    // Below the 20 GiB floor until the old output is gone, then above it.
+    let report = pass_with(&state, &repo, &[writers], &references, move |_| {
+        let free = if probe.exists() { 18 << 30 } else { 40 << 30 };
+        Ok(disk_runtime::DiskSpace {
+            free,
+            total: 100 << 30,
+        })
+    });
+    assert!(!old_target.exists(), "{report:?}");
+    assert!(recent_target.exists(), "{report:?}");
 }

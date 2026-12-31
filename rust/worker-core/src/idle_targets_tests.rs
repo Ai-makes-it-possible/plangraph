@@ -351,6 +351,7 @@ fn push_checkout_targets_are_named_only_when_plain_owned_and_marked() {
     std::os::unix::fs::symlink(&good, linked.join("target")).unwrap();
     let excluded = target(&root.join("plangraph-push-e/tree/rust"), "target", age);
     let found = push_targets(&root, &[excluded], || true);
-    assert_eq!(found, vec![(good, root.join("plangraph-push-a"))]);
+    // The checkout is the git worktree `tree`, not the folder above it.
+    assert_eq!(found, vec![(good, root.join("plangraph-push-a/tree"))]);
     assert!(push_targets(&root, &[], || false).is_empty());
 }
