@@ -150,16 +150,22 @@ fn ack_opening_stale_mirror_cannot_ack_reopening() {
 }
 
 #[test]
-fn inspected_opening_refresh_allows_ack_retry() {
-    for options in [&[][..], &["--host", "fixture-alias"][..]] {
+fn a_second_terminal_cannot_replace_the_selected_opening() {
+    for host in ["fixture-emitter", "fixture-alias"] {
         let fleet = Fleet::new();
         let mirror = finding(0, false);
         let current = finding(1, false);
         save(&row_path(fleet.home.path(), &mirror), &mirror);
-        save(&row_path(&fleet.emitter, &current), &current);
-        assert_refusal(fleet.ack(options));
+        save(&row_path(&fleet.emitter, &mirror), &mirror);
         fleet.assert_visible();
-        let accepted = fleet.ack(options);
+        save(&row_path(&fleet.emitter, &current), &current);
+        // Another terminal reads the new opening for the same role.
+        fleet.assert_visible();
+        assert_refusal(fleet.ack(&[]));
+        assert_refusal(fleet.ack(&["--host", host]));
+        assert_refusal(fleet.ack(&["--host", host, "--opening", "0:100"]));
+        assert_eq!(fleet.stored(&current), current);
+        let accepted = fleet.ack(&["--host", host, "--opening", "1:101"]);
         assert!(accepted.status.success(), "{accepted:?}");
         assert_eq!(fleet.stored(&current)["ack"]["item"], "fixture:ITEM");
     }
@@ -175,10 +181,13 @@ fn inspected_opening_failed_cache_cannot_ack_unseen_reopening() {
         .unwrap();
     fleet.assert_visible();
     save(&row_path(&fleet.emitter, &unseen), &unseen);
-    assert_refusal(fleet.ack(&["--host", "fixture-alias"]));
+    assert_refusal(fleet.ack(&["--host", "fixture-alias", "--opening", "0:100"]));
     assert_eq!(fleet.stored(&unseen), unseen);
     fleet.assert_visible();
-    assert!(fleet.ack(&["--host", "fixture-alias"]).status.success());
+    assert!(fleet
+        .ack(&["--host", "fixture-alias", "--opening", "1:101"])
+        .status
+        .success());
     assert_eq!(fleet.stored(&unseen)["ack"]["item"], "fixture:ITEM");
 }
 
@@ -218,7 +227,7 @@ fn ack_opening_change_between_discovery_and_dispatch_is_refused() {
     fs::remove_file(state(fleet.home.path()).join("collect/orchestrator/fixture-emitter.json"))
         .unwrap();
     save(&fleet.home.path().join("next-opening"), &changed);
-    assert_refusal(fleet.ack(&["--host", "fixture-emitter"]));
+    assert_refusal(fleet.ack(&["--host", "fixture-emitter", "--opening", "0:100"]));
     assert!(fleet.home.path().join("dispatches").is_file());
     assert_eq!(fleet.stored(&changed), changed);
     fleet.assert_visible();
@@ -232,7 +241,14 @@ fn ack_opening_stale_cache_cannot_fix_a_later_cleared_opening() {
     save(&row_path(&fleet.emitter, &cached), &cached);
     fleet.assert_visible_with(&[]);
     save(&row_path(&fleet.emitter, &current), &current);
-    assert_refusal(fleet.ack(&["--host", "fixture-emitter", "--fix", FIX]));
+    assert_refusal(fleet.ack(&[
+        "--host",
+        "fixture-emitter",
+        "--opening",
+        "0:100",
+        "--fix",
+        FIX,
+    ]));
     assert_eq!(fleet.stored(&current), current);
 }
 
@@ -249,6 +265,8 @@ fn ack_opening_accepts_same_opening_with_a_different_revision() {
     let output = fleet.ack(&[
         "--host",
         "fixture-alias",
+        "--opening",
+        "1:101",
         "--lesson",
         "LE-FIXTURE",
         "--fix",
@@ -314,7 +332,7 @@ fn ack_opening_unbound_legacy_confirmation_is_refused() {
     fleet.assert_visible();
     fs::write(fleet.home.path().join("legacy-ack"), "").unwrap();
 
-    assert_refusal(fleet.ack(&["--host", "fixture-emitter"]));
+    assert_refusal(fleet.ack(&["--host", "fixture-emitter", "--opening", "0:100"]));
     assert_eq!(fleet.stored(&current), current);
     let dispatched = fs::read_to_string(fleet.home.path().join("dispatches")).unwrap();
     assert_eq!(dispatched.lines().count(), 1, "{dispatched}");
@@ -322,4 +340,25 @@ fn ack_opening_unbound_legacy_confirmation_is_refused() {
         dispatched.contains("--local-only --opening 0:100"),
         "{dispatched}"
     );
+}
+
+#[test]
+fn the_collector_acknowledges_findings_about_remote_subjects_locally() {
+    for (check, subject) in [
+        ("oversight.stale", "fixture-emitter"),
+        ("ci.test-timing", "ci"),
+    ] {
+        let fleet = Fleet::new();
+        let mut row = finding(0, false);
+        row["check"] = json!(check);
+        row["host"] = json!(subject);
+        let path = row_path(fleet.home.path(), &row);
+        save(&path, &row);
+        let output = fleet.ack(&[]);
+        assert!(output.status.success(), "{output:?}");
+        assert!(!fleet.home.path().join("dispatches").exists());
+        let row: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(row["host"], subject);
+        assert_eq!(row["ack"]["item"], "fixture:ITEM");
+    }
 }

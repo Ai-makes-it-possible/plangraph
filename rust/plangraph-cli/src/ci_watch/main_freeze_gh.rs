@@ -47,10 +47,10 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
         if self.attempts(run)? != (number, false) || !stalled(&attempt, system_now(), bound_t) {
             return Ok(false);
         }
-        // Cancellation accepts a run ID, with no attempt or progress precondition. End on
-        // a pinned job sample so progress during the workflow read is visible before reservation.
+        // Observe progress during the last identity read, then verify that this pinned
+        // sample still belongs to the live attempt. Cancellation itself is run-scoped.
         let final_sample = GhSource::attempt(self.gh, run, number)?;
-        Ok(stalled(&final_sample, system_now(), bound_t))
+        Ok(stalled(&final_sample, system_now(), bound_t) && self.attempts(run)? == (number, false))
     }
     /// Use the workflow's latest conclusion without consulting a separately pinned attempt.
     fn latest_conclusion(&mut self, run: u64) -> Option<String> {

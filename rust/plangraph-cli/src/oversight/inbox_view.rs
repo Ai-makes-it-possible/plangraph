@@ -3,7 +3,7 @@ use super::clock::Clock;
 use super::config::{Config, RegistryOwner};
 use super::finding::{self, Finding};
 use super::inbox::{self, Inbox, SourceAuthority, Store};
-use super::inbox_ack::{inspection, Opening};
+use super::inbox_ack::{inspection, stored_here, Opening};
 use super::runner::{self, runner_line};
 use super::{checks, collect, explicit_host_label, load_config, options, USAGE};
 use std::collections::{BTreeMap, HashMap};
@@ -30,6 +30,9 @@ pub(super) fn command(
         ],
     )?;
     let target = role.get("--role").copied().unwrap_or("overseer");
+    if !super::config::valid_id(target) {
+        return Err("invalid inbox role".into());
+    }
     let registered = collect::inventory_self(config_dir);
     let advertised =
         explicit_host_label(env).or_else(|| registered.as_ref().map(|local| local.id.as_str()));
@@ -45,7 +48,9 @@ pub(super) fn command(
     }
     if after.is_some_and(|cursor| {
         !reconcile
-            || !super::config::valid_id(cursor)
+            || (cursor != collect::pages::SNAPSHOT_FIRST
+                && !collect::pages::snapshot_cursor(cursor)
+                && !super::config::valid_id(cursor))
             || role.contains_key("--open")
             || role.contains_key("--actionable")
     }) {
@@ -56,6 +61,14 @@ pub(super) fn command(
         .flatten()
         .filter(|_| line.starts_with("RUNNER OK"));
     println!("{line}");
+    if let Some(after) = after.filter(|after| collect::pages::snapshot_cursor(after)) {
+        let (json, next) = collect::pages::next_page(store, target, after)?;
+        println!("{json}");
+        if let Some(next) = next {
+            println!("{}{next}", collect::pages::NEXT);
+        }
+        return Ok(());
+    }
     let targets = match role.get("--hosts").copied() {
         Some("all") => collect::targets(config_dir)?,
         None => Vec::new(),
@@ -105,7 +118,7 @@ pub(super) fn command(
             let verified = ownership
                 .collected
                 .get(&std::ptr::from_ref(row))
-                .is_some_and(|(source, _)| *source == SourceAuthority::Current);
+                .is_some_and(|(source, _, _)| *source == SourceAuthority::Current);
             let printed =
                 role.contains_key("--json") || row.check != checks::ready::ID || row.is_open();
             if verified
@@ -144,8 +157,10 @@ pub(super) fn command(
         } else {
             rows
         };
-        let (json, next) = if let Some(after) = after {
-            collect::pages::encode(rows, after)?
+        let (json, next) = if after == Some(collect::pages::SNAPSHOT_FIRST) {
+            collect::pages::first_page(store, target, rows)?
+        } else if let Some(after) = after {
+            collect::pages::legacy_page(rows, after)?
         } else {
             (
                 serde_json::to_string(&rows).map_err(|e| e.to_string())?,
@@ -207,7 +222,7 @@ pub(super) struct InboxOwnership<'a> {
     local: Option<&'a Config>,
     local_host: &'a collect::Target,
     fleet: BTreeMap<String, BTreeMap<String, RegistryOwner>>,
-    collected: HashMap<*const Finding, (SourceAuthority, RegistryOwner)>,
+    collected: HashMap<*const Finding, (SourceAuthority, RegistryOwner, &'a str)>,
 }
 
 impl<'a> InboxOwnership<'a> {
@@ -244,7 +259,10 @@ impl<'a> InboxOwnership<'a> {
                     RegistryOwner::Unavailable
                 };
                 // The selected row retains its source even when its label is no longer an alias.
-                collected.insert(std::ptr::from_ref(row), (authority, registry));
+                collected.insert(
+                    std::ptr::from_ref(row),
+                    (authority, registry, report.source.as_str()),
+                );
             }
         }
         Self {
@@ -258,7 +276,7 @@ impl<'a> InboxOwnership<'a> {
     fn authority(&self, row: &Finding) -> SourceAuthority {
         // Protect a stored alarm without trusting acknowledgements or clears copied from a peer.
         match self.collected.get(&std::ptr::from_ref(row)) {
-            Some((source, _)) => *source,
+            Some((source, _, _)) => *source,
             None if self.local_host.answers_to(&row.host)
                 || (row.is_open() && row.ack.is_none()) =>
             {
@@ -270,7 +288,7 @@ impl<'a> InboxOwnership<'a> {
 
     fn incident<'b>(&self, row: &'b Finding) -> Option<inbox::IncidentOwner<'b>> {
         let verified = match self.collected.get(&std::ptr::from_ref(row)) {
-            Some((source, _)) => *source == SourceAuthority::Current,
+            Some((source, _, _)) => *source == SourceAuthority::Current,
             None => self.local_host.answers_to(&row.host),
         };
         verified
@@ -280,7 +298,7 @@ impl<'a> InboxOwnership<'a> {
 
     /// Use the emitter's registry, or indicate that its metadata was unavailable.
     fn for_row(&self, row: &Finding) -> RegistryOwner {
-        if let Some((_, source)) = self.collected.get(&std::ptr::from_ref(row)) {
+        if let Some((_, source, _)) = self.collected.get(&std::ptr::from_ref(row)) {
             return source.clone();
         }
         if self.local_host.answers_to(&row.host) {
@@ -292,6 +310,15 @@ impl<'a> InboxOwnership<'a> {
                 .cloned()
                 .unwrap_or(RegistryOwner::Unavailable),
             None => RegistryOwner::Unavailable,
+        }
+    }
+
+    fn emitter(&self, row: &Finding) -> Option<&str> {
+        match self.collected.get(&std::ptr::from_ref(row)) {
+            Some((SourceAuthority::Migrated, _, _)) => None,
+            Some((_, _, source)) => Some(source),
+            None if stored_here(self.local_host, row) => Some(&self.local_host.id),
+            None => None,
         }
     }
 }
@@ -339,6 +366,9 @@ pub(super) fn inbox_text(
         );
         let host = finding::one_line(&row.host, 160);
         line.push_str(&format!(" opening={}", Opening::from(row)));
+        if let Some(emitter) = ownership.emitter(row) {
+            line.push_str(&format!(" emitter={emitter}"));
+        }
         if row.is_open() {
             let registry = ownership.for_row(row);
             let (mapped_role, mapped_item) = registry.fields();

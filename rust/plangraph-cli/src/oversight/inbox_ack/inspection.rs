@@ -1,5 +1,4 @@
-//! The openings shown by the last completed fleet view for each role.
-use super::Opening;
+//! Emitter collision hints from the last completed fleet view for each role.
 use crate::oversight::collect::Target;
 use crate::oversight::finding::Finding;
 use crate::oversight::inbox::{read_json, write_json, Store};
@@ -10,18 +9,11 @@ use std::path::PathBuf;
 pub(in crate::oversight) struct Inspected {
     emitter: String,
     id: String,
-    check: String,
-    key: String,
-    pub(super) opening: Opening,
 }
 
 impl Inspected {
     pub(super) fn matches(&self, target: &Target, id: &str) -> bool {
         self.emitter == target.id && self.id == id
-    }
-
-    pub(super) fn same_cause(&self, mirror: Option<&Finding>) -> bool {
-        mirror.is_none_or(|row| row.check == self.check && row.key == self.key)
     }
 }
 
@@ -45,9 +37,6 @@ pub(in crate::oversight) fn save<'a>(
         .map(|(target, row)| Inspected {
             emitter: target.id.clone(),
             id: row.id.clone(),
-            check: row.check.clone(),
-            key: row.key.clone(),
-            opening: Opening::from(row),
         })
         .collect();
     write_json(&path(store, role), &inspected)

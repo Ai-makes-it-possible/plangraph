@@ -190,6 +190,11 @@ struct Evaluation {
     ok: bool,
 }
 
+pub(super) fn recorded_host(store: &Store) -> Option<String> {
+    let heartbeat: Heartbeat = read_json(&store.root.join("heartbeat.json")).ok()??;
+    (!heartbeat.host.is_empty()).then_some(heartbeat.host)
+}
+
 /// Clear stopped coverage without discarding the evaluator's last observation or aborting other checks.
 fn clear_inactive_coverage(path: &Path) -> Result<(), String> {
     if let Some(mut state) = read_json::<CheckState>(path)? {
@@ -274,6 +279,10 @@ pub(super) fn run_test_detector(
     evaluate: Arc<Evaluator>,
 ) -> Result<RunReport, String> {
     let first = std::cell::Cell::new(true);
+    let marker_blocked = store
+        .root
+        .join("state/checks.always-failing.coverage-break")
+        .is_dir();
     scheduled::run_checks_evaluating(
         clock,
         runtime,
@@ -289,7 +298,7 @@ pub(super) fn run_test_detector(
                 }
             },
             |path: &Path, state: &Heartbeat| {
-                if first.replace(false) && fail_coverage_writes {
+                if fail_coverage_writes && (first.replace(false) || marker_blocked) {
                     Err("fixture heartbeat fence failed".into())
                 } else {
                     write_json(path, state)
@@ -349,6 +358,38 @@ pub(super) fn reading<'a>(
         period,
         clear_after: check.clear_after,
     }
+}
+
+/// Whether the newest ledger line shows a run that could not save this check's coverage after
+/// its last red sample. A run with no durable checkpoint cannot be told from a missed one, so
+/// both start the coverage again; only a deletion candidate depends on unbroken coverage.
+fn ledger_broke_coverage(store: &Store, id: &str, last_red: i64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 1 << 20;
+    let Ok(mut file) = std::fs::File::open(store.root.join("runs.jsonl")) else {
+        return false;
+    };
+    let Ok(length) = file.metadata().map(|meta| meta.len()) else {
+        return true;
+    };
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(length.saturating_sub(TAIL))).is_err()
+        || file.read_to_end(&mut bytes).is_err()
+    {
+        return true;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let Some(line) = text.lines().rev().find(|line| !line.trim().is_empty()) else {
+        return false;
+    };
+    let Ok(report) = serde_json::from_str::<Value>(line) else {
+        return true;
+    };
+    let at = report["at"]
+        .as_str()
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp());
+    at.is_none_or(|at| at > last_red) && report["errors"].get(id).is_some()
 }
 
 fn append_report(store: &Store, report: &RunReport) -> Result<(), String> {

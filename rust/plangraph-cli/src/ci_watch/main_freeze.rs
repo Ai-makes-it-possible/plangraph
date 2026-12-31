@@ -300,10 +300,13 @@ fn reconcile(
     };
     let (attempt, completed) = fx.attempts(p.run)?;
     let seen = match p.kind {
-        Kind::Cancel => completed,
+        Kind::Cancel => completed || attempt > p.attempts_before,
         _ => attempt > p.attempts_before,
     };
     if seen {
+        if p.kind == Kind::Cancel && attempt > p.attempts_before {
+            state.budgets.entry(p.run).or_default().stall = 2;
+        }
         state.pending = None;
         out.push(format!("reconciled {:?} run {}", p.kind, p.run));
         return Ok(true);
@@ -384,7 +387,32 @@ pub fn step(
     let unresolved: BTreeSet<u64> = state.unresolved.iter().map(|p| p.run).collect();
     for b in ordered {
         if unresolved.contains(&b.run) {
-            continue;
+            let Some(cancel) = state
+                .unresolved
+                .iter()
+                .find(|p| p.run == b.run && p.kind == Kind::Cancel)
+            else {
+                continue;
+            };
+            match fx.attempts(b.run) {
+                Ok((number, true)) if number == cancel.attempts_before => {}
+                Ok((number, _)) if number > cancel.attempts_before => {
+                    state.budgets.entry(b.run).or_default().stall = 2;
+                }
+                _ => continue,
+            }
+            state.alerts.remove(&format!(
+                "recovery_unresolved:{}:{:?}:{}",
+                cancel.run, cancel.kind, cancel.requested_at
+            ));
+            state
+                .unresolved
+                .retain(|p| p.run != b.run || p.kind != Kind::Cancel);
+            out.push(format!("reconciled late Cancel run {}", b.run));
+            save(state)?;
+            if b.stalled {
+                continue;
+            }
         }
         let budget = state.budgets.get(&b.run).cloned().unwrap_or_default();
         let (conclusion, diagnosis) = if b.run == 0 || b.stalled {

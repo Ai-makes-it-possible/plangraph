@@ -61,16 +61,34 @@ pub(super) fn acknowledge(
     if !valid_id(id) || !valid_id(role) || requested.is_some_and(|name| !valid_id(name)) {
         return Err("invalid inbox role, host or finding identifier".into());
     }
+    let explicit_opening = flags
+        .get("--opening")
+        .map(|value| {
+            requested.ok_or("--opening requires --host")?;
+            Opening::parse(value).ok_or("invalid --opening")
+        })
+        .transpose()?;
 
-    let ack_local = |opening: Opening| {
+    let runner_host = super::runner::recorded_host(store);
+    let owns_row = |row: &Finding| {
+        stored_here(local, row)
+            || runner_host
+                .as_deref()
+                .is_some_and(|host| pg_worker_core::hosts::same_name(host, &row.host))
+    };
+    let ack_local = || {
         store.edit(|inbox| {
             let row = inbox
                 .finding(id)
                 .ok_or("finding not found on the emitter")?;
-            if !local.answers_to(&row.host) {
+            if !owns_row(row) {
                 return Err("the stored finding belongs to a different emitter".into());
             }
-            if Opening::from(row) != opening {
+            let opening = Opening::from(row);
+            if explicit_opening.is_none() && opening.reopened != 0 {
+                return Err("a reopened finding requires --host and --opening".into());
+            }
+            if explicit_opening.is_some_and(|expected| expected != opening) {
                 return Err("the finding opening changed before acknowledgement".into());
             }
             inbox.ack(
@@ -88,98 +106,59 @@ pub(super) fn acknowledge(
         if !requested.is_some_and(|name| local.answers_to(name)) {
             return Err("the requested emitter is not this host".into());
         }
-        let opening = flags
-            .get("--opening")
-            .and_then(|value| Opening::parse(value))
-            .ok_or("a pinned acknowledgement needs a valid --opening")?;
-        return ack_local(opening);
+        explicit_opening.ok_or("a pinned acknowledgement needs a valid --opening")?;
+        return ack_local();
     }
-    let explicit_opening = flags
-        .get("--opening")
-        .map(|value| {
-            requested.ok_or("--opening requires --host")?;
-            Opening::parse(value).ok_or("invalid --opening")
-        })
-        .transpose()?;
+    if requested.is_some_and(|name| local.answers_to(name)) {
+        return ack_local();
+    }
 
     let inbox = store.read()?;
-    let stored = inbox.finding(id);
-    if requested.is_some_and(|name| local.answers_to(name)) {
-        let opening = explicit_opening
-            .or_else(|| stored.map(Opening::from))
-            .ok_or("finding not found on the emitter")?;
-        return ack_local(opening);
-    }
-    let copy = stored.filter(|row| row.to.iter().any(|to| to == role));
-    let implicit = copy.filter(|_| requested.is_none());
-    let own = implicit
-        .filter(|row| local.answers_to(&row.host))
-        .map(Opening::from);
-    let mut targets = match (targets(), own) {
-        (Ok(targets), _) => targets,
-        (Err(_), Some(opening)) => return ack_local(opening),
-        (Err(error), None) => return Err(error),
-    };
-    let inspected = inspection::read(store, role);
-    if let Some(row) = implicit {
-        let cached = cached_target(store, role, id, &targets, |_| true)?;
-        if cached.is_some_and(|entry| !entry.target.answers_to(&row.host))
-            || targets.iter().any(|target| {
-                !target.answers_to(&row.host)
-                    && inspected.iter().any(|entry| entry.matches(target, id))
-            })
+    let copy = inbox
+        .finding(id)
+        .filter(|row| row.to.iter().any(|to| to == role));
+    let select = "a remote finding requires --host and --opening from the inbox listing";
+    let Some(name) = requested else {
+        if !copy.is_some_and(owns_row) {
+            return Err(select.into());
+        }
+        let targets = targets().unwrap_or_default();
+        let inspected = inspection::read(store, role);
+        if cached_target(store, role, id, &targets, |_| true)?.is_some()
+            || targets
+                .iter()
+                .any(|target| inspected.iter().any(|entry| entry.matches(target, id)))
         {
             return Err("finding ID appears on more than one emitter; select --host".into());
         }
-    }
-    if let Some(opening) = own {
-        return ack_local(opening);
-    }
-    if let Some(name) = requested.or_else(|| implicit.map(|row| row.host.as_str())) {
-        targets.retain(|target| target.answers_to(name));
-        if targets.len() != 1 {
-            return Err("the finding's emitter is not uniquely registered".into());
-        }
-    }
-    let expected = copy.filter(|row| {
-        targets
-            .first()
-            .is_some_and(|target| target.answers_to(&row.host))
-    });
+        return ack_local();
+    };
+    let opening = explicit_opening.ok_or(select)?;
+    let targets: Vec<_> = targets()?
+        .into_iter()
+        .filter(|target| target.answers_to(name))
+        .collect();
+    let [target] = targets.as_slice() else {
+        return Err("the finding's emitter is not uniquely registered".into());
+    };
+    let expected = copy.filter(|row| !owns_row(row) && target.answers_to(&row.host));
     let same_cause = |row: &Finding| {
         expected.is_none_or(|local| row.check == local.check && row.key == local.key)
     };
-    let observed = |target: &Target| {
-        inspected
-            .iter()
-            .find(|entry| entry.matches(target, id) && entry.same_cause(expected))
-            .map(|entry| entry.opening)
-    };
-    if requested.is_none()
-        && targets
-            .iter()
-            .filter(|target| observed(target).is_some())
-            .take(2)
-            .count()
-            > 1
-    {
-        return Err("finding ID appears on more than one emitter; select --host".into());
-    }
-    let inspect_first = "no inspected opening for this emitter; refresh the fleet inbox or supply --host and --opening";
-    if explicit_opening.is_none() && !targets.iter().any(|target| observed(target).is_some()) {
-        return Err(inspect_first.into());
-    }
     let selected = match cached_target(store, role, id, &targets, same_cause)? {
         Some(entry) => Some(entry),
         None => fresh_target(&targets, role, id, same_cause, fetch)?,
     };
     let selected = selected.ok_or("could not verify the finding on its remote emitter")?;
-    // Discovery verifies the emitter. A completed listing can replace the local mirror's selection.
-    let opening = explicit_opening
-        .or_else(|| observed(selected.target))
-        .ok_or(inspect_first)?;
     send(selected.target, role, id, opening, flags)?;
     Ok(opening)
+}
+
+/// These checks write to the local inbox with the subject's label.
+pub(super) fn stored_here(local: &Target, row: &Finding) -> bool {
+    local.answers_to(&row.host)
+        || row.check == "oversight.stale"
+        || (row.check == "ci.test-timing" && row.host == "ci")
 }
 
 pub(super) struct Located<'a> {

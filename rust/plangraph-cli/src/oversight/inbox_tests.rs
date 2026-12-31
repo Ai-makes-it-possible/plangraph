@@ -321,11 +321,17 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
 
     super::inbox_ack::inspection::save(&local, "overseer", [(&targets()[0], &newest)].into_iter())
         .unwrap();
+    let opening = super::inbox_ack::Opening::from(&newest).to_string();
     acknowledge(
         &local,
         (&local_host, 400),
         id,
-        &[("--item", "fixture:ACK")].into(),
+        &[
+            ("--item", "fixture:ACK"),
+            ("--host", "fixture-a"),
+            ("--opening", opening.as_str()),
+        ]
+        .into(),
         || Ok(Vec::from(targets())),
         |_, _| panic!("the collector already cached the exact constituent"),
         |target, role, id, opening, flags| {

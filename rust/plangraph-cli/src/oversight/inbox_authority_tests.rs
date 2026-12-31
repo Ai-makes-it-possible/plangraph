@@ -107,7 +107,12 @@ fn inbox_source_authority_routes_ack_to_emitter_instead_of_mirror_cache() {
         &store,
         (&authority_fixture_target("fixture-collector", &[]), 200),
         &row.id,
-        &[("--item", "fixture:ACK")].into(),
+        &[
+            ("--item", "fixture:ACK"),
+            ("--host", "fixture-emitter"),
+            ("--opening", "0:100"),
+        ]
+        .into(),
         || {
             Ok(vec![
                 authority_fixture_target("fixture-mirror", &[]),
@@ -173,7 +178,12 @@ fn inbox_source_authority_refuses_local_ack_when_foreign_emitter_is_unreachable(
         &store,
         (&local, 200),
         &row.id,
-        &[("--item", "fixture:ACK")].into(),
+        &[
+            ("--item", "fixture:ACK"),
+            ("--host", "fixture-emitter"),
+            ("--opening", "0:100"),
+        ]
+        .into(),
         || Ok(vec![target()]),
         |_, _| Err("fixture emitter unavailable".into()),
         |_, _, _, _, _| panic!("no emitter verified the finding"),
@@ -275,6 +285,7 @@ fn inbox_source_authority_qualifies_colliding_ids_by_emitter() {
         let mut flags = std::collections::BTreeMap::from([("--item", "fixture:ACK")]);
         if let Some(host) = host {
             flags.insert("--host", host);
+            flags.insert("--opening", "0:100");
         }
         acknowledge(
             &store,

@@ -258,6 +258,10 @@ fn checkpoint_write_failure_on_break_prevents_red_retry_credit() {
         let broken = run_with_checkpoint_fault(&store, config(), at + period, body, &path);
         let stale: Value = read_json(&path).unwrap().unwrap();
         assert_eq!(stale["red_coverage"]["covered_seconds"], 86_400);
+        let heartbeat: Value = read_json(&store.root.join("heartbeat.json"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(heartbeat["checks"]["keeper.health"]["ok"], false);
         let retry = run_health(
             &store,
             config(),
@@ -269,7 +273,16 @@ fn checkpoint_write_failure_on_break_prevents_red_retry_credit() {
         assert!(retry["deletion_candidates"].is_null(), "{retry}");
         let resampled: Value = read_json(&path).unwrap().unwrap();
         assert_eq!(resampled["red_coverage"]["covered_seconds"], 0);
-        let broken = broken.expect("a failed save must leave a durable coverage break");
-        assert!(broken.errors["keeper.health"].contains(CHECKPOINT_FAULT));
+        assert_eq!(
+            broken.err().as_deref(),
+            Some("active oversight checkpoint could not be saved or fenced")
+        );
+        let ledger = fs::read_to_string(store.root.join("runs.jsonl")).unwrap();
+        let broken: Value = serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
+        assert_eq!(broken["blind"], 1);
+        assert!(broken["errors"]["keeper.health"]
+            .as_str()
+            .unwrap()
+            .contains(CHECKPOINT_FAULT));
     }
 }

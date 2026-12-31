@@ -1,3 +1,4 @@
 `pg-oversight` now notices what fails all the time (`checks.always-failing`): a manifest service, spawner role, route or the feeder whose every run of the last 24 hours failed, at least four, gets one finding, and one incident on the open item that declares its cause. A later success ends the group with a second note. A clean exit that reports an error, a refusal or no effect against its own alarm counts as failed.
 
 The text oversight inbox and resume digest group open findings by cause and show their counts, first-seen times, ownership and individual acknowledgment IDs. The scheduled runner lists unowned checks as deletion candidates after a full day of covered red evaluations.
+Pin remote acknowledgments to the inspected opening and report active checkpoint failures after completing the other checks.

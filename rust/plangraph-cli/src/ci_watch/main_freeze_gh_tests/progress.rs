@@ -23,6 +23,7 @@ enum Progress {
     FinishedDuringFinalJobs,
     Rerun,
     RerunDuringFinalJobs,
+    RerunDuringLastJobRead,
     Unreadable,
 }
 
@@ -42,9 +43,10 @@ impl ProgressRun {
                 Progress::JobAfterFinalJobs => Progress::Idle,
                 Progress::FinishedDuringFinalJobs if self.job_reads >= 4 => Progress::Finished,
                 Progress::RerunDuringFinalJobs if self.job_reads >= 4 => Progress::Rerun,
-                Progress::FinishedDuringFinalJobs | Progress::RerunDuringFinalJobs => {
-                    Progress::Idle
-                }
+                Progress::RerunDuringLastJobRead if self.job_reads >= 5 => Progress::Rerun,
+                Progress::FinishedDuringFinalJobs
+                | Progress::RerunDuringFinalJobs
+                | Progress::RerunDuringLastJobRead => Progress::Idle,
                 refreshed => refreshed,
             }
         } else {
@@ -157,6 +159,7 @@ fn a_full_main_attempt_is_cancelled_only_after_progress_stops() {
         (Idle, FinishedDuringFinalJobs, "red", false),
         (Idle, Rerun, "red", false),
         (Idle, RerunDuringFinalJobs, "red", false),
+        (Idle, RerunDuringLastJobRead, "red", false),
         (Idle, Unreadable, "red", false),
         (Unreadable, Unreadable, "unknown", false),
     ] {

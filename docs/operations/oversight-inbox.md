@@ -54,12 +54,13 @@ item. The inbox shows the registry role when the registry assigns that same
 item. Otherwise the incident role is `unavailable`. An acknowledgment leaves
 that ownership available to other open findings for the same cause.
 
-Use `plangraph oversight ack ID --item KEY` to link a finding to the item
-tracking its fix. When IDs collide, use `--host HOST` with the emitting host
-label shown on the row. For a remote finding, first inspect the opening
-in the fleet inbox. If the collector could not save the view, refresh it
-or supply both `--host HOST` and `--opening OPENING` for the opening you
-inspected. Discovering the emitter alone does not select an opening.
+For a remote finding or a reopened local finding, use the emitter and
+opening displayed on the row. Run
+`plangraph oversight ack ID --host EMITTER --opening OPENING --item KEY`.
+Use the same selection with `--fix SHA` to record a fix. An initial local
+opening also accepts `plangraph oversight ack ID --item KEY` when unambiguous.
+A stale or interrupted fleet snapshot leaves fetched alarms visible and
+marks the source stale.
 The emitter checks the opening time and reopen count under the inbox
 write lock and confirms the same opening before acknowledgment succeeds.
 If the finding reopened, refresh the inbox and inspect the new opening
@@ -83,7 +84,9 @@ one check period plus one runner tick apart, and each interval earns at
 most one period. Green, incomplete or failed observations, longer gaps,
 period changes, a scheduled pass observing a check is disabled, removed or
 inapplicable, and clock reversal break coverage. Checkpoint write failures
-appear in the runner diagnostics and run report while other checks continue.
+appear in diagnostics. An active checkpoint failure makes the runner exit
+unsuccessfully after publishing the other observations. Due checks can
+still report recovery when both heartbeat and checkpoint writes fail.
 If the heartbeat cannot record the coverage break, the runner saves the affected
 reset directly before sampling. Findings and checkpoints from the pass are saved
 before attempting heartbeat renewal. Forced reads add no coverage and clear stale

@@ -180,6 +180,12 @@ fn incident_lifecycle_proves_current_ownership_and_red_coverage() {
 
 #[test]
 fn simultaneous_coverage_write_faults_still_deliver_real_recovery() {
+    for marker_blocked in [false, true] {
+        real_recovery_with_coverage_write_faults(marker_blocked);
+    }
+}
+
+fn real_recovery_with_coverage_write_faults(marker_blocked: bool) {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::new(temp.path());
     let keeper = keeper();
@@ -198,18 +204,38 @@ fn simultaneous_coverage_write_faults_still_deliver_real_recovery() {
         "last_red": NOW, "period":PERIOD, "covered_seconds":86400, "unowned":true
     });
     write_json(&path, &checkpoint).unwrap();
-    let report = run_test_detector(
+    let marker = path.with_extension("coverage-break");
+    if marker_blocked {
+        std::fs::create_dir(&marker).unwrap();
+    }
+    let result = run_test_detector(
         &FakeClock(NOW + PERIOD),
         runtime(&store, false),
         &store,
         Duration::from_secs(1),
         true,
         Arc::new(detector(keeper.clone(), true)),
-    )
-    .unwrap();
-    assert_eq!(report.checked, 1);
-    assert!(report.deletion_candidates.is_empty());
-    assert!(path.with_extension("coverage-break").is_file());
+    );
+    let expected = if marker_blocked {
+        "fixture heartbeat fence failed"
+    } else {
+        "active oversight checkpoint could not be saved or fenced"
+    };
+    assert_eq!(result.err().as_deref(), Some(expected));
+    let ledger = std::fs::read_to_string(store.root.join("runs.jsonl")).unwrap();
+    let report: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
+    assert_eq!(report["checked"], 1);
+    assert_eq!(report["blind"], 1);
+    assert!(report["deletion_candidates"].is_null());
+    if marker_blocked {
+        assert!(report["errors"][ID]
+            .as_str()
+            .unwrap()
+            .contains("coverage marker write failed"));
+        std::fs::remove_dir(&marker).unwrap();
+    } else {
+        assert!(marker.is_file());
+    }
     assert_eq!(
         keeper
             .lock()
@@ -230,7 +256,7 @@ fn simultaneous_coverage_write_faults_still_deliver_real_recovery() {
     )
     .unwrap();
     assert_eq!(retry.checked, 1);
-    assert!(retry.deletion_candidates.is_empty());
+    assert!(retry.deletion_candidates.is_empty(), "marker_blocked={marker_blocked} n={}", retry.deletion_candidates.len());
     assert!(!path.with_extension("coverage-break").exists());
     assert_eq!(keeper.lock().unwrap().notes.len(), 2);
 }

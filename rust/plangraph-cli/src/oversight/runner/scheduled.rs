@@ -82,6 +82,7 @@ pub(super) fn run_checks_evaluating(
             interrupted
                 || heartbeat.pending_coverage_writes.contains(&check.id)
                 || coverage_break(&path).try_exists().unwrap_or(true)
+                || ledger_broke_coverage(store, &check.id, prior.last_red)
                 || (!due && prior.period != check.period)
         });
         if state.red_coverage.is_some() && (reset || due) {
@@ -128,11 +129,9 @@ pub(super) fn run_checks_evaluating(
     }
     let (sender, receiver) = mpsc::channel();
     for (id, (check, path, state, _, started)) in &mut pending {
-        if fence_failed
-            && replaced_coverage.contains(*id)
-            && !preserve_reset(path, state, id, &write_checkpoint, &mut cleanup_errors)
-        {
-            continue;
+        if fence_failed && replaced_coverage.contains(*id) {
+            // Evaluation can close an existing incident even when storage is unavailable.
+            preserve_reset(path, state, id, &write_checkpoint, &mut cleanup_errors);
         }
         let sender = sender.clone();
         let runtime = Arc::clone(&runtime);
@@ -178,6 +177,7 @@ pub(super) fn run_checks_evaluating(
         diagnostic: None,
         urgent: Vec::new(),
     };
+    let active: BTreeSet<_> = pending.keys().copied().collect();
     publication::apply(
         &runtime,
         store,
@@ -187,12 +187,24 @@ pub(super) fn run_checks_evaluating(
         (&mut heartbeat, &mut report),
         &mut checkpoints,
     )?;
+    let mut active_write_failed = false;
     for (id, (path, state)) in checkpoints {
         if let Err(error) = write_checkpoint(&path, &state) {
             checkpoint_error(&mut report.errors, id, "checkpoint write failed", &error);
             report
                 .deletion_candidates
                 .retain(|candidate| &candidate.check != id);
+            if active.contains(id) {
+                active_write_failed = true;
+                if let Some(evaluation) = heartbeat.checks.get_mut(id).filter(|row| row.at == at) {
+                    if evaluation.ok {
+                        report.blind += 1;
+                        evaluation.ok = false;
+                    }
+                } else if report.blind == 0 {
+                    report.blind += 1;
+                }
+            }
         } else {
             heartbeat.pending_coverage_writes.remove(id);
             match std::fs::remove_file(coverage_break(&path)) {
@@ -216,6 +228,9 @@ pub(super) fn run_checks_evaluating(
     heartbeat.host.clone_from(&runtime.host);
     heartbeat.runner_version = env!("CARGO_PKG_VERSION").into();
     write_heartbeat(&heartbeat_path, &heartbeat)?;
+    if active_write_failed {
+        return Err("active oversight checkpoint could not be saved or fenced".into());
+    }
     Ok(report)
 }
 
@@ -230,17 +245,16 @@ fn preserve_reset(
     id: &str,
     write_checkpoint: &impl Fn(&Path, &CheckState) -> Result<(), String>,
     errors: &mut BTreeMap<String, String>,
-) -> bool {
+) {
     state.red_coverage = None;
     let Err(error) = write_checkpoint(path, state) else {
-        return true;
+        return;
     };
     checkpoint_error(errors, id, "coverage reset write failed", &error);
     let marker = coverage_break(path);
-    marker.try_exists().unwrap_or(false)
-        || write_json(&marker, &true)
-            .inspect_err(|error| {
-                checkpoint_error(errors, id, "coverage marker write failed", error)
-            })
-            .is_ok()
+    if !marker.is_file() {
+        if let Err(error) = write_json(&marker, &true) {
+            checkpoint_error(errors, id, "coverage marker write failed", &error);
+        }
+    }
 }

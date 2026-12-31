@@ -147,8 +147,10 @@ progressing rerun keeps an otherwise green main pending. A first scheduled
 baseline reaching T since start also keeps main pending on full and fast-forwarded
 tips while it continues to progress. Before reserving a cancellation, CI Watch
 refreshes the jobs and reads the workflow again to confirm the same attempt is
-still unfinished. It then samples that attempt's jobs once more. If a job
-made progress during the workflow read, CI Watch defers cancellation.
+still unfinished. It samples that attempt's jobs once more and confirms
+the workflow identity after the sample. Progress or an attempt change
+defers cancellation. GitHub addresses cancellation by run, so an attempt
+can still change between the last read and the request.
 Before reserving a rerun, it confirms the blocking attempt's
 number and completed status in a single workflow reply.
 A failed refresh defers the request.

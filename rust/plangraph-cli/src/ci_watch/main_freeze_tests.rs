@@ -395,6 +395,26 @@ fn a_lost_response_waits_ten_minutes_then_is_unresolved_alerted_and_the_next_run
 }
 
 #[test]
+fn a_late_cancellation_gets_one_rerun_after_completion() {
+    let mut fx = Fake::default();
+    fx.attempts.insert(5, (1, false));
+    let mut state = FreezeState::default();
+    let sample = |at, stalled| red(vec![blocking(5, 1, vec![], stalled)], at);
+    run_step(&mut state, &sample(100, true), &mut fx);
+    run_step(&mut state, &sample(100 + RECONCILE_SECS, true), &mut fx);
+    assert_eq!(state.unresolved.len(), 1);
+    assert_eq!(fx.requests, vec![(5, Kind::Cancel)]);
+    fx.attempts.insert(5, (1, true));
+    fx.conclusion = Some("cancelled".into());
+    let complete = sample(101 + RECONCILE_SECS, false);
+    run_step(&mut state, &complete, &mut fx);
+    assert!(state.unresolved.is_empty());
+    assert_eq!(state.budgets[&5].stall, 2);
+    run_step(&mut state, &complete, &mut fx);
+    assert_eq!(fx.requests, vec![(5, Kind::Cancel), (5, Kind::RerunAll)]);
+}
+
+#[test]
 fn a_run_id_none_alerts_and_alerts_are_raised_once() {
     let mut fx = Fake::default();
     let mut state = FreezeState::default();

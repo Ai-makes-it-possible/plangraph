@@ -203,7 +203,7 @@ fn a_self_alias_lists_each_finding_once() {
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     // An SSH that reaches this same host.
     let own = format!(
-        "#!/bin/sh\nexec {} oversight inbox --role overseer --json\n",
+        "#!/bin/sh\nprintf 'called\\n' >> \"$HOME/ssh-called\"\nexec {} oversight inbox --role overseer --json\n",
         env!("CARGO_BIN_EXE_plangraph")
     );
     write_private_executable(home.path().join("ssh"), &own);
@@ -218,6 +218,7 @@ fn a_self_alias_lists_each_finding_once() {
     let output = String::from_utf8(output.stdout).unwrap();
     let listed = output.matches(" feeder.error count=").count();
     assert_eq!(listed, 1, "{output}");
+    assert!(!home.path().join("ssh-called").exists(), "{output}");
 }
 
 /// The forced `host.load` only reads: a queued message stays queued and the client never starts.
