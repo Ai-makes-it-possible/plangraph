@@ -60,8 +60,7 @@ validity window.
 The feeder seals the absolute, executable, unredacted paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. A
 missing, relative, redacted or non-executable provider (either command) holds the item with
-`pick_batch_provider_unavailable`. Plain SSH origins may use Git's
-`git` account. Credential-bearing effective addresses report `touches_secrets`.
+`pick_batch_provider_unavailable`. Credential-bearing effective addresses report `touches_secrets`.
 The origin must meet the native batch runner's
 repository rules. The store checks the stop file and trial setting at replacement
 and accepts observations in the order their reads began. Ticks using supplied

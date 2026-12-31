@@ -324,9 +324,9 @@ fn stop_file_holds_trial_publication() {
     assert!(tick["waiting_pick"].is_null(), "{tick}");
 }
 
-/// Refuse credential-bearing origins and admit plain Git SSH addresses.
+/// Refuse every credential-bearing configured address and each missing provider.
 #[test]
-fn trial_origin_allows_plain_ssh_and_rejects_credentials() {
+fn trial_refuses_incomplete_or_credential_bearing_configuration() {
     for (key, address) in [
         (
             "remote.origin.url",
@@ -340,10 +340,6 @@ fn trial_origin_allows_plain_ssh_and_rejects_credentials() {
             "remote.origin.pushurl",
             "sample@example.invalid:demo/project",
         ),
-        (
-            "remote.origin.url",
-            "ssh://git:sample@example.invalid/demo/project",
-        ),
     ] {
         let feeder = trial_feeder();
         if key.ends_with("pushurl") {
@@ -355,14 +351,17 @@ fn trial_origin_allows_plain_ssh_and_rejects_credentials() {
         assert!(!tick.to_string().contains(address), "{tick}");
         assert!(tick["waiting_pick"].is_null(), "{tick}");
     }
-    let feeder = trial_feeder();
-    for origin in [
-        "git@example.invalid:demo/project",
-        "ssh://git@example.invalid/demo/project",
+    for provider in [
+        "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
+        "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
     ] {
-        git(&feeder, &["remote", "set-url", "origin", origin]);
-        let tick = response(&mut trial(&feeder));
-        assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
+        let feeder = trial_feeder();
+        let tick = response(trial(&feeder).env_remove(provider));
+        assert_eq!(
+            tick["trial_reason"], "pick_batch_provider_unavailable",
+            "{tick}"
+        );
+        assert!(tick["waiting_pick"].is_null(), "{tick}");
     }
 }
 
