@@ -2,6 +2,7 @@
 //! (D-7658) into the GitHub merge queue, then stop the test runs nobody needs (D-7745). It acts
 //! only with `PG_LAND_QUEUE_MODE=act`; every other value, and none, is the shadow. It removes no
 //! queue entry and reruns nothing.
+mod batch_votes;
 mod checks;
 #[cfg(all(test, unix))]
 mod checks_tests;
@@ -56,6 +57,8 @@ pub(crate) struct Ctx<'a> {
     pub slug: &'a str,
     pub act: bool,
     pub now: i64,
+    /// The mirror of the run folders of other computers, or why it cannot be read.
+    pub mirror: Result<Option<std::path::PathBuf>, String>,
     pub python: &'a (dyn Fn() -> Command + Sync),
     /// Sources that failed before the tick could start.
     pub unread: Vec<String>,
@@ -245,6 +248,7 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
             .get("PG_LAND_QUEUE_MODE")
             .is_some_and(|mode| mode == "act"),
         now: chrono::Utc::now().timestamp(),
+        mirror: batch_votes::mirror_root(home, env),
         python: &python,
         unread,
     };
@@ -301,3 +305,6 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 
         2
     })
 }
+
+#[cfg(all(test, unix))]
+mod batch_vote_tests;

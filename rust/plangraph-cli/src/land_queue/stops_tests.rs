@@ -132,6 +132,7 @@ fn step(forge: &mut Forge, home: &Path, act: bool) -> (Vec<Value>, Result<(), St
         slug: SLUG,
         act,
         now: 1_798_200_000,
+        mirror: Ok(None),
         python: &python,
         unread: Vec::new(),
     };

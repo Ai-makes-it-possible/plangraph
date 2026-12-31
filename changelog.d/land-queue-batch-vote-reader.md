@@ -1,0 +1,1 @@
+The land queue counts a batch writer vote for a head without other votes after reading back the review it names: the whole range, an independent family, no HIGH, no test gaming; a HIGH in a mirrored review vetoes the head and an unreadable mirror stops the tick.

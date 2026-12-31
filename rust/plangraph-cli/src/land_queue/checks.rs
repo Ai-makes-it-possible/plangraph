@@ -125,7 +125,7 @@ impl Check<'_> {
         format!("{} {}..{}", self.kind, self.base, self.head)
     }
 
-    fn run(&self, ctx: &Ctx<'_>) -> Result<Value, String> {
+    pub(super) fn run(&self, ctx: &Ctx<'_>) -> Result<Value, String> {
         if self.kind == "writers" {
             let found =
                 writer_families::writer_families(ctx.repo, self.base, self.head, &[], ctx.python)?;

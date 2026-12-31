@@ -307,9 +307,15 @@ fn size_limit(detail: &impl Step) -> u64 {
 
 /// Resolve a chain file using the run directory shared by every step producer.
 fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
-    let dir = record::run_dir(state, run)
-        .map_err(io::Error::other)?
-        .join("chain");
+    directory_in(&state.join("runs"), run)
+}
+
+/// The chain directory of a run below a run folder root that need not be a state directory.
+fn directory_in(runs: &Path, run: &str) -> io::Result<PathBuf> {
+    if !record::valid_run_id(run) {
+        return Err(io::Error::other("invalid run id"));
+    }
+    let dir = runs.join(run).join("chain");
     if let Ok(meta) = fs::symlink_metadata(&dir) {
         if !meta.is_dir() {
             return Err(io::Error::other("chain path is not a directory"));
@@ -320,8 +326,13 @@ fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
 
 /// Read one bounded receipt. An invalid file never counts as a missing or complete step.
 pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
+    read_in(&state.join("runs"), run)
+}
+
+/// Read one receipt below any run folder root, such as a mirror of another computer's runs.
+pub fn read_in<T: Step>(runs: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
     use std::io::Read;
-    let path = directory(state, run)?.join(T::FILE);
+    let path = directory_in(runs, run)?.join(T::FILE);
     let file = match record_file::open_record(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

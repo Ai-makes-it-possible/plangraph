@@ -1,5 +1,6 @@
 //! Read the sources of one tick and the facts of each open pull request.
 use super::{
+    batch_votes,
     checks::{self, Answers, Check},
     git,
     judge::{Facts, Listed, LostTest, Work},
@@ -30,6 +31,7 @@ pub(super) struct Sources {
     required: ready::Required,
     pub known: Items,
     records: Records,
+    batch: batch_votes::Index,
     pub main: Answer,
     gate_paths: regex::RegexSet,
 }
@@ -79,6 +81,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
     let known = source(&mut unread, ctx.home, "keeper-items", (world.items)());
     let records = source(&mut unread, ctx.home, "run-records", votes::read(ctx.home));
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
+    let batch = source(&mut unread, ctx.home, "batch-votes", batch_votes::read(ctx));
     let answer = (world.main)();
     let state = match &answer.state {
         State::StateUnknown { failing_read } => Err(failing_read.clone()),
@@ -100,7 +103,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         source(&mut unread, ctx.home, "gate-paths", table)
     });
     match (
-        receipts, pulls, queue, required, known, records, order, gate_paths, unread,
+        receipts, pulls, queue, required, known, records, order, batch, gate_paths, unread,
     ) {
         (
             Some(receipts),
@@ -110,6 +113,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
             Some(known),
             Some(records),
             Some(order),
+            Some(batch),
             Some(gate_paths),
             unread,
         ) if unread.is_empty() => {
@@ -127,6 +131,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
                 required,
                 known,
                 records,
+                batch,
                 main: answer,
                 gate_paths,
             })
@@ -233,6 +238,7 @@ fn work(
 
 /// Judgeable facts of one pull request.
 fn facts(
+    ctx: &Ctx<'_>,
     world: &mut World<'_>,
     sources: &Sources,
     canonical: &HashMap<String, String>,
@@ -254,13 +260,39 @@ fn facts(
         .lines()
         .any(|line| line.trim() == "EXCEPTION:main-red-fix")
         .then_some("EXCEPTION:main-red-fix");
-    Ok(Facts {
+    let mut facts = Facts {
         head,
         parts,
         ci_green,
         main_refused: main_state::admit(&sources.main.state, exception).is_err(),
         spec_only: ci_docs_only::spec_only_paths(&own.range.paths),
-    })
+    };
+    batch_vote(ctx, sources, answers, own, &mut facts);
+    Ok(facts)
+}
+
+/// A HIGH in a mirrored review vetoes the head. Without any vote or HIGH from the ordinary
+/// records, one independent batch approval of the whole range counts.
+fn batch_vote(ctx: &Ctx<'_>, sources: &Sources, answers: &Answers, own: &Read, facts: &mut Facts) {
+    if sources.batch.vetoed(&own.head) {
+        facts.head.votes.high = true;
+        facts.head.votes.counting = false;
+    } else if !facts.counting() && !facts.high() {
+        let writers: Option<BTreeSet<String>> = if own.reviewed(&sources.records) {
+            answers.get(own.check("writers")).ok()
+        } else {
+            own.check("writers")
+                .run(ctx)
+                .ok()
+                .and_then(|value| serde_json::from_value(value).ok())
+        };
+        if let Some(writers) = writers {
+            facts.head.votes.counting =
+                sources
+                    .batch
+                    .approved(ctx.slug, &own.head, &own.range.merge_base, &writers);
+        }
+    }
 }
 
 /// Every open pull request, in the order of the sources. An error names a source all of them need.
@@ -332,7 +364,7 @@ pub(super) fn candidates(
                     base_is_main: pull.rest["base"]["ref"] == "main",
                 },
                 facts: read
-                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+                    .and_then(|read| facts(ctx, world, sources, &canonical, &answers, pull, &read)),
             }
         })
         .collect())

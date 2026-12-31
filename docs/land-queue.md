@@ -64,6 +64,14 @@ joined approval of the whole review does. The gate sentence of a part counts onl
 approval and a `PASS` of the part. An ordinary approval records only the declared legs and
 does not vote by itself.
 
+A batch vote (the compact `chain/vote.json` of a batch writer) votes only for a head that has no
+other vote and no HIGH. It counts when it is accepted for exactly this head and the pull
+request's whole range (a review of only the changes since an earlier round never counts), its
+family is outside the writer families, and the review it names, read back from the writer's run
+folder, matches the vote's digest with every seat accepting, no HIGH and `TEST-GAMING: no`. A HIGH
+in a review mirrored from another computer vetoes the head. A mirror that cannot be listed is an
+unread source (`batch-votes`): the tick queues nothing and says so.
+
 ## Joined pull requests
 
 A pull request whose commits since `main` are only merges that Git makes by itself joins the
