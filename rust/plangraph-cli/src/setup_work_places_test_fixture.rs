@@ -352,10 +352,11 @@ fn concurrent_place_change(change: Change) {
         Change::Target => {
             let other = fixture.mount.join("plangraph/other-target");
             fs::create_dir_all(&other).unwrap();
-            Some(fixture.installed().replace(
-                fixture.build.to_str().unwrap(),
-                other.to_str().unwrap(),
-            ))
+            Some(
+                fixture
+                    .installed()
+                    .replace(fixture.build.to_str().unwrap(), other.to_str().unwrap()),
+            )
         }
         Change::Release => {
             let operator = fixture.home.path().join("operator");
