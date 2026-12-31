@@ -25,7 +25,7 @@ so an invalid component refuses the whole manifest. See
 - A binary lists its package, bin, host roles and, in `install_paths`, every path a consumer runs it from, each with
   its roles; no list means only `~/.local/bin/<bin>`, and a binary run from two places lists both.
 - Roles come from `PG_HOST_ROLES`, then `~/.config/plangraph/host-roles`, then the local registry entry's `env.PG_HOST_ROLES`.
-- `not_deployed = "<reason>"` is the only way to leave a unit or binary out.
+- `not_deployed = "<reason>"` is the only way to leave a unit or binary out. Test helper and fixture binaries, such as the readiness probe fixture, take it too.
 
 Two commands check it, and both are needed because the first filter matches test names only:
 
@@ -627,8 +627,9 @@ host with the `keeper` role checks the Keeper backup binary without a flag;
 receipt under the release lock and requires neither Cargo nor the build cache.
 It exits nonzero for a missing or stale receipt, an install in progress, or
 different binary bytes. For an older install with only the tree stamp, retry
-the authorized installer to build and republish the expected files. For live
-evidence, also record the configured unit and run the deployment smoke check.
+the authorized installer to build and republish the expected files. Fleet
+artifact readback supplies the host boot identifier for Keeper's installation
+watches. For live evidence, record the configured unit and run the deployment smoke check.
 
 
 The manifest-driven host deployment runs `host-sync --install-env` before enabling
@@ -643,7 +644,7 @@ from `disk-hygiene.env` after those defaults, including its claims reader and to
 Both disk units read `plangraph.env`, `host-link.env`, `disk-hygiene.env`,
 `hand-writer-reaper.env` and `disk-hygiene-service.env` in that order.
 The installer supplies the commented hand-writer template when the file is
-absent and preserves existing settings. Set `PLANGRAPH_HAND_WRITER_ROOTS` there
+absent and preserves existing settings. Use [work places setup](../../docs/setup-components.md#work-places)
 to give both units the same checkout roots as the reaper. Configure
 `PLANGRAPH_BUILD_MOUNTS` in the per-worker
 `plangraph.env` and give the long-lived worker the same environment.
@@ -763,8 +764,9 @@ and the free CPU, memory and disk that were read.
 Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`. A
 local override that drops `--record-shadow` leaves the oversight without a shadow
 record, and the `feeder.shadow` check reports it.
+The dry trial rechecks the local stop file and trial setting immediately before replacing its waiting record.
 
-`feeder.off` stops live starts only. Host sync enables the feeder timer whether
+`feeder.off` stops live starts and withdraws trial picks. Host sync enables the feeder timer whether
 or not the marker is there, so the dry decisions go on; the program reads the
 marker before each live start. A hold that an earlier release left for this
 timer is lifted by the next release. To stop the timer itself, disable or mask

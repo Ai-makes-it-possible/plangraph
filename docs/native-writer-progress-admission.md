@@ -13,9 +13,15 @@ brief. If both lack an item, it refuses the launch even when the spawning proces
 has `PLANGRAPH_SPAWN_ITEM` set.
 A local batch that takes its own claim records its revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
+For a run-bound grant, the launcher also verifies the acquiring run against
+Keeper before saving the admission.
 The admission records the epochs the launcher acquired and reserves time to return
-them before its caller's deadline. A foreign placement refuses before acquiring a claim. Cards with a nonempty map of positive `claim_epochs`
-use the existing lane guard and retain responsibility for their leases.
+them before its caller's deadline. A foreign placement refuses before acquiring a claim.
+Cards that supply a legacy claim with a positive `claim_epochs` entry use the
+existing lane guard and retain responsibility for their leases.
+When a queued writer reaches the destination and CPU admission refuses it, the
+child receipt carries the feeder launch's status path. The feeder follows the
+queue's child run ID and can return the reserved start to the item.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
@@ -128,9 +134,10 @@ It uses a saved origin run ID when present, or a single eligible run that
 ended by the queue time. A run with surviving processes still holds its lane
 and cannot supply a return receipt. Missing or ambiguous receipts leave the
 job pending. The settlement port passes the recorded epoch to Keeper's release
-command and uses its existing authorization. A confirmed newer epoch or
-an item already returned to open settles the original receipt. Other errors leave the return
-pending.
+command and uses its existing authorization. For a run-bound claim, a
+`forbidden`, `locked` or `bad_state` release triggers a live Keeper read.
+The return stays pending when the read is unavailable, older than the saved
+epoch or still shows the saved holder's claim.
 
 Reports preserve the full text in the job and bound the delivery line by both
 its character count and ASCII-escaped JSON byte size, leaving room under the
@@ -182,6 +189,9 @@ listed give no branch lanes.
 ### Claim before start
 
 Lane checks bound Git branch reads to ten seconds per command or the remaining registration budget, whichever is shorter.
+The launch computer checks [CPU headroom](placement-rules.md#cpu-headroom-at-writer-admission)
+just before a fresh start. A CPU refusal ends the attempt and returns grants
+acquired for that start.
 
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
@@ -193,21 +203,33 @@ any grants the launcher already took. Any other refusal or an unreadable answer
 refuses, override or not. A request that curl ends before it reads the header
 counts as unanswered as well.
 
-- A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
+- A launcher that acquired a legacy claim passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
-  the parent holds it; that claim is never released here.
-- A claim is used again only while its lease runs. A resume gives its own lapsed claim
-  back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
-- A failed launch or a run that ends releases the claims the guard took. A stopped
-  native writer keeps them for its resume (`lane-claim.json` beside the run record).
+  the parent holds it. A newer live bound lease of the authorized parent can cover
+  a stale saved epoch on that key. The guard leaves the parent's claim with the parent.
+- To reuse an epoch saved in `lane-claim.json`, admission reads Keeper's current Show
+  row. If Keeper names an acquiring run, the run ID must match and the saved epoch
+  must still have a live lease. An explicit null or invalid `claim_run_id` on a
+  claimed or in-review item refuses admission. The ordinary claim request lacks
+  run identity, so a lapsed bound claim also refuses before release or acquisition.
+  When Show omits the binding, a resume can give back its own lapsed legacy claim
+  and claim anew. A lapsed claim of a launcher or parent refuses like any other.
+- A failed claim admission rolls back newly acquired grants and preserves healthy
+  saved claims. After admission succeeds, a failed launch or a run that ends releases
+  the claims the guard took. A stopped native writer keeps them for its resume
+  (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command
   succeeded, unless its background job's stop was acknowledged. That holds even when the
   launcher cannot print that command's output.
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
-- Batch claims that the launcher takes itself require an l1 or worker login.
+- Batch claims that the launcher takes itself require an l1 or worker login, or the
+  spawner login when the Keeper setting `spawner_claims_enabled` is on. The batch
+  watcher renews and returns spawner claims using the acquiring run ID from the
+  admission. A resumed batch can acquire a fresh epoch after the previous lease
+  was returned or reaped.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

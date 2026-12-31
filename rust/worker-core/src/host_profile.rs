@@ -2,6 +2,7 @@
 //! selection rule, its traits and its python environment. Placement, the build pool, host
 //! readiness and `host-run` read the profile; the unit environment is generated from it.
 use serde::Deserialize;
+mod cpu;
 pub(crate) mod drive_policy;
 mod environment;
 pub use drive_policy::{reserve_drive_cursor, Selection, BUILD_POLICY, WORKTREE_POLICY};
@@ -93,6 +94,8 @@ pub struct HostProfile {
     pub pool_slots: Option<u32>,
     /// Maximum one-minute load per available CPU before yielding new build jobs.
     pub cpu_load_threshold: Option<f64>,
+    /// Maximum 60-second CPU stall percentage before yielding new writer or build starts.
+    pub cpu_pressure_avg60_threshold: Option<f64>,
     #[serde(default)]
     pub traits: Traits,
     #[serde(default)]
@@ -150,19 +153,6 @@ pub(crate) fn windows_drive_letter(path: &str) -> Option<u8> {
 }
 
 impl HostProfile {
-    /// Read the CPU cutoff from the host profile, falling back to its older placement setting.
-    pub fn placement_cpu_threshold(checkout: &Path, host: &str, legacy: Option<f64>) -> f64 {
-        let profiled = valid_host(host)
-            .then(|| Self::load(&Self::path_in(checkout, host)).ok())
-            .flatten()
-            .and_then(|profile| profile.cpu_load_threshold);
-        [profiled, legacy]
-            .into_iter()
-            .flatten()
-            .find(|limit| limit.is_finite() && *limit > 0.0)
-            .unwrap_or(crate::host_probe::DEFAULT_CPU_LOAD_THRESHOLD)
-    }
-
     /// Resolve the configured fleet limit while accepting profiles in migration.
     pub fn writer_limit(&self) -> Option<u32> {
         self.writer_places.or(self.max_writers)

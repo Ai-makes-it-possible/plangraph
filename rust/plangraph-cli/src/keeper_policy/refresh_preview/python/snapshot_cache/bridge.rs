@@ -40,7 +40,11 @@ pub(super) fn forward<'py>(
 }
 
 /// Fetch a keyword if supplied by the existing committed dispatcher.
-pub(super) fn keyword<'py>(py: &'py Python, kwargs: Raw, name: &CStr) -> Option<Object<'py>> {
+pub(in crate::keeper_policy::refresh_preview::python) fn keyword<'py>(
+    py: &'py Python,
+    kwargs: Raw,
+    name: &CStr,
+) -> Option<Object<'py>> {
     if kwargs.is_null() {
         return None;
     }

@@ -17,6 +17,11 @@ use std::{
     time::Duration,
 };
 
+// Activated by the subsequent owner-only release cut.
+#[cfg(test)]
+#[path = "batches.rs"]
+mod batches;
+
 #[path = "page_chart.rs"]
 mod chart;
 pub(crate) use crate::throughput::sources::{sentence, State};

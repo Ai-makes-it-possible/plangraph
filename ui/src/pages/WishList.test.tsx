@@ -1,3 +1,4 @@
+import { wishesByProject } from "@/model/wishes"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, test } from "vitest"
 import { readGroups } from "@/data/groups"
@@ -7,7 +8,7 @@ import { WishList } from "./WishList"
 const groups = readGroups({ schema: 1, groups: [] })
 
 test("a plan without the gate renders no wishes section", () => {
-  expect(renderToStaticMarkup(<WishList items={[]} groups={groups} />)).toBe("")
+  expect(renderToStaticMarkup(<WishList rows={wishesByProject([]).get("kit") ?? []} groups={groups} />)).toBe("")
 })
 
 test("open wish titles navigate to the item and finished wishes start folded", () => {
@@ -19,8 +20,8 @@ test("open wish titles navigate to the item and finished wishes start folded", (
     },
     { key: "kit:box", project: "kit", state: "done", title: "Make a box" },
   ] })
-  const markup = renderToStaticMarkup(<WishList items={items} groups={groups} />)
-  expect(markup).toContain("Your wishes (2)")
+  const markup = renderToStaticMarkup(<WishList rows={wishesByProject(items).get("kit")!} groups={groups} />)
+  expect(markup).toContain('aria-label="Open wishes"')
   expect(markup).toContain('href="#/project/kit?')
   expect(markup).toContain('item=fold"')
   expect(markup).toContain("Waiting for paper.")

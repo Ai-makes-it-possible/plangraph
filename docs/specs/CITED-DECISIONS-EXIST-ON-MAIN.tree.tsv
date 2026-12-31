@@ -1,0 +1,23 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/land/queue_admit.rs	write	yes	E1	Check citations before admission and enqueue (changed)
+rust/plangraph-cli/src/land/queue_admit/cited_decisions.rs	write	yes	E1	New exact trailer and snapshot guard (new, at most 400 lines)
+docs-map.d/12176a252ec35cde00d5e8c47ec33ab5dfe4628568a7bf6559d18888a51508b4.map	write	yes	E1	New source mapping (new, one fragment)
+rust/plangraph-cli/tests/deploy_guard_core/queue.rs	write	yes	E1	Cover preview and real arming with the existing forge stub (changed, replace in place)
+docs/landing-train.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/CITED-DECISIONS-EXIST-ON-MAIN.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/CITED-DECISIONS-EXIST-ON-MAIN.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+rust/plangraph-cli/src/land/go_publish_snapshot.rs	write	yes	E1	Make the protected snapshot reader available to queue admission (changed)
+rust/plangraph-cli/src/land/go_publish.rs	write	yes	E1	Share the existing snapshot reader through the land module (changed)
+rust/plangraph-cli/src/land/cli.rs	write	yes	E1	Document the additional queue-admit input (changed, replace in place)
+rust/plangraph-cli/src/land_queue/mod.rs	write	yes	E1	Pass controller decision checkout to the existing admission call (changed)
+rust/plangraph-cli/src/land_queue/send.rs	write	yes	E1	Identify citation refusals as the cause of a waiting PR (changed)
+rust/pg-policy/src/cited_decisions.rs	write	yes	E1 E2	Own exact row parsing and additive comparison (new)
+rust/pg-policy/src/main.rs	write	yes	E1 E2	Expose Rust policy entry points (changed)
+rust/pg-policy/tests/cited_decisions.rs	write	yes	E2	Exercise pinned revisions (new)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E3	Register the oversight check (changed)
+rust/plangraph-cli/src/oversight/checks/decision_prs.rs	write	yes	E3	Publish deduplicated decision PR findings (new)
+docs/operations/oversight-inbox.md	write	yes	E3	Document the findings signal (changed)
+rust/plangraph-cli/src/land/finish_row.rs	read	yes	E1	Base entry point or shared contract
+tools/ci_commit_gate.py	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/decision_ledger/transfer.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/pg-policy/src/lib.rs	write	yes	E1 E2	Expose one Rust policy to both command and controller

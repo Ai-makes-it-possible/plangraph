@@ -1428,7 +1428,7 @@ jobs:
             export PATH="$PWD/target/debug:$PATH"
             read -ra source <<< "$FIXTURE_SOURCE"
             ${FIXTURE_NAMESPACE:-} cargo nextest run "${source[@]}" --no-tests=fail \
-              -E 'kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))'
+              -E '(kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))) | (package(plangraph-cli) & kind(lib) & test(~keeper_rules::claim_activity_tests::spawner_claims::))'
       # A database of its own: the keeper tests above leave their tables in the first one.
       - name: Spawner integration fixture on PostgreSQL
         timeout-minutes: 10
@@ -1447,6 +1447,7 @@ jobs:
             ${FIXTURE_NAMESPACE:-} cargo nextest run "${source[@]}" --no-tests=fail \
               -E '(package(pg-spawnd) & kind(test))
                   | (package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))
+                  | (package(pg-spawnd) & kind(bin) & test(=native_writer_host::launch_claim::regression_tests::postgres::postgres_spawner_batch_claims_renews_and_releases_after_restart))
                   | (package(pg-worker-core) & kind(lib) & (
                     test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)
                     | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)
@@ -1481,10 +1482,11 @@ jobs:
       - name: Set up Rust archive namespace
         run: *rust-archive-namespace-script
       - name: Build PostgreSQL fixture test archive
-        timeout-minutes: 18
+        # A pool run starts with an empty target, CARGO_HOME and compiler cache, so the build is cold; it matches the hosted twin's limit.
+        timeout-minutes: 30
         uses: ./.github/actions/bounded-step
         with:
-          seconds: 1065
+          seconds: 1785
           command: |
             read -ra targets <<< "$FIXTURE_TARGETS"
             "$RUST_ARCHIVE_NAMESPACE" cargo build --locked -p pg-jail

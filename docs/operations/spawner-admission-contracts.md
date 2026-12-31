@@ -31,6 +31,11 @@ the existing Python registration under the host lock. A Linux writer card with
 probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
+The ordinary supervisor samples CPU under the drive reservation lock before drive
+selection. It publishes its start or a terminal CPU refusal with exit 3. The refusal
+carries the launch's status path so the feeder can settle a queued start. Batch starts
+return their claim on CPU refusal and use exit 2 with the measured CPU code in
+the error. The compatibility adapter reserves registration exit 3 for place waits.
 Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal
 and tells the caller to start there. The receiving adapter also refuses cards
@@ -65,9 +70,10 @@ retries an unconfirmed release and settles deferred publication under that ID.
 A status read can close a run whose starter exited.
 Direct batch resume can take over that run while its saved admission and Keeper
 grant remain valid. The batch registration lock serializes that takeover with rollback.
-A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
-a refusal. A live supervisor keeps its registration. A late supervisor reads the
-retirement under the same lock and exits with the stored reason before entering a step.
+A retry retires an expired registration and returns its claim before refusing the used
+run ID. A replacement uses a fresh run ID. A live supervisor keeps its registration.
+A late supervisor reads the retirement under the same lock and exits with the stored
+reason before entering a step.
 
 Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies
@@ -78,3 +84,5 @@ A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
 
 A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, fences the failed start and returns its claim within the registration budget. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.
+
+Keeper acknowledges the stored run ID on a grant to the spawner login. The admission retains the binding across restarts. Renewal and return check both the run ID and epoch.

@@ -47,7 +47,7 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
     </p>
   )
   return (
-    <div className="mb-4 flex flex-col gap-2 empty:hidden">
+    <div className="flex flex-col gap-2 empty:hidden">
       {(draft || canWrite) && (
         <div className="flex flex-wrap items-center gap-2">
           {status?.kind === "conflict" ? (

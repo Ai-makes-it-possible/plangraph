@@ -7,6 +7,7 @@ pub(super) fn oversight_command(home: &Path) -> Command {
         .current_dir(home)
         .env_clear()
         .env("HOME", home)
+        .env("PATH", home)
         .env("PLANGRAPH_ENV_FILE", home.join("empty.env"))
         .arg("oversight");
     command

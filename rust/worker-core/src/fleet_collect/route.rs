@@ -1,5 +1,5 @@
 //! Read published evidence over the same registry SSH/WSL routes used by the spawner.
-use super::{has_deploy_role, local::snapshot_path, Observation, Readiness};
+use super::{has_deploy_role, local::snapshot_path, Observation, Readiness, Snapshot};
 use crate::{
     admission::{check_host_ready, Capabilities, HostReadyError},
     host_command,
@@ -17,9 +17,36 @@ use std::{
 const READ_LIMIT: Duration = Duration::from_secs(6);
 
 /// Read one peer's private snapshot. The remote end does no measurement on this request.
-pub fn peer(host: &HostEntry) -> io::Result<Observation> {
-    let path = snapshot_path(host);
-    serde_json::from_slice(&remote_file(host, &path)?).map_err(io::Error::other)
+pub fn peer(host: &HostEntry) -> io::Result<Snapshot> {
+    let bytes = remote_file(host, &snapshot_path(host))?;
+    serde_json::from_slice(&bytes).map_err(|error| snapshot_error(&bytes, error))
+}
+
+/// Diagnose the peer format using only trusted field names and source coordinates.
+fn snapshot_error(bytes: &[u8], error: serde_json::Error) -> io::Error {
+    let syntax = if error.is_data() {
+        serde_json::from_slice::<Value>(bytes)
+    } else {
+        Err(error)
+    };
+    let reason = match syntax {
+        Err(error) => format!(
+            "invalid peer snapshot JSON at line {}, column {}",
+            error.line(),
+            error.column()
+        ),
+        Ok(value) if !value.is_object() => "invalid peer snapshot schema at root".into(),
+        // Flattening buffers the original fields and loses their source coordinates.
+        Ok(_) => match serde_json::from_slice::<Observation>(bytes) {
+            Err(error) => format!(
+                "invalid peer snapshot schema in observation at line {}, column {}",
+                error.line(),
+                error.column()
+            ),
+            Ok(_) => "invalid peer snapshot schema at state_disk_free_bytes".into(),
+        },
+    };
+    io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
 /// Use the readiness timer's existing results, locally or from the registry's keeper.

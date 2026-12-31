@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test"
 import { item, plan } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
 import { extra, items } from "./support/questions.ts"
-import { expect, noSidewaysOverflow, test } from "./support/test.ts"
+import { chooseSettingsArea, expect, noSidewaysOverflow, test } from "./support/test.ts"
 
 const SIGN_OUT = "https://auth.example.invalid/logout"
 
@@ -91,16 +91,18 @@ test("a saved profile language formats Now dates and telemetry measures", async 
     }],
   }
   await app.open("#/settings")
+  await chooseSettingsArea(page, "Your profile")
   await page.getByLabel("Profile language for dates and numbers").fill("de-DE")
   await page.getByRole("button", { name: "Save language" }).click()
   await expect(page.getByRole("status").filter({ hasText: "Language saved" })).toBeVisible()
   expect(service.profile?.language).toBe("de-DE")
   await page.getByRole("link", { name: "Now", exact: true }).filter({ visible: true }).click()
   const localized = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(since * 1000)
+  await page.getByRole("region", { name: "Project progress" }).locator("summary").click()
   await expect(page.getByRole("region", { name: "Project progress" }).locator("time")).toHaveText(`${localized} UTC`)
   await noSidewaysOverflow(page)
   await page.getByRole("link", { name: "Telemetry", exact: true }).filter({ visible: true }).click()
-  await page.getByText("Data table", { exact: true }).click()
+  await page.getByRole("button", { name: "Export Fixture measure" }).click()
   await expect(page.getByRole("cell", { name: "1.234,5", exact: true })).toBeVisible()
   await expect(page.getByRole("cell", { name: "1.500", exact: true })).toBeVisible()
 })

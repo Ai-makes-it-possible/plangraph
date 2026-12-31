@@ -21,7 +21,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// One physical probe and its accompanying observations. This is the private peer payload.
+/// One physical probe and its accompanying observations.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Observation {
     pub probe: HostProbe,
@@ -38,6 +38,25 @@ pub struct Observation {
     pub sessions: BTreeSet<String>,
     pub oom_kill: Option<u64>,
     pub top_rss: Vec<Rss>,
+}
+
+/// Peer snapshot with optional evidence from the state filesystem.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Snapshot {
+    #[serde(flatten)]
+    observation: Observation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state_disk_free_bytes: Option<u64>,
+}
+
+impl From<Observation> for Snapshot {
+    /// Carry the original observation when no state filesystem bytes were measured.
+    fn from(observation: Observation) -> Self {
+        Self {
+            observation,
+            state_disk_free_bytes: None,
+        }
+    }
 }
 
 /// Placement capabilities and disk capacity from the existing host-ready report.
@@ -87,12 +106,12 @@ fn has_deploy_role(host: &HostEntry, role: &str) -> bool {
     })
 }
 
-/// Serialize an entire collection round so a later request cannot be overwritten by an overlap.
-pub fn publish(
+/// Serialize each collection round and evaluate freshness at its final timestamp.
+pub fn publish<T: Into<Snapshot>>(
     state: &Path,
     registry: &HostRegistry,
     clock: impl FnOnce() -> u64,
-    read: impl Fn(&HostEntry) -> io::Result<Observation> + Sync,
+    read: impl Fn(&HostEntry) -> io::Result<T> + Sync,
     ready: impl Fn(&HostEntry) -> Result<Readiness, String> + Sync,
 ) -> io::Result<()> {
     let dir = state.join("fleet");
@@ -109,7 +128,8 @@ pub fn publish(
                     host,
                     scope.spawn(|| {
                         read(host).and_then(|row| {
-                            if row.probe.host_id == host.id {
+                            let row: Snapshot = row.into();
+                            if row.observation.probe.host_id == host.id {
                                 Ok((row, ready(host)))
                             } else {
                                 Err(io::Error::other("host reading identity mismatch"))
@@ -127,12 +147,16 @@ pub fn publish(
     let mut hosts = Vec::new();
     let mut history_errors = Vec::new();
     for (host, observation) in results {
-        let (mut sample, reading, error) = match observation {
+        let (mut sample, mut reading, error) = match observation {
             Ok((row, readiness)) => {
-                let ts = row.probe.ts_ms / 1000;
+                let ts = row.observation.probe.ts_ms / 1000;
                 match admission::reading_age(now, ts) {
                     Ok(()) => {
-                        let (sample, reading) = project(host, row, readiness);
+                        let current_readiness = readiness.and_then(|ready| {
+                            admission::host_ready_age(now, ready.capabilities.checked_at)?;
+                            Ok(ready)
+                        });
+                        let (sample, reading) = project(host, row, current_readiness);
                         (sample, reading, None)
                     }
                     Err(reason) => (
@@ -152,6 +176,7 @@ pub fn publish(
                 Some(error.to_string()),
             ),
         };
+        reading.observation_error = error;
         let history_error = fleet_series::append_minute(&dir, &mut sample)
             .err()
             .map(|error| format!("{} history: {error}", host.id));
@@ -162,7 +187,7 @@ pub fn publish(
             "readiness_refusal":reading.readiness_refusal,
             "running_writers":reading.running_writers,"writer_occupancy_refusal":reading.writer_occupancy_refusal,
             "runs":sample.reachable.then_some(sample.runs),"ready":sample.reachable.then_some(sample.ready),
-            "collected":error.is_none(),"reason":error,"history_error":history_error})
+            "collected":reading.observation_error.is_none(),"reason":reading.observation_error,"history_error":history_error})
         );
         history_errors.extend(history_error);
         hosts.push(reading);
@@ -186,9 +211,10 @@ pub fn publish(
 /// Project shared metrics from the probe once, preserving nulls and the original sample time.
 fn project(
     host: &HostEntry,
-    row: Observation,
+    snapshot: Snapshot,
     readiness: Result<Readiness, String>,
 ) -> (Sample, HostReading) {
+    let row = snapshot.observation;
     let (readiness, readiness_refusal) = match readiness {
         Err(reason) => (None, Some(reason)),
         Ok(ready) => (Some(ready), None),
@@ -235,6 +261,7 @@ fn project(
         swap_in_pages_per_s: row.swap_in_pages_per_s,
         psi_mem_avg10: sample.psi_mem_avg10,
         psi_cpu_avg10: probe.psi_cpu_avg10,
+        state_disk_free_bytes: readiness.as_ref().and(snapshot.state_disk_free_bytes),
         work_free_bytes: readiness.as_ref().and_then(|ready| ready.work_free_bytes),
         cargo_free_bytes: readiness.as_ref().and_then(|ready| ready.cargo_free_bytes),
         capabilities: readiness.map(|ready| ready.capabilities),

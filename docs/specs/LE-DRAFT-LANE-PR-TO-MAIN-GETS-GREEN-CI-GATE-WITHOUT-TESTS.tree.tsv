@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+.github/workflows/tests.yml	write	yes	E1	Use the same draft predicate for check name, checkout, suites and policy (changed, replace in place)
+rust/pg-spawnd/tests/ci_merge_policy.rs	write	yes	E1	Replace assertions that pin the faulty draft behavior (changed, replace in place)
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	yes	E1	Check the job-name inventory and dependencies (changed, replace in place)
+docs/ci-gate.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-DRAFT-LANE-PR-TO-MAIN-GETS-GREEN-CI-GATE-WITHOUT-TESTS.toml	write	yes	E1	Declare the behavior and link its docs (new)
+changelog.d/LE-DRAFT-LANE-PR-TO-MAIN-GETS-GREEN-CI-GATE-WITHOUT-TESTS.md	write	yes	E1	Record the operator-visible change (new)
+deploy/ci-watch/matrix.toml	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/land/go_verify.rs	read	yes	E1	Base and fetched-main caller or contract

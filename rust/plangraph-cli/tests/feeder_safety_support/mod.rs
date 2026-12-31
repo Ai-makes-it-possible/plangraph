@@ -291,8 +291,12 @@ esac
         );
     }
 
+    /// Use the CLI in its own crate. Other crates exercise the mechanical test entry.
     pub fn command(&self) -> Command {
-        self.command_for(env!("CARGO_BIN_EXE_plangraph").as_ref())
+        let program = std::env::var_os("NEXTEST_BIN_EXE_plangraph")
+            .or_else(|| option_env!("CARGO_BIN_EXE_plangraph").map(Into::into))
+            .expect("plangraph CLI test binary");
+        self.command_for(&program)
     }
 
     /// Start a child with fixture-owned state and no inherited runtime configuration.

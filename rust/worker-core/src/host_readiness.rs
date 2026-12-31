@@ -6,6 +6,9 @@ use std::{
     time::Duration,
 };
 
+mod credential_policy;
+pub mod credential_probe;
+
 #[path = "host_readiness_hooks.rs"]
 mod hooks;
 use hooks::hook_source_trusted;
@@ -113,14 +116,19 @@ pub fn writer_sandbox_args(roots: &[PathBuf]) -> io::Result<Vec<String>> {
         })
         .collect::<io::Result<Vec<_>>>()?
         .join(",");
-    Ok([
+    Ok(sandbox_config_args([
         format!("sandbox_mode=\"{WRITER_SANDBOX}\""),
         "sandbox_workspace_write.network_access=true".to_owned(),
         format!("sandbox_workspace_write.writable_roots=[{list}]"),
-    ]
-    .into_iter()
-    .flat_map(|value| ["-c".to_owned(), value])
-    .collect())
+    ]))
+}
+
+/// Encode overrides as the shared Codex sandbox configuration arguments.
+fn sandbox_config_args<const N: usize>(overrides: [String; N]) -> Vec<String> {
+    overrides
+        .into_iter()
+        .flat_map(|value| ["-c".to_owned(), value])
+        .collect()
 }
 
 fn record_path(state: &Path, host: &str, sandbox: &str) -> io::Result<PathBuf> {

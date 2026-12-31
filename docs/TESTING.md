@@ -33,6 +33,8 @@ test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound
 The Rust workflow replay checks uncapped queue pytest selection and verifies
 the whole PostgreSQL partition runs when the queue selects that suite.
 The workflow tests cover push, merge queue, schedule and manual dispatch triggers.
+Writer admission tests set `PLANGRAPH_PROC_ROOT` to a shared idle sample and
+use private busy samples to test refusals, claim return and resume.
 The shared replay uses real Git commits to check queue selection and the full
 fallback. Gate tests reject a narrower suite or package list and cover the
 first landing with a comparison base that still requires full coverage. These jobs install the pinned
@@ -499,6 +501,8 @@ The Keeper PostgreSQL job runs both part-credit service tests in
 `keeper_events`. A missing service fails either test. The general Nextest
 `ci` profile leaves these two cases to the PostgreSQL job while keeping the
 part-credit dry run.
+The same job selects the Keeper spawner lease authorization unit tests and
+runs their database scenarios with the disposable service DSN.
 The `postgres-fixtures` job runs the batch graph cases in
 `keeper_storage_schema`. The runner checks `PLANGRAPH_TEST_PG_DSN` at runtime
 and reports those cases as ignored when the setting is absent. To run them

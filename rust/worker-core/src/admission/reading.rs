@@ -43,6 +43,9 @@ pub struct HostReading {
     pub swap_in_pages_per_s: Option<f64>,
     pub psi_mem_avg10: Option<f64>,
     pub psi_cpu_avg10: Option<f64>,
+    /// Measured on the state filesystem, outside the work and build capacity policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_disk_free_bytes: Option<u64>,
     pub work_free_bytes: Option<u64>,
     pub cargo_free_bytes: Option<u64>,
     pub cargo_slots_free: Option<usize>,
@@ -51,6 +54,9 @@ pub struct HostReading {
     pub capabilities: Option<Capabilities>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readiness_refusal: Option<String>,
+    /// The collector's reason when no current observation was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_error: Option<String>,
 }
 
 pub(crate) fn nonnegative(value: Option<f64>, name: &str) -> Result<f64, String> {

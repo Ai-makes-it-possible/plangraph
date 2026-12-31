@@ -7,6 +7,7 @@ use super::agent_view_projection::{
 };
 use super::agent_view_ssh::ask;
 use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::settings_receipt::{self, Receipt, FIELD};
 use serde_json::{json, Value};
 use std::{
     io,
@@ -24,14 +25,25 @@ pub(super) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 /// The entry of `host` from what its own collector printed.
-pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
-    let parsed = serde_json::from_slice::<Value>(bytes);
-    let Some(entry) = parsed.as_ref().ok().and_then(|v| v["hosts"].get(0)) else {
+pub(super) fn response_with_registry(
+    host: &str,
+    bytes: &[u8],
+    registry: Option<&HostRegistry>,
+) -> Value {
+    let Ok(data) = serde_json::from_slice::<Value>(bytes) else {
         return unavailable(host, "invalid_response");
     };
-    if !entry.is_object() {
+    let Some(entry) = data["hosts"].get(0).filter(|entry| entry.is_object()) else {
         return unavailable(host, "invalid_response");
-    }
+    };
+    let now = chrono::Utc::now().timestamp();
+    let loads = registry
+        .into_iter()
+        .flat_map(|registry| {
+            settings_receipt::inventory(&data, now)
+                .filter_map(move |load| bind_load(load, host, registry))
+        })
+        .collect();
     // Whatever it can read of its agents, a host that answered has given its current numbers.
     let resources = match &entry["resources"] {
         found @ Value::Object(_) => found.clone(),
@@ -42,23 +54,41 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         unread["failed_sources"] = failed_sources(entry);
         unread["resources"] = resources;
         unread["disks"] = entry["disks"].clone();
+        super::agent_view_projection::session_wire::transfer(&mut unread, entry);
         keep_drive(&mut unread, entry);
         name_missing_disks(&mut unread, entry);
+        set_loads(&mut unread, loads);
         return unread;
     }
     let Some(rows) = entry["agents"]
         .as_array()
         .filter(|r| r.iter().all(Value::is_object))
     else {
-        return unavailable(host, "invalid_response");
+        let mut unread = unavailable(host, "invalid_response");
+        set_loads(&mut unread, loads);
+        return unread;
     };
     let mut read = json!({"host":host,"readable":true,"reason":null,
         "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>(),
         "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
         "resources":resources,"disks":entry["disks"]});
+    super::agent_view_projection::session_wire::transfer(&mut read, entry);
     keep_drive(&mut read, entry);
     name_missing_disks(&mut read, entry);
+    set_loads(&mut read, loads);
     read
+}
+
+fn set_loads(entry: &mut Value, loads: Vec<Receipt>) {
+    if !loads.is_empty() {
+        entry[FIELD] = json!(loads);
+    }
+}
+
+/// Accept a reading only from the computer this route was meant to reach.
+fn bind_load(load: Receipt, expected: &str, registry: &HostRegistry) -> Option<Receipt> {
+    let load = load.resolved(registry)?;
+    (load.host == registry.resolve(expected)?.id).then_some(load)
 }
 /// A collector from before the list of disks sends none: a missing list like any other, named
 /// for an answer that was read or holds numbers.
@@ -80,22 +110,26 @@ pub(super) fn dated(mut entry: Value) -> Value {
 }
 /// Ask one host for its local inventory over SSH, in the state directory configured for it. An
 /// ssh that ends with its failure at once is run a second time within what is left of the time
-/// limit. A remote shell that itself returns 255 is asked again as well. The inventory only
-/// reads; of a configured environment file the second try repeats what every try does: the
+/// limit. A remote shell that itself returns 255 is asked again as well. On every try, the
 /// shell of a POSIX host sources it, the step runner of a WSL guest parses it as assignments.
 /// Without a file there is nothing to repeat. The journal gets one line: the last failure, or
 /// the first one when the second try did not fail.
-pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
+fn remote_with_registry(
+    host: &str,
+    config: &Value,
+    timeout: Duration,
+    registry: Option<&HostRegistry>,
+) -> Value {
     let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
         return unavailable(host, "no_route");
     };
     let start = Instant::now();
-    let (mut answer, mut note, ran) = ask(host, ssh, config, timeout);
+    let (mut answer, mut note, ran) = ask(host, ssh, config, timeout, registry);
     let left = timeout.saturating_sub(start.elapsed());
     // A guest counts its limit in whole seconds: less than one would be no limit.
     if answer["reason"] == "ssh_failed" && ran < FAST_FAILURE && left >= Duration::from_secs(1) {
         let first = note.take();
-        (answer, note, _) = ask(host, ssh, config, left);
+        (answer, note, _) = ask(host, ssh, config, left, registry);
         if note.is_none() {
             let second = match answer["reason"].as_str() {
                 None => "answered".to_owned(),
@@ -159,18 +193,20 @@ pub(super) struct Computer {
     pub name: String,
     hostname: String,
     registry: Option<HostRegistry>,
+    admission: Option<HostRegistry>,
 }
 
 impl Computer {
     /// The name the registry beside the hosts file gives this computer (`self`); without a
     /// usable registry its host name.
-    pub(super) fn read(config: &Path, hostname: String) -> Self {
+    pub(super) fn read(config: &Path, hostname: String, admission: Option<HostRegistry>) -> Self {
         let registry = HostRegistry::load(&config.with_file_name("hosts.json")).ok();
         let saved = registry.as_ref().map(|registry| registry.self_host.clone());
         Self {
             name: saved.unwrap_or_else(|| hostname.clone()),
             hostname,
             registry,
+            admission,
         }
     }
 
@@ -194,7 +230,11 @@ impl Computer {
 
 /// Every other configured host, collected; `None` when there is no host configuration.
 pub(super) fn configured_hosts(config: &Path, me: &Computer) -> Option<Vec<Value>> {
-    hosts_from(read(config).map(|config| me.others(config)), remote)
+    let registry = me.admission.clone();
+    hosts_from(
+        read(config).map(|config| me.others(config)),
+        move |host, cfg, timeout| remote_with_registry(host, cfg, timeout, registry.as_ref()),
+    )
 }
 /// A `--local` run does not reach other hosts: it lists each configured host as unknown
 /// instead of dropping it from the stored inventory.
@@ -316,3 +356,17 @@ pub(super) fn carry(data: &mut Value, previous: &Value) {
         entry["collected_at"] = old["collected_at"].clone();
     }
 }
+
+#[cfg(test)]
+pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
+    remote_with_registry(host, config, timeout, None)
+}
+
+#[cfg(test)]
+pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
+    response_with_registry(host, bytes, None)
+}
+
+#[cfg(test)]
+#[path = "agent_view_remote_tests.rs"]
+mod tests;

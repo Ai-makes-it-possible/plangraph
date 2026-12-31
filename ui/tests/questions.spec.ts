@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test"
 import { plan, stamp } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
 import { extra, items, MARKUP } from "./support/questions.ts"
-import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
+import { expect, noSidewaysOverflow, openAgentRows, test, touchTargets } from "./support/test.ts"
 
 const COLOUR = "harbour:Q-COLOUR"
 const SAVED = "Saved under your login, alex, 2030-01-02 10:00 UTC"
@@ -387,6 +387,8 @@ test("the mark for waiting items links to the question", async ({ app, page }) =
     hosts: [{ host: "host-one", readable: true, collected_at: stamp(60), agents: [{ host: "host-one", name: "w1", item: "harbour:Q-DAYS", state: "working" }] }],
   }
   await app.open("#/now")
+  await expect(page.getByRole("img", { name: "An agent waits for the owner" })).toBeVisible()
+  await openAgentRows(page)
   await page.getByRole("link", { name: "waits for the owner" }).click()
   await expect(page).toHaveURL(/#\/questions\/harbour:Q-DAYS$/)
   await app.open("#/project/harbour?open=other&phase=PLAN&item=Q-DAYS")

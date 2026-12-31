@@ -146,6 +146,41 @@ fn a_presented_claim_is_adopted_and_stays_with_its_owner() {
 }
 
 #[test]
+fn second_host_cannot_start_with_the_epoch_of_another_run() {
+    let key = "demo:K";
+    let card = json!({
+        "lane_admitted":true,"item_keys":[key],"claim_epochs":{key:1},
+        "lane_override_reason":"fixture parallel lane"
+    });
+    let second_host = tempfile::tempdir().unwrap();
+    for (binding, run) in [
+        (json!("run-first"), "run-second"),
+        (Value::Null, "run-second"),
+        (json!("run-first"), "run-first"),
+    ] {
+        let call: Call = Arc::new(move |verb| {
+            assert!(matches!(verb, Verb::Show("demo:K")));
+            Ok(json!({"key":key,"state":"claimed","epoch":1,
+                "claimed_by":"fixture-spawner","claim_run_id":binding,
+                "lease_until":"2099-01-01T00:00:00Z"}))
+        });
+        let mut record = json!({"run_id":run});
+        let start = for_run(
+            Some(call),
+            second_host.path(),
+            &card,
+            &mut record,
+            BTreeMap::new(),
+        );
+        if run == "run-first" {
+            assert!(start.unwrap().epochs().is_empty());
+        } else {
+            assert!(start.unwrap_err().contains("claim run binding"));
+        }
+    }
+}
+
+#[test]
 fn a_lapsed_claim_is_not_adopted() {
     let rows: Arc<Mutex<Rows>> = Arc::default();
     let (owner, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();

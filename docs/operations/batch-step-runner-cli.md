@@ -25,7 +25,7 @@ The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`. 
 | Exit | Outcome |
 |---|---|
 | 0 | `joined` |
-| 2 | Usage or binding refusal |
+| 2 | Usage, binding, or fresh-start CPU refusal (`cpu_short` or `cpu_load`) |
 | 3 | `ci_red` |
 | 4 | `failed` |
 | 5 | `fix_rounds_exhausted` |

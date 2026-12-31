@@ -101,6 +101,16 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
             return None;
         }
         let mut report = json!({"revision": revision, "binaries": binaries});
+        if let (Some(stamp), Some(boot)) = (
+            result["installed_at_ms"].as_u64(),
+            result["activation_boot"]
+                .as_str()
+                .filter(|boot| !boot.is_empty()),
+        ) {
+            report["activation"] = json!(pg_worker_core::run::chain_record_pick::content_digest(
+                json!([binaries, stamp, boot])
+            ));
+        }
         for key in ["process_reader_current", "process_reader_artifact_current"] {
             if let Some(current) = result[key].as_bool() {
                 report[key] = json!(current);
@@ -216,6 +226,37 @@ mod tests {
                 .unwrap();
         let result = collect(&registry, Instant::now() + Duration::from_secs(2));
         assert_eq!(result["local"].as_ref().unwrap()["unit_health"], health);
+    }
+
+    /// A newer coverage revision preserves the same install identity until the host reboots.
+    #[cfg(unix)]
+    #[test]
+    fn fleet_coverage_and_activation_have_separate_identities() {
+        let bin = tempfile::tempdir().unwrap();
+        let mut entry = host("local");
+        entry["env"] = json!({"PATH": bin.path()});
+        let registry =
+            serde_json::from_value(json!({"version": 1, "self": "local", "hosts": [entry]}))
+                .unwrap();
+        let read = |head: &str, boot: &str| {
+            let wire = json!({"status":"current","schema":1,"build_head":"a".repeat(40),
+                "activated_head":head, "activation_boot":boot,"installed_at_ms":1,
+                "binaries":{"plangraph":"b".repeat(64)}});
+            pg_worker_core::executable_test_support::write_executable(
+                bin.path().join("plangraph"),
+                format!("#!/bin/sh\nprintf '%s\\n' '{wire}'\n"),
+            );
+            collect(&registry, Instant::now() + Duration::from_secs(2))
+                .remove("local")
+                .flatten()
+                .unwrap()
+        };
+        let first = read(&"a".repeat(40), "before");
+        let docs = read(&"c".repeat(40), "before");
+        let reboot = read(&"c".repeat(40), "after");
+        assert_ne!(first["revision"], docs["revision"]);
+        assert_eq!(first["activation"], docs["activation"]);
+        assert_ne!(docs["activation"], reboot["activation"]);
     }
 
     /// A fixture checkout in the fleet registry.

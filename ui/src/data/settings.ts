@@ -15,6 +15,7 @@ export interface Setting {
   hosts: string
   projects: string
   inForce: InForce
+  registry: boolean
   running: string | null
   reason: string | null
   /** When the service that reports this setting last answered. */
@@ -114,6 +115,7 @@ function setting(row: Raw): Setting | null {
     hosts: str(row.hosts) ?? "",
     projects: str(row.projects) ?? "",
     inForce: row.in_force === "yes" || row.in_force === "no" ? row.in_force : "unknown",
+    registry: row.registry === true,
     running: str(row.running),
     reason: str(row.reason),
     answeredAt: str(row.answered_at),

@@ -1,4 +1,9 @@
 use std::process::Command;
+#[cfg(unix)]
+use test_python::cargo_manifest;
+#[cfg(unix)]
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 #[test]
 fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
@@ -165,7 +170,8 @@ fn work_disk_cli_and_native_writer_name_the_unavailable_mount() {
     let binary = env!("CARGO_BIN_EXE_pg-spawnd");
     let command = || {
         let mut cmd = Command::new(binary);
-        cmd.env("HOME", temp.path())
+        writer_proc::idle(&mut cmd)
+            .env("HOME", temp.path())
             .env("XDG_CONFIG_HOME", temp.path().join("config"))
             .env("PLANGRAPH_WORKTREE_MOUNTS", &mount)
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT");
@@ -271,7 +277,7 @@ fn native_admission_consults_target_profile_without_service_environment() {
     )
     .unwrap();
     let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        writer_proc::idle(&mut Command::new(env!("CARGO_BIN_EXE_pg-spawnd")))
             .args(args)
             .env("HOME", root)
             .env("XDG_CONFIG_HOME", root.join("config"))

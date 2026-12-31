@@ -26,7 +26,7 @@ pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value
 }
 
 /// The Writer trailer of a native card: exactly its model and effort.
-fn native_trailer(card: &Value) -> String {
+pub(super) fn native_trailer(card: &Value) -> String {
     let model = card["model"].as_str().expect("feeder card has a model");
     let effort = card["effort"].as_str().expect("feeder card has an effort");
     format!("Writer: codex/{model}-{effort} (native-codex spawner run)")
@@ -198,6 +198,25 @@ fn batch_brief(items: &[Task], rules: &str, status: &str, trailer: &str, family:
             run_name(&items[0].key)
         );
     }
+    native_batch_brief(
+        items,
+        rules,
+        status,
+        trailer,
+        family,
+        "origin/main at launch",
+    )
+}
+
+/// Describe the pinned writer job using the native batch input format.
+pub(super) fn native_batch_brief(
+    items: &[Task],
+    rules: &str,
+    status: &str,
+    trailer: &str,
+    family: &str,
+    base: &str,
+) -> String {
     let named: Vec<Value> = items
         .iter()
         .map(|t| {
@@ -214,7 +233,7 @@ fn batch_brief(items: &[Task], rules: &str, status: &str, trailer: &str, family:
     trailers.push("Changelog: a changelog.d/<ITEM>.md fragment, or a Changelog: skip (<reason>) trailer on every commit without one".into());
     let input = json!({"items":named, "run":{
         "name":run_name(&items[0].key), "worktree":"the run worktree (the current directory)",
-        "base":"origin/main at launch", "writer_family":family,
+        "base":base, "writer_family":family,
         "status_file":status,
         // The native host pushes the accepted head and its receipt itself: no writer push line.
         "push":false,

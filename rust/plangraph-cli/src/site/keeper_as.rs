@@ -15,6 +15,7 @@ pub(super) use deps::dependency;
 pub(super) use router_write::{evidence, lift};
 
 pub const TIMEOUT_EXIT: i32 = 124;
+pub(crate) const CLAIM_RUN_ENV: &str = "PG_CLAIM_RUN_ID";
 
 #[derive(Debug, PartialEq)]
 pub struct Invocation {
@@ -204,11 +205,21 @@ pub fn plan(
     })
 }
 
-/// Recognize verbs that use native deployment adapters when their interpreter supports it.
+/// Use the native adapters for deployment and explicit run-bound lease writes.
 fn deployment_verb(args: &[String]) -> bool {
+    let (args, _) = client_verb(args);
     compatibility_client_verb(args)
-        || matches!(client_verb(args).0, [admin, verb, ..]
+        || matches!(args, [admin, verb, ..]
             if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
+        || run_bound_lease_write(args)
+}
+
+/// Identify a lease write that must send the run ID through the native client.
+pub(crate) fn run_bound_lease_write(args: &[String]) -> bool {
+    std::env::var_os(CLAIM_RUN_ENV).is_some()
+        && matches!(client_verb(args).0, [verb, ..] if matches!(
+            verb.as_str(), "claim" | "claim-batch" | "heartbeat" | "heartbeat-batch" | "release"
+        ))
 }
 
 /// Identify verbs that can still run through the frozen compatibility client.

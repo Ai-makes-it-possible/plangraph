@@ -118,13 +118,18 @@ pub(super) fn relate(rows: &mut [Value], found: &[Relation], roles: &HashMap<Str
         .iter()
         .flat_map(|one| one.pids.iter().map(|pid| (*pid, one.at)))
         .collect();
-    let by_session: HashMap<&str, usize> = found
-        .iter()
-        .filter_map(|one| Some((one.session.as_deref()?, one.at)))
-        .collect();
+    let mut by_session = HashMap::new();
+    for one in found {
+        if let Some(session) = one.session.as_deref() {
+            let at = by_session.entry(session).or_insert(Some(one.at));
+            if *at != Some(one.at) {
+                *at = None;
+            }
+        }
+    }
     for one in found {
         let above = one.above.and_then(|pid| by_pid.get(&pid));
-        let started = || by_session.get(one.started_in.as_deref()?);
+        let started = || by_session.get(one.started_in.as_deref()?)?.as_ref();
         let parent = above.or_else(started).filter(|at| **at != one.at);
         if let Some(&at) = parent {
             let (name, id) = (rows[at]["name"].clone(), rows[at]["id"].clone());

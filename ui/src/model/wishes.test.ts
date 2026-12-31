@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 import { readPlan } from "@/data/plan"
-import { wishesOf } from "./wishes"
+import { hiddenWishCounts, openWishCount, wishesByProject, wishesOf } from "./wishes"
 
 test("wishes come from the gate and use the older quote across a year boundary", () => {
   const { items } = readPlan({ items: [
@@ -30,7 +30,7 @@ test("wishes come from the gate and use the older quote across a year boundary",
 test("any number of dated quotes sort by the earliest date and preserve a trailing period", () => {
   const words = '"Use paper" (01-03); "Make a flap" (01-04) and "Make it blue" (12-31).'
   const { items } = readPlan({ items: [
-    { key: "plangraph:OWNER-WISHES", project: "plangraph", state: "open", depends_on: ["kit:label", "kit:flap"] },
+    { project: "plangraph", key: "plangraph:OWNER-WISHES", state: "open", depends_on: ["kit:label", "kit:flap"] },
     { key: "kit:label", project: "kit", state: "open", description: 'His words: "Add a label" (01-02)\nState 2031-01-05: Waiting' },
     { key: "kit:flap", project: "kit", state: "open", description: `His words: ${words}\nState 2031-01-05: Waiting` },
   ] })
@@ -41,7 +41,7 @@ test("any number of dated quotes sort by the earliest date and preserve a traili
 test("a leap-day quote uses the latest leap day on or before the state", () => {
   const words = '"Use a flap" (02-29)'
   const { items } = readPlan({ items: [
-    { key: "plangraph:OWNER-WISHES", project: "plangraph", state: "open", depends_on: ["kit:flap"] },
+    { project: "plangraph", key: "plangraph:OWNER-WISHES", state: "open", depends_on: ["kit:flap"] },
     { key: "kit:flap", project: "kit", state: "open", description: `His words: ${words}\nState 2101-01-05: Waiting` },
   ] })
   expect(wishesOf(items)?.[0]).toMatchObject({ words, oldest: "2096-02-29" })
@@ -49,7 +49,7 @@ test("a leap-day quote uses the latest leap day on or before the state", () => {
 
 test("the newest valid state date supplies the state text and quote year", () => {
   const { items } = readPlan({ items: [
-    { key: "plangraph:OWNER-WISHES", project: "plangraph", state: "open", depends_on: ["kit:flap"] },
+    { project: "plangraph", key: "plangraph:OWNER-WISHES", state: "open", depends_on: ["kit:flap"] },
     {
       key: "kit:flap", project: "kit", state: "open",
       description: 'His words: "Use a flap" (01-03)\nState of the sample is under review.\nState 2030-01-06: Sketching.\nState 2031-01-05: Waiting.\nState 2031-01-05: Ready.\nState 2031-02-30: Invalid.\nState 2030-12-31: Older.',
@@ -78,4 +78,32 @@ test("an empty gate is distinct from a plan with no gate", () => {
   const { items } = readPlan({ items: [{ project: "plangraph", key: "plangraph:OWNER-WISHES", id: "OWNER-WISHES", state: "open" }] })
   expect(wishesOf(items)).toEqual([])
   expect(wishesOf([])).toBeNull()
+})
+
+test("wishes have one project, with an unknown named project falling back to the key", () => {
+  const { items } = readPlan({ items: [
+    { project: "plangraph", key: "plangraph:OWNER-WISHES", state: "open", depends_on: ["alpha:a", "alpha:b", "alpha:c"] },
+    { project: "alpha", key: "alpha:a", state: "open", description: "Project: beta" },
+    { project: "alpha", key: "alpha:b", state: "open" },
+    { project: "alpha", key: "alpha:c", state: "open", description: "Project: missing" },
+    { project: "beta", key: "beta:work", state: "open" },
+  ] })
+  const grouped = wishesByProject(items)
+  expect(grouped.get("beta")?.map((row) => row.item.id)).toEqual(["a"])
+  expect(grouped.get("alpha")?.map((row) => [row.item.id, row.unknownProject])).toEqual([["b", undefined], ["c", "missing"]])
+})
+
+test("visible and hidden project counts account for all open wishes", () => {
+  const { items } = readPlan({ items: [
+    { project: "plangraph", key: "plangraph:OWNER-WISHES", state: "open", depends_on: ["kit:a", "box:b", "box:c", "tray:d"] },
+    { project: "kit", key: "kit:a", state: "open" },
+    { project: "box", key: "box:b", state: "claimed" },
+    { project: "box", key: "box:c", state: "open" },
+    { project: "tray", key: "tray:d", state: "cancelled" },
+  ] })
+  const grouped = wishesByProject(items)
+  const hidden = hiddenWishCounts(grouped, ["kit"])
+  expect(hidden).toEqual([["box", 2]])
+  expect(openWishCount(grouped.get("kit")) + hidden.reduce((sum, [, count]) => sum + count, 0)).toBe(openWishCount(wishesOf(items)!))
+  expect(hiddenWishCounts(grouped, ["kit", "box"])).toEqual([])
 })

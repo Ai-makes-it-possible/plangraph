@@ -118,7 +118,8 @@ pub(super) fn recover(
         .ok_or("tick: missing run attempt")?;
     let included = manifest.parts.iter().map(PartIn::from).collect::<Vec<_>>();
     build::verify_manifest_with(repo, manifest, &included, &[], protected)?;
-    let tests = failure_attribution::attempt_tests(gh, manifest, run, attempt)?;
+    let answers = crate::github_answers::Store::new(&crate::land_queue::state::dir(home), slug);
+    let tests = failure_attribution::attempt_tests(gh, &answers, manifest, run, attempt)?;
     if tests.is_empty()
         || !tests
             .iter()

@@ -268,6 +268,12 @@ Optional: `sign_out_url` and `[readers]` (above), and `pass_dir` and `overseer_r
   `Decision parts:` and below it, on a line of its own and before the first blank line,
   `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing. The Keeper [question rule](keeper/question-parts.md) reads the same block.
 
+## Page titles and project paths
+
+Questions history and decision details use the same page title as their lists. The Questions tabs and the All decisions link provide the way back.
+
+Projects, Questions, Decisions, Now, Pull requests, Telemetry and Settings start with one visible title. Page controls share the title row and can wrap below it on a phone. Project and plan item addresses place the title at the end of the breadcrumb. Escape dismisses an open full breadcrumb title before closing wishes, an item or a phase. Project wishes load on opening. The project graph keeps its frame under the desktop panel. On a phone the wishes view replaces the graph controls and includes a way back.
+
 ## Project standstills on Now
 
 Now shows one no-progress finding per project after 60 minutes with ready
@@ -281,7 +287,7 @@ The Rust publisher checks Keeper ready items and closure times against
 refs of the project's checkout in the host registry. It uses the
 existing `PG_TOKEN_FILE` read login and `PLANGRAPH_WEB_GROUPS` setting.
 The Git read does not fetch. Projects whose checkout is unavailable are marked
-unread. Source names appear directly on Now when their data cannot be read.
+unread. Now puts each idle project in a chip with its name and elapsed time. Open the chip for the cause and start time. The unread-source count opens the list of failed reads. The age of the agent data is beside the Now title.
 
 A finding can name exhausted writer model budgets, no writer session,
 no free computer, or that all ready items wait for the owner. The publisher

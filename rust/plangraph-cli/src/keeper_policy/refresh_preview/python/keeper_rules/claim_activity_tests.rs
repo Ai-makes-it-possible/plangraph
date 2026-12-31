@@ -1,4 +1,5 @@
 use super::{fixture::Fixture, Object, Python};
+mod spawner_claims;
 use crate::keeper_policy::refresh_preview::daemon::test_support::{
     interpreter_for, start_daemon_without_serving,
 };

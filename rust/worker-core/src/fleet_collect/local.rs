@@ -1,8 +1,8 @@
 //! Take the local minute reading once and publish it for bounded SSH reads from peers.
-use super::{Observation, Rss};
+use super::{Observation, Rss, Snapshot};
 use crate::{
     admission::source::swap_in_rate,
-    disk_runtime::disk_space,
+    disk_runtime::{disk_space, DiskSpace},
     host_probe,
     hosts::{
         names::{registry_names, same_host},
@@ -26,10 +26,20 @@ pub(super) fn snapshot_path(host: &HostEntry) -> PathBuf {
 }
 
 /// Measure the local host once and publish the reading without waiting for any peer.
-pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observation> {
+pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
+    collect_local_with(registry, state, disk_space)
+}
+
+/// Store the probe and both disk readings from a single measurement of the snapshot directory.
+fn collect_local_with(
+    registry: &HostRegistry,
+    state: &Path,
+    measure_disk: impl FnOnce(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Snapshot> {
     let host = registry.self_host();
     let path = snapshot_path(host);
-    ensure_private_dir(path.parent().expect("snapshot parent"))?;
+    let dir = path.parent().expect("snapshot parent");
+    ensure_private_dir(dir)?;
     let _guard = crate::lockfile::try_lock(&path.with_extension("lock"))
         .map_err(io::Error::other)?
         .ok_or_else(|| {
@@ -39,12 +49,15 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
             )
         })?;
     let proc = Path::new("/proc");
-    let prior: Option<Observation> = read_json(&path)
+    let prior: Option<Snapshot> = read_json(&path)
         .ok()
         .and_then(|v| serde_json::from_value(v).ok());
     let now = super::now();
-    let prior = match prior.filter(|prior| prior.probe.host_id == host.id) {
-        Some(row) if row.probe.ts_ms / 1000 <= now && row.probe.ts_ms / 60_000 == now / 60 => {
+    let prior = match prior.filter(|prior| prior.observation.probe.host_id == host.id) {
+        Some(row)
+            if row.observation.probe.ts_ms / 1000 <= now
+                && row.observation.probe.ts_ms / 60_000 == now / 60 =>
+        {
             return Ok(row);
         }
         prior => prior,
@@ -52,15 +65,13 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
     let probe = host_probe::probe(&host.id).map_err(io::Error::other)?;
     let swap_in_pages_per_s = prior
         .as_ref()
-        .and_then(|prior| swap_in_rate(&prior.probe, &probe));
+        .and_then(|prior| swap_in_rate(&prior.observation.probe, &probe));
     let counts = run_counts(state, registry)?;
-    let row = Observation {
+    let disk = measure_disk(dir).and_then(DiskSpace::validate).ok();
+    let observation = Observation {
         probe,
         swap_in_pages_per_s,
-        disk_pct: disk_space(path.parent().expect("snapshot parent"))
-            .ok()
-            .filter(|s| s.total > 0)
-            .map(|s| 100.0 * s.total.saturating_sub(s.free) as f64 / s.total as f64),
+        disk_pct: disk.map(|s| 100.0 * (s.total - s.free) as f64 / s.total as f64),
         runs: counts.runs,
         ready: counts.ready,
         sessions: counts.sessions,
@@ -74,8 +85,97 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
             }),
         top_rss: top_rss(proc),
     };
+    let row = Snapshot {
+        observation,
+        state_disk_free_bytes: disk.map(|s| s.free),
+    };
     atomic_write_private(&path, &serde_json::to_vec(&row)?)?;
     Ok(row)
+}
+
+/// Read the configured filesystem once and retain its exact values in both fleet projections.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn publishes_disk_measurement_from_snapshot_directory() {
+    assert_disk_projection(
+        Some(DiskSpace {
+            free: 37,
+            total: 80,
+        }),
+        None,
+    );
+}
+
+/// A failed disk probe leaves physical readings and readiness semantics intact.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn publishes_host_when_disk_probe_fails() {
+    assert_disk_projection(None, None);
+    assert_disk_projection(None, Some("fixture readiness failed"));
+}
+
+/// Check a controlled probe and readiness result through the local and round publishers.
+#[cfg(all(test, target_os = "linux"))]
+fn assert_disk_projection(disk: Option<DiskSpace>, refusal: Option<&str>) {
+    use super::{publish, Readiness};
+    use serde_json::json;
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let snapshot = scratch.path().join("snapshot");
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"fern","hosts":[{
+            "id":"fern","aliases":[],"transport":"local","os":"linux","roles":["implement"],
+            "state_dir":snapshot,"caps":{"max_runs":4,"max_writers":4,"max_seats":0,
+            "max_sessions":1,"mem_floor_mb":1024},"warmup":{"warmup_s":1,"ramp_mb":{}},
+            "session_mb":1,"repos":{}
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    publish(
+        &state,
+        &registry,
+        super::now,
+        |_| {
+            collect_local_with(&registry, &state, |dir| {
+                assert_eq!(dir, snapshot.join("fleet"));
+                disk.ok_or_else(|| io::Error::other("fixture disk unavailable"))
+            })
+        },
+        |_| match refusal {
+            Some(reason) => Err(reason.into()),
+            None => Ok(Readiness {
+                capabilities: serde_json::from_value(json!({"checked_at": super::now()})).unwrap(),
+                work_free_bytes: Some(200),
+                cargo_free_bytes: Some(190),
+            }),
+        },
+    )
+    .unwrap();
+    let local = read_json(&snapshot.join("fleet/local.json")).unwrap();
+    let request = read_json(&state.join("placement-shadow/implement.json")).unwrap();
+    let host = &request["hosts"][0];
+    let history = crate::fleet_series::read(&state.join("fleet/fern.ndjson")).unwrap();
+    let bytes = disk.map(|_| json!(37));
+    let pct = disk.map(|_| 53.75);
+    assert_eq!(local.get("state_disk_free_bytes"), bytes.as_ref());
+    assert_eq!(host.get("state_disk_free_bytes"), bytes.as_ref());
+    assert_eq!(local["disk_pct"], json!(pct));
+    assert_eq!(history[0].disk_pct, pct);
+    assert!(host["load1"].is_number());
+    assert!(host["mem_available_mb"].as_u64().is_some_and(|mb| mb > 0));
+    assert_eq!(host["load1"], local["probe"]["load1"]);
+    assert_eq!(host["mem_available_mb"], local["probe"]["mem_available_mb"]);
+    assert!(host["observation_error"].is_null());
+    assert_eq!(host["readiness_refusal"].as_str(), refusal);
+    assert_eq!(
+        host["work_free_bytes"].as_u64(),
+        refusal.is_none().then_some(200)
+    );
+    assert_eq!(
+        host["cargo_free_bytes"].as_u64(),
+        refusal.is_none().then_some(190)
+    );
 }
 
 #[derive(Default)]

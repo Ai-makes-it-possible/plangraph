@@ -1,5 +1,9 @@
 //! Bind a PR-less return to the original run before settling any of its claims.
 use super::{job_dir, parameter, report, save, Ports, ToolError};
+use pg_worker_core::run::{
+    chain_record::{self, Admission},
+    record::valid_run_id,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -59,6 +63,7 @@ fn enqueue_return_job(
     Ok(true)
 }
 
+/// Resolve legacy epochs and the leases the original batch launcher acquired.
 fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
     let missing = || parameter("replan_claims_unbound: no verified original run claim receipts");
     let batch = crate::round_progress::ledger_identity(job)
@@ -81,21 +86,54 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
     if candidates.next().is_some() || !crate::round_progress::released(&original) {
         return Err(missing());
     }
-    let receipts = original["claim_epochs"]
-        .as_object()
-        .filter(|map| !map.is_empty())
+    let run_id = original["run_id"]
+        .as_str()
+        .filter(|run| valid_run_id(run))
         .ok_or_else(missing)?;
+    let mut receipts = original["claim_epochs"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut launch_claims = std::collections::BTreeMap::new();
+    if let Some(admission) =
+        chain_record::read::<Admission>(state, run_id).map_err(|_| missing())?
+    {
+        for key in admission.detail.launch_claimed.unwrap_or_default() {
+            let epoch = admission
+                .detail
+                .epochs
+                .get(&key)
+                .copied()
+                .ok_or_else(missing)?;
+            launch_claims.insert(
+                key.clone(),
+                (
+                    admission.detail.run_bound.then_some(run_id),
+                    admission.detail.claimant.clone(),
+                ),
+            );
+            receipts.insert(key, json!(epoch));
+        }
+    }
+    if receipts.is_empty() {
+        return Err(missing());
+    }
     let mut claims = serde_json::Map::new();
     for (key, epoch) in receipts {
-        if !crate::records::valid_item(key) || !epoch.as_u64().is_some_and(|e| e > 0) {
+        if !crate::records::valid_item(&key) || !epoch.as_u64().is_some_and(|e| e > 0) {
             return Err(missing());
         }
-        let previous = &job["claims"][key];
+        let (owner, holder) = launch_claims
+            .get(&key)
+            .map_or((None, None), |(owner, holder)| {
+                (*owner, Some(holder.as_str()))
+            });
+        let previous = &job["claims"][&key];
         claims.insert(
-            key.clone(),
-            json!({"epoch":epoch,
+            key,
+            json!({"epoch":epoch,"run_id":owner,"holder":holder,
             "released":job["origin_run_id"] == original["run_id"]
-                && previous["epoch"] == *epoch && previous["released"] == true}),
+                && previous["epoch"] == epoch && previous["released"] == true}),
         );
     }
     Ok(json!({"run_id":original["run_id"],"claims":claims}))
@@ -115,7 +153,12 @@ pub(super) fn drive(
     }
     for (key, receipt) in original["claims"].as_object().unwrap() {
         if receipt["released"] != true {
-            ports.release_claim(key, receipt["epoch"].as_u64().unwrap())?;
+            ports.release_claim(
+                key,
+                receipt["epoch"].as_u64().unwrap(),
+                receipt["run_id"].as_str(),
+                receipt["holder"].as_str(),
+            )?;
             job["claims"][key]["released"] = json!(true);
             save(path, job)?;
         }

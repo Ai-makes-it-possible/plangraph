@@ -9,6 +9,8 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
         dry: false,
         readback: false,
         record_shadow: false,
+        trial_pick: false,
+        pick_observed: chrono::Utc::now(),
         started: None,
         live: false,
         policy: "deploy/feeder/policy.toml".into(),
@@ -58,6 +60,7 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
     if o.record_shadow && o.readback {
         return Err("--record-shadow cannot be used with --readback".into());
     }
+    o.trial_pick = (o.record_shadow && o.dry && o.live || o.readback) && picks::enabled(home);
     Ok(o)
 }
 
@@ -141,6 +144,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             .and_then(|()| lock(&state))
     });
     o.read_at = Instant::now();
+    o.pick_observed = chrono::Utc::now();
     let held_by = public.then(|| hold_unpermitted(home, env, &mut o));
     o.started = Some(start);
     let result = match &held_lock {
@@ -149,7 +153,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         _ => decision(home, env, &o, &state),
     };
     let held_on_error = result.is_err() && feeder_off(home);
-    let (mut row, code) = match result {
+    let (mut row, mut code) = match result {
         Ok(row) => {
             let code = exit_code(&row);
             (row, code)
@@ -167,6 +171,19 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             )
         }
     };
+    if o.trial_pick && row.get("waiting_pick").is_none() {
+        if o.readback {
+            match picks::waiting(home, &state, (o.clock)()) {
+                Ok(waiting) => waiting.show(&mut row),
+                Err(reason) => {
+                    row["pick_state_error"] = json!(reason);
+                    code = 2;
+                }
+            }
+        } else {
+            picks::observe(&mut row, home, &state, o.pick_observed, o.clock, None);
+        }
+    }
     raise_no_progress(&mut row);
     // Registry lookup is best-effort here so it cannot replace the tick's original error.
     let mut names = Policy::default();

@@ -1,5 +1,5 @@
 import { isDay, type Item } from "@/data/plan"
-import { count, noCounts, type Counts } from "./counts"
+import { count, isClosed, noCounts, type Counts } from "./counts"
 
 export interface WishRow {
   item: Item
@@ -9,6 +9,19 @@ export interface WishRow {
   state: { date: string; text: string } | null
   counts: Counts
   oldest: string | null
+  unknownProject?: string
+}
+
+/** Count wishes whose items are still open. */
+export const openWishCount = (rows: readonly WishRow[] = []) => rows.filter(({ item }) => !isClosed(item)).length
+
+/** Count open wishes for each project omitted from the project tables. */
+export function hiddenWishCounts(wishes: ReadonlyMap<string, WishRow[]>, listed: readonly string[]) {
+  const visible = new Set(listed)
+  return [...wishes].flatMap(([project, rows]) => {
+    const count = openWishCount(rows)
+    return !visible.has(project) && count > 0 ? [[project, count] as const] : []
+  })
 }
 
 const GATE = "plangraph:OWNER-WISHES"
@@ -64,9 +77,24 @@ export function wishesOf(items: readonly Item[]): WishRow[] | null {
   const byKey = new Map(items.map((item) => [item.key, item]))
   const gate = byKey.get(GATE)
   if (!gate) return null
-  const rows = gate.dependsOn.flatMap((key) => {
+  const rows = [...new Set(gate.dependsOn)].flatMap((key) => {
     const item = byKey.get(key)
     return item ? [wishRow(item, byKey)] : []
   })
   return rows.sort((a, b) => (a.oldest ?? "9999-99-99").localeCompare(b.oldest ?? "9999-99-99"))
+}
+
+/** Assign each published wish to its named project or to the project in its key. */
+export function wishesByProject(items: readonly Item[]): Map<string, WishRow[]> {
+  const known = new Set(items.map((item) => item.project))
+  const groups = new Map<string, WishRow[]>()
+  for (const row of wishesOf(items) ?? []) {
+    const named = /^[ \t]*Project:[ \t]*(\S+)[ \t]*$/m.exec(row.item.description)?.[1]
+    const project = named && known.has(named) ? named : row.item.key.split(":")[0]!
+    if (named && named !== project) row.unknownProject = named
+    const existing = groups.get(project)
+    if (existing) existing.push(row)
+    else groups.set(project, [row])
+  }
+  return groups
 }

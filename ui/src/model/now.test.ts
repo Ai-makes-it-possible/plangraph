@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
 import { readAgents } from "@/data/agents"
+import { formats } from "@/lib/locale"
+import { hostMetrics } from "@/pages/ResourceHistory"
 import { readPlan } from "@/data/plan"
 import { indexItems } from "./details"
 import { hostCards, meters, reasonWords, stateWords } from "./now"
@@ -66,8 +68,8 @@ describe("host cards", () => {
   })
 
   test("load, memory and disk only where the plan holds them", () => {
-    expect(cards[0]!.load).toEqual({ cpu: "12 %", ram: "8.0 GB", disk: null })
-    expect(cards[1]!.load).toEqual({ cpu: null, ram: null, disk: null })
+    expect(cards[0]!.load).toEqual({ cpu: "12 %", ram: "7.45 GiB", diskFreeBytes: null })
+    expect(cards[1]!.load).toEqual({ cpu: null, ram: null, diskFreeBytes: null })
   })
 
   test("every reason that pg-spawnd may publish for a computer or a source is a sentence", () => {
@@ -122,12 +124,12 @@ describe("host cards", () => {
   test("a number of the fleet sample is named as older, and a timeout stays said beside it", () => {
     const nothing = { used: null, allowed: null, total: null }
     const resources = { cores: nothing, memoryGb: { ...nothing, allowed: 25 }, diskGb: nothing, places: nothing }
-    const load = { cpu: "12 %", ram: "8.0 GB", disk: "200.0 GB" }
+    const load = { cpu: "12 %", ram: "7.45 GiB", diskFreeBytes: 2e11 }
     const texts = meters(resources, load, [{ source: "disk", reason: "" }]).map((m) => m.text)
     expect(texts.slice(0, 3)).toEqual([
       "older sample: 12 % of CPU in use, machine size not measured",
-      "older sample: 8.0 GB free, 25 GB memory allowed, machine size not measured",
-      "not read, older sample: 200.0 GB free, machine size not read",
+      "older sample: 7.45 GiB free, 25 GiB memory allowed, machine size not measured",
+      "not read, older sample: 186.26 GiB free, machine size not read",
     ])
   })
 
@@ -138,4 +140,16 @@ describe("host cards", () => {
     expect(reasonWords(null)).toBe("No reason is given.")
     expect(stateWords("blocked")).toBe("Blocked")
   })
+})
+
+test("a disk summary distinguishes an exhausted allowance from an absent allowance", () => {
+  const disk = (allowed: number | null) => {
+    const agents = readAgents({ hosts: [{ host: "Alder", readable: true, agents: [],
+      resources: { disk_gb: { used: 20, total: 100, allowed } },
+    }] })
+    const card = hostCards(agents, [], index)[0]!
+    return hostMetrics(card, undefined, formats("en")).metrics[2]
+  }
+  expect(disk(0)).toMatchObject({ compact: "20 of 0 GiB", share: 1, capacityScale: false })
+  expect(disk(null)).toMatchObject({ compact: "20 of 100 GiB", share: 0.2, capacityScale: true })
 })

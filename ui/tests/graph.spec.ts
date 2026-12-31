@@ -301,8 +301,8 @@ test("UI-FLOW-LAYOUT: without a working layout worker the reason and a plain lis
 })
 
 // The scripts of a visit by their names, without the entry that every visit asks for.
-const LIST = "ProjectList Progress chevron-right"
-const PAGE = "ProjectPage OwnerMark Progress arrow-left chevron-right clipboard"
+const LIST = "ProjectList Progress chevron-right table"
+const PAGE = "ProjectPage OwnerMark Progress arrow-left chevron-right clipboard x"
 const GRAPH = `${PAGE} GroupCanvas Canvas engine elk-worker.min`
 
 /** Every page by an address of its own, what shows that it stands, the scripts it may ask for, and whether a graph is asked for. */
@@ -319,6 +319,7 @@ const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unkno
     scripts: LIST,
   },
   { name: "a project", hash: PROJECT, stands: painted, draws: true, scripts: GRAPH },
+  { name: "a project with wishes open", hash: `${PROJECT}?wishes=1`, stands: (page) => expect(page.getByRole("table", { name: "Open wishes" })).toBeVisible(), draws: true, scripts: `${GRAPH} ProjectWishes table` },
   { name: "a project without groups", hash: "#/project/field-notes", stands: (page) => expect(page.getByText("No item of this project is in a group.")).toBeVisible(), scripts: PAGE },
   { name: "a project on a phone, as its list", hash: PROJECT, stands: (page) => expect(page.getByTestId("group-list")).toBeVisible(), onPhone: true, scripts: PAGE },
   {
@@ -335,12 +336,12 @@ const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unkno
   { name: "a phase as a graph", hash: `${PROJECT}?phase=STORE&view=graph`, stands: (page) => expect(page.getByTestId("item-node").first()).toBeVisible(), draws: true, scripts: `${PAGE} ItemGraph Canvas engine elk-worker.min` },
   { name: "an old link to an item", hash: "#sel=harbour%3ASCREEN-1", stands: (page) => expect(page.getByTestId("details")).toBeVisible(), draws: true, scripts: GRAPH },
   { name: "decisions", hash: "#/decisions", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Decisions" })).toBeVisible(), scripts: "DecisionsPage" },
-  { name: "now", hash: "#/now", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeAttached(), scripts: "NowPage OwnerMark Trend" },
-  { name: "settings", hash: "#/settings", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeAttached(), scripts: "SettingsPage" },
-  { name: "telemetry", hash: "#/telemetry", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Telemetry" })).toBeVisible(), scripts: "TelemetryPage Trend" },
+  { name: "now", hash: "#/now", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeAttached(), scripts: "NowPage OwnerMark Progress Trend usePageOptions" },
+  { name: "settings", hash: "#/settings", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeAttached(), scripts: "SettingsPage check usePageOptions" },
+  { name: "telemetry", hash: "#/telemetry", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Telemetry" })).toBeVisible(), scripts: "TelemetryPage Trend usePageOptions x" },
   { name: "pull requests", hash: "#/pulls", stands: (page) => expect(page.getByText("No data about pull requests yet.")).toBeVisible(), scripts: "PullsPage" },
   { name: "questions", hash: "#/questions", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible(), scripts: "QuestionsPage ProjectFilter TaskGuide chevron-right clipboard" },
-  { name: "one question", hash: "#/questions/harbour:SCREEN-1", stands: (page) => expect(page.getByTestId("question-view")).toBeVisible(), scripts: "QuestionView PastAnswer TaskGuide arrow-left clipboard" },
+  { name: "one question", hash: "#/questions/harbour:SCREEN-1", stands: (page) => expect(page.getByTestId("question-view")).toBeVisible(), scripts: "QuestionView PastAnswer TaskGuide arrow-left check clipboard" },
   { name: "history", hash: "#/questions/history", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible(), scripts: "HistoryPage PastAnswer ProjectFilter" },
 ]
 
@@ -350,6 +351,8 @@ test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({ app, p
   const service = new Stub()
   service.profile = { name: "Alex", colours: "system", order: [], seq: 1 }
   await service.attach(page)
+  const wish = item("harbour", "WISH-1", "open", null)
+  app.files["plan.json"] = plan([...harbourItems(), wish, item("plangraph", "OWNER-WISHES", "open", null, [wish.key])])
   const { readdir, readFile } = await import("node:fs/promises")
   const { gzipSync } = await import("node:zlib")
   const folder = new URL("../dist/assets/", import.meta.url)
