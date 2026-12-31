@@ -180,6 +180,7 @@ The native supervisor samples CPU under the drive reservation lock before choosi
 publishing the start. A CPU refusal leaves the drive cursors and checkout directories in place.
 It carries the launch's status path so a feeder tick can settle a queue continuation as capacity
 and return the start budget.
+Native writers also check [backing space](operations/writer-work-drive-backing.md) before choosing a configured work drive.
 
 Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
 for each record that says `running` and has no end, as the listing did: a run whose supervisor has
@@ -389,6 +390,7 @@ After installing the units and before enabling the timer, run
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
 RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for prerequisite holds, placement and start budgets. The [attended inbox](operations/oversight-inbox.md#feeder-shadow) shows shadow coverage.
+The feeder checks [readiness expiry](feeder-placement-readiness-expiry.md) when it ranks hosts.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer

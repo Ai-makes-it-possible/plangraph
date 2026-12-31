@@ -206,11 +206,19 @@ counts as unanswered as well.
 - A launcher that acquired a legacy claim passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
-  the parent holds it; that claim is never released here.
-- A claim is used again only while its lease runs. A resume gives its own lapsed claim
-  back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
-- A failed launch or a run that ends releases the claims the guard took. A stopped
-  native writer keeps them for its resume (`lane-claim.json` beside the run record).
+  the parent holds it. A newer live bound lease of the authorized parent can cover
+  a stale saved epoch on that key. The guard leaves the parent's claim with the parent.
+- To reuse an epoch saved in `lane-claim.json`, admission reads Keeper's current Show
+  row. If Keeper names an acquiring run, the run ID must match and the saved epoch
+  must still have a live lease. An explicit null or invalid `claim_run_id` on a
+  claimed or in-review item refuses admission. The ordinary claim request lacks
+  run identity, so a lapsed bound claim also refuses before release or acquisition.
+  When Show omits the binding, a resume can give back its own lapsed legacy claim
+  and claim anew. A lapsed claim of a launcher or parent refuses like any other.
+- A failed claim admission rolls back newly acquired grants and preserves healthy
+  saved claims. After admission succeeds, a failed launch or a run that ends releases
+  the claims the guard took. A stopped native writer keeps them for its resume
+  (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command
   succeeded, unless its background job's stop was acknowledged. That holds even when the
   launcher cannot print that command's output.

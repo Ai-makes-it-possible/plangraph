@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	yes	E1	Require a scoped path intersection for each authored contributor (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	yes	E1	Load and bind path scope before closure (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/trailers.rs	write	yes	E1	Add a copied-trailer unrelated-source control (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs	write	yes	E1	Use the existing normal scope fixture (changed)
+docs/keeper-operations.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-MERGE-CLOSE-DONE-WITHOUT-DELIVERED-CODE.toml	write	yes	E1	Declare the behavior and link its docs (new)
+changelog.d/LE-MERGE-CLOSE-DONE-WITHOUT-DELIVERED-CODE.md	write	yes	E1	Record the operator-visible change (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs	write	yes	E2	Extend the scoped production or fixture boundary (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/manual.rs	write	yes	E2	Require trusted path evidence on manual work and GO (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	write	yes	E1 E2	Map scoped_delivery_missing (changed)
+rust/plangraph-cli/src/spec/prerequisite_git.rs	write	yes	E1 E2	Distinguish absent and incomplete packet paths (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	yes	E1	Drive full scoped production fixture (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/trailers/manual.rs	write	yes	E2	Drive manual negative and positive scope fixtures (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/spec_gate.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs	read	yes	E1	Base and fetched-main caller or contract
+src/plangraph/keeper/store_input.py	read	yes	E1	Base and fetched-main caller or contract
+rust/plangraph-cli/src/spec/packet.rs	read	yes	E1	Caller or validation contract

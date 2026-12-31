@@ -1,10 +1,7 @@
 //! Admission for a configured pool of mounted worktree filesystems.
 use crate::{
     disk_runtime::DiskSpace,
-    host_profile::{
-        drive_policy::{Choice, DrivePolicy},
-        Selection,
-    },
+    host_profile::{drive_policy::Choice, Selection},
 };
 use std::{
     env,
@@ -23,7 +20,7 @@ use placement::runtime_disk;
 pub use placement::{
     below_high_water, checkout_tempdir, repository_directory, repository_directory_with_probe,
 };
-pub(crate) use placement::{placement_space, resolve_worktree};
+pub(crate) use placement::{placement_space, resolve_worktree, select_with_policy, DriveSpace};
 pub use reading::{manager_drive_variables, next_writer_drive, DriveReading, DRIVE_VARIABLES};
 #[cfg(windows)]
 mod windows;
@@ -64,80 +61,6 @@ pub fn select_with<'a>(
 ) -> io::Result<(&'a Path, DiskSpace)> {
     let share = FreeShare::Set(min_free_percent);
     select_with_policy(mounts, share, None, "worktree", sample)
-}
-
-/// Filter and select mount readings using the generated policy, or the legacy floor.
-pub(crate) fn select_with_policy<'a>(
-    mounts: &[&'a Path],
-    share: FreeShare,
-    policy: Option<&DrivePolicy>,
-    role: &str,
-    mut sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
-) -> io::Result<(&'a Path, DiskSpace)> {
-    let min_free_percent = share.percent();
-    if min_free_percent >= 100 || (min_free_percent == 0 && policy.is_none()) {
-        return Err(io::Error::other(
-            "disk_low: free percentage must be in 1..=99",
-        ));
-    }
-    let mut spaces = Vec::new();
-    let mut failures = Vec::new();
-    let mut below_floor = false;
-    let mut unreadable = false;
-    let mut demand = false;
-    for (i, &mount) in mounts.iter().enumerate() {
-        let floor = policy.map_or(MIN_FREE_BYTES, |policy| policy.floor(i));
-        match sample(mount) {
-            Ok(space) if share.admits(space, floor) => {
-                if policy.is_some_and(DrivePolicy::stops_at_first_eligible) {
-                    return Ok((mount, space));
-                }
-                spaces.push(Some(space));
-                continue;
-            }
-            Ok(space) => {
-                below_floor = true;
-                demand |= share.asks_by_demand(space, floor);
-                let shortage = share.shortage(space, floor);
-                failures.push(format!("{}: {shortage}", mount.display()));
-            }
-            Err(error) => {
-                let full = error.kind() == io::ErrorKind::StorageFull;
-                below_floor |= full;
-                unreadable |= !full;
-                // Only the start demand of a new writer refuses a drive while it is read.
-                demand |= full;
-                failures.push(format!("{}: {error}", mount.display()));
-            }
-        }
-        spaces.push(None);
-        if policy.is_some_and(DrivePolicy::pinned) {
-            break;
-        }
-    }
-    let free: Vec<_> = spaces
-        .iter()
-        .map(|space| space.map(|space| space.free))
-        .collect();
-    let index = match policy {
-        Some(policy) => policy.select(&free, role)?,
-        None => Selection::MostFree.choose(&free, 0),
-    };
-    index
-        .and_then(|i| spaces[i].map(|space| (mounts[i], space)))
-        .ok_or_else(|| {
-            let policy = if policy.is_some_and(DrivePolicy::profiled) {
-                format!("satisfies generated {role} policy")
-            } else {
-                share.rule(demand)
-            };
-            let message = format!("disk_low: no work mount {policy} ({})", failures.join("; "));
-            match (below_floor, unreadable) {
-                (true, false) => io::Error::new(io::ErrorKind::StorageFull, message),
-                (true, true) => io::Error::other(MixedMountRefusal(message)),
-                (false, _) => io::Error::other(message),
-            }
-        })
 }
 
 pub fn worktree_root(mount: &Path) -> PathBuf {

@@ -1,5 +1,37 @@
 use super::*;
 
+/// The first install attempt must match the controller's selected run and ordered items.
+#[test]
+fn checked_install_rejects_a_different_identity_on_the_first_attempt() {
+    let state = tempfile::tempdir().unwrap();
+    let queue: Receipt<LandingQueue> = serde_json::from_value(serde_json::json!({
+        "schema":1,"batch_id":"fixture","writer_run_id":"run-watch","repository":"fixture/repo",
+        "items":[{"key":"fixture:ONE","revision":"r1"}],"time":"2026-12-26T14:00:00Z",
+        "attempt":1,"state":"merged","number":1,"reviewed_head":"a".repeat(40),
+        "merge_run_id":"run-merge","merge_commit":"b".repeat(40),
+        "merge_time":"2026-12-26T14:00:00Z","since":"2026-12-26T14:00:00Z",
+    }))
+    .unwrap();
+    write(state.path(), &queue).unwrap();
+    let mut value = serde_json::to_value(&queue).unwrap();
+    value["state"] = "installed".into();
+    value["entries"] = serde_json::json!([]);
+    let valid: Receipt<Install> = serde_json::from_value(value).unwrap();
+    let mut wrong_batch = valid.clone();
+    wrong_batch.common.batch_id = "other".into();
+    let mut wrong_repo = valid.clone();
+    wrong_repo.common.repository = "fixture/other".into();
+    let mut wrong_revision = valid.clone();
+    wrong_revision.common.items[0].revision = "r2".into();
+    for invalid in [wrong_batch, wrong_repo, wrong_revision] {
+        assert!(write_install_checked(state.path(), &invalid, Some(&queue)).is_err());
+        assert!(read::<Install>(state.path(), "run-watch")
+            .unwrap()
+            .is_none());
+    }
+    write_install_checked(state.path(), &valid, Some(&queue)).unwrap();
+}
+
 /// A run-bound receipt must account for every recorded epoch with a launch-owned key.
 #[test]
 fn run_bound_admission_requires_launch_claims_for_all_epochs() {

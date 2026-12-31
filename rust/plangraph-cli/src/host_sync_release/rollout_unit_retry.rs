@@ -10,7 +10,6 @@ use std::{
 
 #[path = "rollout_unit_journal.rs"]
 mod journal;
-use journal::events;
 
 const BUDGET: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_secs(1);
@@ -43,7 +42,7 @@ fn valid_unit(name: &str) -> bool {
 }
 
 /// Read Linux's boot identity so later reprobes cannot classify a different boot's execution.
-fn boot_id() -> String {
+pub(in crate::host_sync::release) fn boot_id() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .unwrap_or_default()
         .trim()
@@ -90,7 +89,7 @@ fn show(
 }
 
 /// Ignore empty and zero invocation identities from an inactive service.
-fn invocation(value: &str) -> Option<String> {
+pub(in crate::host_sync::release) fn invocation(value: &str) -> Option<String> {
     (value.len() == 32
         && value.bytes().all(|byte| byte.is_ascii_hexdigit())
         && value.bytes().any(|byte| byte != b'0'))
@@ -244,7 +243,7 @@ fn observe_one(
     healthy: &mut Option<(String, Instant)>,
 ) -> Result<Option<ResultOfRerun>, &'static str> {
     let manager = show(repo, deadline, &boundary.unit)?;
-    let entries = events(repo, deadline, boundary)?;
+    let entries = journal::events(repo, deadline, boundary)?;
     let current = manager
         .get("InvocationID")
         .and_then(|id| invocation(id))
