@@ -77,7 +77,9 @@ A tick without a selection withdraws the waiting pick and exposes its
 
 The shared booking validator binds a sealed singleton card to its exact run
 and report path and requires one matching start journal entry; a later
-withdrawn row for the same report path takes that start back. A pick past its validity
+withdrawn row for the same report path takes that start back. A report folder named
+`status-pick-<run>` belongs to that run alone; an older folder name binds no run.
+A pick past its validity
 authorizes no start, at registration as at the start command. The card and
 brief handed to the spawner name the attempt's own report path. A pick is sealed for the whole roster of a proposal: every member is pinned with its
 own epoch, revision and definition, and the booking, the start journal, the budget and the

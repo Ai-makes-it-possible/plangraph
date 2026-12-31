@@ -417,8 +417,8 @@ mod tests {
         assert!(status_matches(older, None));
         assert!(status_matches(older, Some("run-b")));
         assert_eq!(
-            state(Path::new("/home/x")),
-            Path::new("/home/x/.local/state/plangraph/feeder")
+            state(Path::new("/account")),
+            Path::new("/account/.local/state/plangraph/feeder")
         );
     }
 
