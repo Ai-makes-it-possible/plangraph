@@ -12,6 +12,8 @@ const BUDGET: Duration = Duration::from_secs(900);
 #[path = "replay_named.rs"]
 mod named_failures;
 use named_failures::named;
+#[path = "replay_guard.rs"]
+mod guard_step;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) enum Check {
@@ -20,6 +22,8 @@ pub(super) enum Check {
     /// A whole test binary, replayed when its failed cases cannot be bound exactly.
     Target(String),
     Cargo(Vec<String>),
+    /// A failed `repository-guards` step: step name, command line and the failed head.
+    Guard(Vec<String>),
 }
 
 /// Get the failed steps when the general job log exceeded the CI Watch size limit.
@@ -129,6 +133,17 @@ pub(super) fn run_with(
                 .map_err(|_| "prior CI: pinned Windows workflow object is unavailable")?;
                 selected = windows_job(&source, key, job)
                     .map_err(|error| format!("prior CI: {name}: {error}"))?;
+            }
+            if selected.is_empty() {
+                let source = super::git::out(
+                    checkout,
+                    &[
+                        "show",
+                        &format!("{}:.github/workflows/tests.yml", red.failed_head),
+                    ],
+                )
+                .unwrap_or_default();
+                selected.extend(guard_step::step(&source, job, name, &red.failed_head));
             }
         }
         if selected.is_empty() {
@@ -273,7 +288,7 @@ fn reported(check: &Check, stdout: &str, stderr: &str) -> bool {
         Check::Target(binary) => stderr
             .lines()
             .any(|line| line.contains("PASS") && line.contains(binary.as_str())),
-        Check::Cargo(_) => true,
+        Check::Cargo(_) | Check::Guard(_) => true,
     }
 }
 
@@ -306,6 +321,14 @@ fn execute(
     python: &dyn Fn() -> Command,
 ) -> Result<(), String> {
     for check in checks {
+        if let Check::Guard(parts) = &check {
+            let base = super::git::out(checkout, &["rev-parse", "origin/main"])?;
+            let head = super::git::out(checkout, &["rev-parse", "HEAD"])?;
+            let program = std::env::current_exe().map_err(|error| error.to_string())?;
+            guard_step::run(&program, checkout, &base, &head, BUDGET)?;
+            println!("prior CI replay passed: guard step {} on {head}", parts[0]);
+            continue;
+        }
         let mut command = match &check {
             Check::Pytest(node) if train_reds::valid_node(node) => {
                 let mut cmd = python();

@@ -141,6 +141,78 @@ fn nextest() -> String {
     restore(include_str!("fixtures/nextest.log"))
 }
 
+const GUARD_FLOW: &str = "jobs:\n  changelog-docs:\n    name: 'Changelog fragment and docs'\n    steps:\n      - name: Fetch\n        run: git fetch\n      - env:\n          PRECHECK_BASE: x\n        run: |\n          if [ -n \"$DOCS_ONLY_BASE\" ]; then\n            export A=1\n          elif [ \"$GITHUB_EVENT_NAME\" = pull_request ]; then\n            exec cargo run --locked --quiet -p plangraph-cli --bin plangraph -- ci repository-guards --base \"$PRECHECK_BASE\" --head \"$PRECHECK_HEAD\"\n          fi\n";
+const GUARD_STEP: &str = "Run if [ -n \"$DOCS_ONLY_BASE\" ]; then";
+
+fn guard_job(failed: &[&str]) -> Value {
+    let steps: Vec<Value> = ["Set up job", "Fetch", GUARD_STEP]
+        .into_iter()
+        .map(|name| {
+            let conclusion = if failed.contains(&name) {
+                "failure"
+            } else {
+                "success"
+            };
+            serde_json::json!({"name": name, "conclusion": conclusion})
+        })
+        .collect();
+    serde_json::json!({"name": "Changelog fragment and docs", "steps": steps})
+}
+
+/// A failed repository-guards step is replayed from the workflow of the failed head.
+#[test]
+fn guard_step_is_accepted_from_the_failed_workflow() {
+    let check = guard_step::step(
+        GUARD_FLOW,
+        &guard_job(&[GUARD_STEP]),
+        "Changelog fragment and docs",
+        "old",
+    );
+    assert_eq!(
+        check,
+        Some(Check::Guard(vec![
+            GUARD_STEP.into(),
+            "ci repository-guards --base \"$PRECHECK_BASE\" --head \"$PRECHECK_HEAD\"".into(),
+            "old".into()
+        ]))
+    );
+}
+
+/// Anything but the one known step with fixed arguments stays refused.
+#[test]
+fn guard_step_refuses_unknown_steps_changed_arguments_and_second_failures() {
+    let name = "Changelog fragment and docs";
+    assert_eq!(
+        guard_step::step(GUARD_FLOW, &guard_job(&["Fetch"]), name, "o"),
+        None
+    );
+    let changed = GUARD_FLOW.replace("\"$PRECHECK_HEAD\"\n", "\"$PRECHECK_HEAD\" --skip\n");
+    assert_eq!(
+        guard_step::step(&changed, &guard_job(&[GUARD_STEP]), name, "o"),
+        None
+    );
+    assert_eq!(
+        guard_step::step(GUARD_FLOW, &guard_job(&[GUARD_STEP, "Fetch"]), name, "o"),
+        None
+    );
+    assert_eq!(
+        guard_step::step(GUARD_FLOW, &guard_job(&[GUARD_STEP]), "Other job", "o"),
+        None
+    );
+}
+
+/// The guard must exit 0 against the new head.
+#[cfg(unix)]
+#[test]
+fn guard_replay_requires_exit_zero() {
+    let dir = std::env::temp_dir();
+    let run = |program: &str| {
+        guard_step::run(Path::new(program), &dir, "b", "h", Duration::from_secs(20))
+    };
+    assert_eq!(run("/usr/bin/true"), Ok(()));
+    assert!(run("/usr/bin/false").is_err());
+}
+
 /// The replay names the package and builds only the replayed binary, not the workspace.
 #[test]
 fn rust_replay_builds_only_the_package_and_binary_of_the_failed_test() {
