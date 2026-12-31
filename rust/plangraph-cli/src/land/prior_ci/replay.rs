@@ -14,6 +14,8 @@ mod named_failures;
 use named_failures::named;
 #[path = "replay_guard.rs"]
 mod guard_step;
+#[path = "replay_moved.rs"]
+mod moved;
 #[path = "replay_probe.rs"]
 mod probe;
 
@@ -314,6 +316,7 @@ fn execute(
     checks: BTreeSet<Check>,
     python: &dyn Fn() -> Command,
 ) -> Result<(), String> {
+    let all = checks.clone();
     for check in checks {
         if let Check::Guard(parts) = &check {
             guard_step::replay(checkout, parts, BUDGET)?;
@@ -369,6 +372,9 @@ fn execute(
             _ => None,
         };
         pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
+        if moved::skip(&check, &command, &all) {
+            continue;
+        }
         let output = capture(&mut command, BUDGET).map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);

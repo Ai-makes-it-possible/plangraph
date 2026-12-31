@@ -475,3 +475,21 @@ fn long_job_logs_are_read_to_their_failed_test() {
     };
     assert!(!named(&failed_log(&mut Forge, &red, 7)).is_empty());
 }
+
+/// A test that moved to another binary since an older failed run is replayed where it lives now.
+#[test]
+fn a_moved_test_is_replayed_by_its_current_binary_only() {
+    let old = "plangraph-cli::keeper_pg_send_timeout connected_keeper_sockets_have_the_kernel_send_timeout";
+    let new = "plangraph-cli::keeper_storage_schema connected_keeper_sockets_have_the_kernel_send_timeout";
+    let other = "plangraph-cli::keeper_pg_send_timeout another_test";
+    let both: BTreeSet<Check> = [old, new, other].map(|s| Check::Rust(s.into())).into();
+    assert_eq!(moved::sibling(old, &both), Some(new));
+    assert_eq!(moved::sibling(new, &both), Some(old));
+    assert_eq!(moved::sibling(other, &both), None);
+    let alone: BTreeSet<Check> = [Check::Rust(old.into())].into();
+    assert_eq!(moved::sibling(old, &alone), None);
+    let listing = format!("{new}\n{other} (ignored)\n");
+    assert!(moved::lists(&listing, new));
+    assert!(moved::lists(&listing, other));
+    assert!(!moved::lists(&listing, old));
+}
