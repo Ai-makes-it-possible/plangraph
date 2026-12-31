@@ -364,17 +364,21 @@ fn trial_origin_allows_plain_ssh_and_rejects_credentials() {
     }
 }
 
-/// The two downstream providers can be absent while the timer evaluates a pick.
+/// A missing, relative or non-executable provider refuses the pick instead of sealing it.
 #[test]
-fn trial_selection_does_not_require_providers() {
-    let feeder = trial_feeder();
-    let mut command = trial(&feeder);
-    for provider in [
-        "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
-        "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
+fn trial_selection_requires_runnable_providers() {
+    for (name, value) in [
+        ("missing", None),
+        ("relative", Some("bin/ci-provider")),
+        ("not executable", Some("/nonexistent/ci-provider")),
     ] {
-        command.env_remove(provider);
+        let feeder = trial_feeder();
+        let mut command = trial(&feeder);
+        match value {
+            Some(path) => command.env("PLANGRAPH_BATCH_CI_CLASS_COMMAND", path),
+            None => command.env_remove("PLANGRAPH_BATCH_CI_CLASS_COMMAND"),
+        };
+        let tick = response(&mut command);
+        assert!(tick["waiting_pick"]["id"].is_null(), "{name}: {tick}");
     }
-    let tick = response(&mut command);
-    assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
 }

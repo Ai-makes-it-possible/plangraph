@@ -46,7 +46,7 @@ There is no LLM in scheduling. Claims never update priority.
 
 On Linux, a valid local `~/.config/plangraph/feeder-live.toml` with `live = false`
 enables pick recording during `plangraph feed --once --dry-run --record-shadow --live-facts`.
-The feeder checks the ordinary native proposals and their roster members in
+The feeder checks the seed item of each ordinary native proposal in
 order within the tick budget. A missing Keeper card holds that item with
 `item_card_missing`. The first eligible item must have current Keeper and
 prerequisite evidence, a registered wish, readable card risk tags and a landed
@@ -57,9 +57,10 @@ also seals the repository, effective fetch and push addresses, CI and landing
 commands, complete writer card and brief, writer cap, run kind and one-hour
 validity window.
 
-The feeder seals configured absolute paths from `PLANGRAPH_BATCH_CI_CLASS_COMMAND`
-and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND` when present. The native batch runner
-checks the providers when it uses a card. Plain SSH origins may use Git's
+The feeder seals the absolute, executable, unredacted paths from
+`PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. A
+missing, relative, redacted or non-executable provider holds the item with
+`pick_batch_provider_unavailable`. Plain SSH origins may use Git's
 `git` account. Credential-bearing effective addresses report `touches_secrets`.
 The origin must meet the native batch runner's
 repository rules. The store checks the stop file and trial setting at replacement

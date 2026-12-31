@@ -7,6 +7,7 @@ use super::{
 use crate::spec::prerequisite_git::{Inventory, Source};
 use chrono::{DateTime, Utc};
 use pg_worker_core::{
+    env_check::can_execute,
     lane_repo::{self, RemoteUrls, RepoId},
     run::{
         chain_record_pick::{Item, Pick, Spec},
@@ -111,15 +112,10 @@ impl Draft<'_> {
             "writer_cap":card["writer_cap"],
         });
         for (field, variable) in [
-            ("ci_class_command", "PLANGRAPH_BATCH_CI_CLASS_COMMAND"),
-            ("train_join_command", "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND"),
+            ("ci_class_command", CI_COMMAND),
+            ("train_join_command", LANDING_COMMAND),
         ] {
-            card["batch_steps"][field] =
-                json!(self
-                    .env
-                    .get(variable)
-                    .filter(|command| Path::new(command).is_absolute()
-                        && pg_worker_core::redact::redact(command) == **command));
+            card["batch_steps"][field] = json!(provider(self.env, variable));
         }
         let trailer = launch_text::native_trailer(&card);
         let rules = self.rules.replace("{{writer_trailer}}", &trailer);
@@ -144,19 +140,32 @@ impl Draft<'_> {
     }
 }
 
-/// Check the admitted proposals and their rosters in order without changing the ordinary decision.
+const CI_COMMAND: &str = "PLANGRAPH_BATCH_CI_CLASS_COMMAND";
+const LANDING_COMMAND: &str = "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND";
+
+/// A provider the native batch runner can run: absolute, executable and free of redaction.
+fn provider<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
+    env.get(name)
+        .filter(|command| {
+            let path = Path::new(command);
+            path.is_absolute()
+                && can_execute(path)
+                && pg_worker_core::redact::redact(command) == **command
+        })
+        .map(String::as_str)
+}
+
+/// Check the seed item of each admitted proposal in order without changing the ordinary decision.
 fn first_pick<'a>(tick: &Tick<'a>, decision: &'a Value) -> Result<Draft<'a>, &'static str> {
     let mut first_hold = None;
     for proposal in decision["would_start"].as_array().into_iter().flatten() {
-        for key in proposal["item_keys"].as_array().into_iter().flatten() {
-            if work_deadline().is_some_and(|end| Instant::now() >= end) {
-                return Err("tick_budget");
-            }
-            match select(tick, proposal, key, &decision["host"]) {
-                Ok(draft) => return Ok(draft),
-                Err(reason) => {
-                    first_hold.get_or_insert(reason);
-                }
+        if work_deadline().is_some_and(|end| Instant::now() >= end) {
+            return Err("tick_budget");
+        }
+        match select(tick, proposal, &proposal["item_key"], &decision["host"]) {
+            Ok(draft) => return Ok(draft),
+            Err(reason) => {
+                first_hold.get_or_insert(reason);
             }
         }
     }
@@ -204,6 +213,9 @@ fn select<'a>(
         || row["review_tier"] != ready["review_tier"]
     {
         return Err("item_changed");
+    }
+    for name in [CI_COMMAND, LANDING_COMMAND] {
+        provider(tick.env, name).ok_or("pick_batch_provider_unavailable")?;
     }
     let cap_at = Instant::now() + Duration::from_secs(5);
     let end = work_deadline().map_or(cap_at, |end| end.min(cap_at));
