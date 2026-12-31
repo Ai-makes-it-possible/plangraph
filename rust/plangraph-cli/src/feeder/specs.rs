@@ -89,6 +89,14 @@ pub(super) fn has_open_question(spec: &str) -> bool {
     scan.held()
 }
 
+/// Whether a heading title opens an `Open questions`, `Open points` or `Questions` section.
+pub(super) fn is_question_title(title: &str) -> bool {
+    let title = title.trim_start().to_ascii_lowercase();
+    ["open question", "open point", "question"]
+        .iter()
+        .any(|heading| title.starts_with(heading))
+}
+
 /// Evaluate question sections using headings and answer text supplied by the caller.
 #[derive(Default)]
 pub(super) struct OpenQuestions<'a> {
@@ -115,13 +123,14 @@ impl<'a> OpenQuestions<'a> {
         let subsection = self.section.is_some_and(|open| depth > open);
         self.bare_list_title = subsection && list && !title.trim().is_empty() && !says_none(title);
         if !subsection {
-            let title = title.trim_start().to_ascii_lowercase();
-            self.section = ["open question", "open point", "question"]
-                .iter()
-                .any(|heading| title.starts_with(heading))
-                .then_some(depth);
+            self.section = is_question_title(title).then_some(depth);
         }
         false
+    }
+
+    /// A question section is open and nothing has answered it yet.
+    pub(super) fn open_and_empty(&self) -> bool {
+        self.section.is_some() && self.answer.is_empty()
     }
 
     /// A list subsection title can supply the question when its body is empty.

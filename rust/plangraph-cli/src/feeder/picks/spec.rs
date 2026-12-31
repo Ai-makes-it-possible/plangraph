@@ -118,7 +118,7 @@ fn has_landed_open_question(spec: &str) -> bool {
         return true;
     }
     if marks.is_empty() {
-        return false;
+        return scan_landed_questions(tree.root_node(), spec, None);
     }
 
     // The grammar can split a bullet paragraph at a non-interrupting ordinal.
@@ -133,18 +133,53 @@ fn has_landed_open_question(spec: &str) -> bool {
         .is_none_or(|tree| scan_landed_questions(tree.root_node(), spec, None))
 }
 
-/// Apply the landed question policy to one block tree.
+/// Apply the landed question policy to one block tree. A question heading that the plain
+/// line reading sees must be a visited heading or lie in a block proven closed, or it holds.
 fn scan_landed_questions(
     root: tree_sitter::Node<'_>,
     spec: &str,
-    mut continuation_marks: Option<&mut Vec<usize>>,
+    continuation_marks: Option<&mut Vec<usize>>,
 ) -> bool {
-    if root.has_error() {
-        return true;
-    }
+    // The first reading is only a probe for ordinals; the unmasked tree may hide a heading.
+    let strict = continuation_marks.is_none();
+    let mut accounted = Vec::new();
+    root.has_error()
+        || walk_questions(root, spec, continuation_marks, &mut accounted)
+        || strict
+            && spec.lines().enumerate().any(|(row, line)| {
+                let line = line.trim_start();
+                let title = line.trim_start_matches('#');
+                let depth = line.len() - title.len();
+                (1..=6).contains(&depth)
+                    && (title.is_empty() || title.starts_with(char::is_whitespace))
+                    && specs::is_question_title(title)
+                    && !accounted.contains(&row)
+            })
+}
 
+/// Rows a block covers, without the row its trailing newline ends on.
+fn block_rows(node: tree_sitter::Node<'_>) -> std::ops::RangeInclusive<usize> {
+    let (start, end) = (node.start_position(), node.end_position());
+    let last = if end.column == 0 {
+        end.row.saturating_sub(1)
+    } else {
+        end.row
+    };
+    start.row..=last.max(start.row)
+}
+
+/// Walk the block tree, collecting the rows of visited headings and of closed code or comments.
+fn walk_questions<'a>(
+    root: tree_sitter::Node<'_>,
+    spec: &'a str,
+    mut continuation_marks: Option<&mut Vec<usize>>,
+    accounted: &mut Vec<usize>,
+) -> bool {
     let mut scan = specs::OpenQuestions::default();
     let mut item_headings = Vec::<Option<usize>>::new();
+    // Link definitions alone answer a question; beside other text they are skipped.
+    let mut definitions = Vec::<&'a str>::new();
+    let mut texted = false;
     let mut cursor = root.walk();
     loop {
         let node = cursor.node();
@@ -156,13 +191,23 @@ fn scan_landed_questions(
             }
             "atx_heading" | "setext_heading" => {
                 let (level, title) = heading(node, spec);
+                accounted.push(node.start_position().row);
+                if node.kind() == "setext_heading" {
+                    // A paragraph above a divider is still answer text for an open question.
+                    let content = node.child_by_field_name("heading_content");
+                    for line in content.map_or("", |c| &spec[c.byte_range()]).lines() {
+                        scan.text(line);
+                        texted = true;
+                    }
+                }
+                settle(&mut scan, &mut definitions, &mut texted);
                 // Each item's headings sit below every heading in its parent.
                 let depth = 6 * item_headings.len() + level;
                 if let Some(shallowest) = item_headings.last_mut() {
                     *shallowest = Some(shallowest.map_or(depth, |old| old.min(depth)));
                 }
                 if scan.heading(depth, &title, !item_headings.is_empty()) {
-                    break;
+                    return true;
                 }
                 false
             }
@@ -172,15 +217,34 @@ fn scan_landed_questions(
                 }
                 for line in spec[node.byte_range()].lines() {
                     scan.text(line);
+                    texted = true;
                 }
                 false
             }
-            "block_continuation" | "link_reference_definition" | "thematic_break" => false,
+            "link_reference_definition" => {
+                definitions.push(&spec[node.byte_range()]);
+                false
+            }
+            "block_continuation" | "thematic_break" => false,
             kind if !node.is_named() || kind.starts_with("list_marker_") => false,
-            _ => {
+            kind => {
+                let text = spec[node.byte_range()].trim();
+                let delimiters = node
+                    .children(&mut node.walk())
+                    .filter(|child| child.kind() == "fenced_code_block_delimiter")
+                    .count();
+                // A fence in a list item also ends where a later block outdents.
+                let in_item = node.parent().is_some_and(|p| p.kind() == "list_item")
+                    && node.end_byte() < spec.trim_end().len();
+                if (kind == "fenced_code_block" && (delimiters >= 2 || in_item))
+                    || (kind == "html_block" && text.starts_with("<!--") && text.ends_with("-->"))
+                {
+                    accounted.extend(block_rows(node));
+                }
                 // Opaque blocks count as substantive text inside a question section.
-                if !spec[node.byte_range()].trim().is_empty() {
+                if !text.is_empty() {
                     scan.text("Markdown block");
+                    texted = true;
                 }
                 false
             }
@@ -191,26 +255,41 @@ fn scan_landed_questions(
 
         loop {
             // Close a heading scoped to a list item before visiting its sibling.
-            if cursor.node().kind() == "list_item"
-                && item_headings
-                    .pop()
-                    .flatten()
-                    .is_some_and(|depth| scan.heading(depth, "", false))
-            {
-                return true;
+            if cursor.node().kind() == "list_item" {
+                if let Some(depth) = item_headings.pop().flatten() {
+                    settle(&mut scan, &mut definitions, &mut texted);
+                    // An item whose question heading holds no answer leaves the question
+                    // to whatever follows the item.
+                    if scan.open_and_empty() || scan.heading(depth, "", false) {
+                        return true;
+                    }
+                }
             }
             if cursor.goto_next_sibling() {
                 break;
             }
             if !cursor.goto_parent() {
+                settle(&mut scan, &mut definitions, &mut texted);
                 return scan.held();
             }
         }
     }
-    true
 }
 
-/// Find a column-zero `2.`–`9.` marker directly after a top-level bullet paragraph.
+/// Count link definitions as the answer when no other text came before the next heading.
+fn settle<'a>(
+    scan: &mut specs::OpenQuestions<'a>,
+    definitions: &mut Vec<&'a str>,
+    texted: &mut bool,
+) {
+    if !*texted {
+        definitions.drain(..).for_each(|line| scan.text(line));
+    }
+    definitions.clear();
+    *texted = false;
+}
+
+/// Find a column-zero ordinal other than `1.` directly after a top-level bullet paragraph.
 fn ordered_continuation_mark(paragraph: tree_sitter::Node<'_>, spec: &str) -> Option<usize> {
     let item = paragraph.parent()?;
     if item.kind() != "list_item"
@@ -221,8 +300,13 @@ fn ordered_continuation_mark(paragraph: tree_sitter::Node<'_>, spec: &str) -> Op
     }
     let end = paragraph.start_byte() + spec[paragraph.byte_range()].trim_end().len();
     let (line_tail, next) = spec[end..].split_once('\n')?;
-    matches!(next.as_bytes(), [b'2'..=b'9', b'.', b' ' | b'\t', ..])
-        .then_some(end + line_tail.len() + 2)
+    let digits = next.bytes().take_while(u8::is_ascii_digit).count();
+    (matches!(
+        next.as_bytes().get(digits..digits + 2),
+        Some([b'.' | b')', b' ' | b'\t'])
+    ) && (1..=9).contains(&digits)
+        && next[..digits].trim_start_matches('0') != "1")
+        .then_some(end + line_tail.len() + 1 + digits)
 }
 
 /// Read the level and title of a block already classified as a heading.

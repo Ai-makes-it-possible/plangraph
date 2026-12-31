@@ -119,3 +119,26 @@ fn trial_preserves_ordered_lazy_list_fence_scope() {
         }
     }
 }
+
+/// Hold every question section the plain line reading sees unless a closed block hides it.
+#[test]
+fn trial_holds_questions_the_block_parser_could_drop() {
+    for body in [
+        "## Open questions\n\nWhich host?\n---",
+        "## Open questions\n\nWhich host?\n===",
+        "## Examples\n\n- Example\n\n  ## Open questions\n\n- Which host?",
+        "## Examples\n\n1. Example\n\n   ## Open questions\n\n2. Which host?",
+        "## Examples\n\n- Example\n\n  ## Open questions\n\nWhich host?",
+        "## Examples\n\n```\n```\n```\n## Open questions\n\nWhich host?",
+        "## Examples\n\n````\n```\n````\n```\n## Open questions\n\nWhich host?",
+        "## Examples\n\n<!--\n## Open questions\n\nWhich host?",
+        "## Examples\n\n</details>\n## Open questions\n\nWhich host?",
+        "## Open questions\n\n[rollout]: undecided",
+        "## Examples\n\n- Example\n10. continued\n\n  ~~~\n  sample\n## Open questions\n\nWhich host?",
+        "## Examples\n\n- Example\n2) continued\n\n  ~~~\n  sample\n## Open questions\n\nWhich host?",
+    ] {
+        let tick = trial_with_landed_body(body);
+        assert_eq!(tick["trial_reason"], "waits_for_owner", "{body}: {tick}");
+        assert!(tick["waiting_pick"].is_null(), "{body}: {tick}");
+    }
+}
