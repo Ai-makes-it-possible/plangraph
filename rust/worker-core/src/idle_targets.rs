@@ -14,7 +14,7 @@ use std::{
 };
 
 /// Containers of legacy targets, relative to the home directory.
-pub const LEGACY_CONTAINERS: [&str; 2] = [".cache/cargo-target", ".cache/pg-target-warm"];
+pub const LEGACY_CONTAINERS: [&str; 3] = [".cache/cargo-target", ".cache/pg-target-warm", "hw-targets"];
 /// A target untouched for this long belongs to no build.
 pub const IDLE_AFTER: Duration = Duration::from_secs(24 * 3600);
 
@@ -96,6 +96,43 @@ impl<P: FnMut() -> bool, K: FnMut(&Path, &'static str)> TargetScan<'_, P, K> {
         }
         Ok(true)
     }
+}
+
+/// Build targets of push checkouts: `<container>/plangraph-push-*/tree/rust/target`, each with the
+/// checkout that holds it. Only an owned, unlinked target with Cargo's own markers is named.
+pub(crate) fn push_targets(
+    container: &Path,
+    exclusions: &[PathBuf],
+    mut permit: impl FnMut() -> bool,
+) -> Vec<(PathBuf, PathBuf)> {
+    let Ok(entries) = fs::read_dir(container) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        if !permit() {
+            break;
+        }
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("plangraph-push-") {
+            continue;
+        }
+        let tree = entry.path().join("tree");
+        let target = tree.join("rust/target");
+        let plain = |path: &Path| {
+            fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !meta.is_symlink())
+        };
+        if !exclusions.iter().any(|root| target.starts_with(root))
+            && plain(&entry.path())
+            && plain(&tree)
+            && plain(&target)
+            && owned(&target).unwrap_or(false)
+            && cargo_target(&target)
+        {
+            found.push((target, entry.path()));
+        }
+    }
+    found
 }
 
 pub(crate) fn discovery_probe<T>(

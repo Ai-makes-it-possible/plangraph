@@ -12,7 +12,7 @@ fn write_cache_tag(target: &Path) {
 }
 
 /// Create a standalone checkout with ignored build output and a local source edit.
-fn built(root: &Path, name: &str, minutes: u64) -> (PathBuf, [PathBuf; 2]) {
+pub(super) fn built(root: &Path, name: &str, minutes: u64) -> (PathBuf, [PathBuf; 2]) {
     let clone = root.join(name);
     fs::create_dir_all(clone.join(".git")).unwrap();
     let git = |args: &[&str]| {

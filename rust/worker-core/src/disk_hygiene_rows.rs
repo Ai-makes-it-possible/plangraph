@@ -144,3 +144,24 @@ pub(in crate::disk_hygiene::plan) fn keep(
         report.summary.skipped.push(row);
     }
 }
+
+/// Put the clone targets that are due for removal in the order of their age, oldest first,
+/// keeping every other row where it is.
+pub(super) fn oldest_first(rows: &mut Vec<(Candidate, Ranked)>) {
+    let slots: Vec<usize> = (0..rows.len())
+        .filter(|&n| rows[n].0.idle_clone_target() && rows[n].1.reason.is_none())
+        .collect();
+    if slots.len() < 2 {
+        return;
+    }
+    let changed = |n: usize| fs::symlink_metadata(&rows[n].0.path).and_then(|meta| meta.modified());
+    let mut by_age = slots.clone();
+    by_age.sort_by_key(|&n| (changed(n).ok(), n));
+    let mut place: Vec<usize> = (0..rows.len()).collect();
+    for (&slot, &n) in slots.iter().zip(&by_age) {
+        place[n] = slot;
+    }
+    let mut tagged: Vec<_> = std::mem::take(rows).into_iter().zip(place).collect();
+    tagged.sort_by_key(|(_, place)| *place);
+    rows.extend(tagged.into_iter().map(|(row, _)| row));
+}

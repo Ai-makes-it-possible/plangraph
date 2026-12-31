@@ -123,3 +123,13 @@ again.
 The proof of a clone ends at the pass deadline and within the 30 s limit of one Git read; a read
 past it is `TimedOut` and the clone stays. Its Git calls take nothing from the caller's `GIT_*`
 variables.
+
+## Idle clone build output
+
+The `rust/target` of a clone in a hand-writer root goes once nothing in the clone has changed for
+24 hours, at any free space, so it is gone long before a build guard's free-space line is near.
+Only that folder is removed, never the clone, its sources, commits or logs. A clone stays when any
+process uses it (working directory, executable, open file, `CARGO_TARGET_DIR`, or a path on its
+command line), when a build holds its lease, and under a root or clone named `basic-analysis` or
+`Health`. A link to a clone counts once. The oldest output goes first, and each removal is logged
+with its size. Removal needs `PLANGRAPH_HAND_WRITER_APPLY=1`; without it the pass only reports.

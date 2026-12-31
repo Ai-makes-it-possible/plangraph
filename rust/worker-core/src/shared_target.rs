@@ -207,6 +207,8 @@ pub struct Candidate {
     pub(crate) hand_writer: bool,
     pub(crate) hand_writer_short_age: bool,
     pub(crate) hand_writer_original: Option<PathBuf>,
+    /// A stray Cargo target in a scratch or legacy container, outside every clone and pool.
+    pub(crate) stray_target: bool,
     /// A whole Cargo target named for a native run.
     pub(crate) run_target: bool,
     /// Pytest run scratch: a repository inside is a test fixture, not a source tree.
@@ -242,6 +244,7 @@ impl Candidate {
             hand_writer: false,
             hand_writer_short_age: false,
             hand_writer_original: None,
+            stray_target: false,
             run_target: false,
             fixtures: false,
             nested: Vec::new().into(),
@@ -255,6 +258,16 @@ impl Candidate {
     /// Whether the candidate was admitted by the hand-writer output provider.
     pub fn is_hand_writer_output(&self) -> bool {
         self.hand_writer
+    }
+
+    /// Rebuildable output held back by age alone: a clone's `rust/target` or a stray Cargo
+    /// target goes at any free space once it is a day old, not only below the cleanup floor.
+    pub(crate) fn idle_clone_target(&self) -> bool {
+        self.stray_target
+            || (self.hand_writer
+                && self.hand_writer_original.is_none()
+                && !self.hand_writer_short_age
+                && self.path.ends_with("rust/target"))
     }
 
     /// Validate the candidate identity, ownership and removal boundary.

@@ -307,6 +307,14 @@ impl Layout<'_> {
             if !complete {
                 report.keep_boundary(boundary.clone(), "discovery_budget");
             }
+            let mut pushed = std::collections::BTreeMap::new();
+            if scratch {
+                for (target, tree) in idle_targets::push_targets(&boundary, &excluded, &mut permit)
+                {
+                    targets.push(target.clone());
+                    pushed.insert(target, tree);
+                }
+            }
             for target in targets {
                 if scratch
                     && target
@@ -351,6 +359,12 @@ impl Layout<'_> {
                     .unwrap_or(&boundary);
                 let mut item = Candidate::new(target, parent.to_path_buf(), age)?;
                 item.maintenance = historical;
+                if (scratch || historical) && !fast_check && configured_boundary.as_ref() != Some(&boundary) {
+                    item.stray_target = true;
+                    if let Some(tree) = pushed.get(&item.path) {
+                        item.scope = tree.clone();
+                    }
+                }
                 found.push(item);
             }
             if scratch {
@@ -421,7 +435,9 @@ impl Layout<'_> {
         let limits = crate::disk_pressure::Limits::configured();
         for item in found
             .iter_mut()
-            .filter(|item| item.hand_writer && item.hand_writer_original.is_none())
+            .filter(|item| {
+                item.stray_target || (item.hand_writer && item.hand_writer_original.is_none())
+            })
         {
             let Some(device) = report.devices.get(&item.identity.0) else {
                 continue;
@@ -431,7 +447,7 @@ impl Layout<'_> {
             };
             if free >= device.cleanup_floor_bytes {
                 item.cutoff = now - crate::disk_hygiene::HYGIENE_IDLE;
-            } else if limits.as_ref().is_ok_and(|limits| limits.holds(free)) {
+            } else if item.hand_writer && limits.as_ref().is_ok_and(|limits| limits.holds(free)) {
                 item.cutoff = now - crate::automatic_reap::OUTPUT_HELD;
                 item.hand_writer_short_age = true;
             }

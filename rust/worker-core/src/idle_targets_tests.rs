@@ -337,3 +337,20 @@ fn truncated_ranking_refreshes_and_restarts_changed_metadata() {
     assert!(rows[0].1.complete());
     assert_eq!(rows[1].1.reason, Some("young"));
 }
+
+#[test]
+fn push_checkout_targets_are_named_only_when_plain_owned_and_marked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let age = Duration::from_secs(3600);
+    let good = target(&root.join("plangraph-push-a/tree/rust"), "target", age);
+    target(&root.join("plangraph-other-b/tree/rust"), "target", age);
+    fs::create_dir_all(root.join("plangraph-push-c/tree/rust/target/debug")).unwrap();
+    let linked = root.join("plangraph-push-d/tree/rust");
+    fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(&good, linked.join("target")).unwrap();
+    let excluded = target(&root.join("plangraph-push-e/tree/rust"), "target", age);
+    let found = push_targets(&root, &[excluded], || true);
+    assert_eq!(found, vec![(good, root.join("plangraph-push-a"))]);
+    assert!(push_targets(&root, &[], || false).is_empty());
+}

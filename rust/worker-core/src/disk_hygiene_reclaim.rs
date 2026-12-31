@@ -1,6 +1,8 @@
 //! The removal rounds of a pass, each removal behind a final proof and a fresh protection read.
 use super::{scan::Scan, *};
-use rows::{close_streams, hand_writer_reason, keep, protected_rows, run_between, timed_out};
+use rows::{
+    close_streams, hand_writer_reason, keep, oldest_first, protected_rows, run_between, timed_out,
+};
 use std::collections::BTreeMap;
 #[path = "disk_hygiene_rows.rs"]
 pub(super) mod rows;
@@ -127,6 +129,9 @@ pub fn reclaim_in_order(
                 proof.as_ref().map(|held| held.item.lease_root.as_path()),
             );
         }
+        if !maintenance {
+            oldest_first(&mut rows);
+        }
         if maintenance {
             // Keep the device-pressure order and the ordinary pool order. Only the legacy
             // review target's cap pass prefers its oldest eligible variants.
@@ -187,7 +192,10 @@ pub fn reclaim_in_order(
             let hot = device
                 .start_free_bytes
                 .is_some_and(|start| start < device.cleanup_floor_bytes);
-            if available >= device.cleanup_floor_bytes && item.hand_writer_original.is_none() {
+            if available >= device.cleanup_floor_bytes
+                && item.hand_writer_original.is_none()
+                && !item.idle_clone_target()
+            {
                 if hot || !item.maintenance {
                     row.reason = Some("floor_met");
                     continue;
@@ -273,7 +281,10 @@ pub fn reclaim_in_order(
                         row.reason = Some("drive_size_unavailable");
                         return Ok(false);
                     };
-                    if free >= device.cleanup_floor_bytes && item.hand_writer_original.is_none() {
+                    if free >= device.cleanup_floor_bytes
+                        && item.hand_writer_original.is_none()
+                        && !item.idle_clone_target()
+                    {
                         row.reason = Some("floor_met");
                         return Ok(false);
                     }
