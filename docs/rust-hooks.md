@@ -242,14 +242,14 @@ digest. Preflight can then take the target exclusively. Linux native pushes
 reuse the worker's verified copy and still run the Git checks.
 
 Deploy compatible builds of `pg-spawnd`, `commit-msg` and `plangraph` together
-for managed hook protocol `plangraph-managed-writer-hooks/2`. Before a native
+for managed hook protocol `plangraph-managed-writer-hooks/1`. Before a native
 push, the worker verifies the run owns the worktree and compares both hooks
-with the staged installer. It accepts a version 1 pair only for replacement.
+with the staged installer. It accepts the previous generation, when one exists, only for replacement.
 Refresh checks the installer inputs against one protected revision. A
 configured drive alias must resolve to the owned worktree. Missing hooks
 or an unsafe installation stop publication.
-A version 2 hook refuses a version 1 CLI before building policy. Check the
-CLI on the push host if the hook reports a version mismatch.
+A hook refuses a CLI that answers another version before building policy. Check
+the CLI on the push host if the hook reports a version mismatch.
 
 The launcher's identity supplies the managed Writer trailer after Git message
 cleanup and staged validation. Independent commits supply explicit attribution.

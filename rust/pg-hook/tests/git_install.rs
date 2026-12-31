@@ -285,7 +285,11 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
     }
     write(
         tools.join("plangraph"),
-        b"#!/bin/sh\nprintf 'plangraph-managed-writer-hooks/1\\n'\n",
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}'\n",
+            pg_worker_core::writer_publish::PREVIOUS_MANAGED_HOOK_VERSION
+        )
+        .as_bytes(),
     );
     write(
         tools.join("cargo"),
@@ -401,13 +405,10 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
     assert!(String::from_utf8_lossy(&incompatible.stderr)
         .contains("managed pre-push requires the current plangraph CLI"));
     assert!(!events.exists());
+    // A CLI installed before this change answers version 1 and is accepted as it always was.
     write(
         tools.join("plangraph"),
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' '{}'\n",
-            pg_worker_core::writer_publish::MANAGED_HOOK_VERSION
-        )
-        .as_bytes(),
+        b"#!/bin/sh\nprintf 'plangraph-managed-writer-hooks/1\\n'\n",
     );
     let output = run(false, &input, "");
     assert!(output.status.success(), "{output:?}");

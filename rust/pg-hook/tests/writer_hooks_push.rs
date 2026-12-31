@@ -303,7 +303,7 @@ fn landing_hook_requirement_upgrades_an_existing_managed_clone_before_push() {
     let git_dir = run(&checkout, &["rev-parse", "--absolute-git-dir"]);
     let hooks = Path::new(&git_dir).join("pg-managed-hooks-old");
     fs::create_dir(&hooks).unwrap();
-    let previous = "plangraph-managed-writer-hooks/1";
+    let previous = pg_worker_core::writer_publish::PREVIOUS_MANAGED_HOOK_VERSION;
     fs::write(hooks.join(".managed-version"), previous).unwrap();
     for hook in ["pre-push", "commit-msg"] {
         write_ready_executable(

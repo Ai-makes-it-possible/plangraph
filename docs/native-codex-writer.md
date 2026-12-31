@@ -653,3 +653,5 @@ so headings in the brief body cannot add work to the batch.
 The lane publication helper validates a green stamp for the exact head and
 prepares the destination ref and designated receipt ref for an atomic push.
 The caller supplies the remote endpoint and owns the publication attempt.
+
+The managed hook protocol stays at version 1 until every host runs the CLI that answers version 2, so an older CLI keeps being accepted during the rollout.

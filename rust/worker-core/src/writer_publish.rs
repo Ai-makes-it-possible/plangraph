@@ -29,8 +29,10 @@ pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";
 /// A managed hook's private diagnostic for the current writer turn.
 pub const COMMIT_REFUSAL: &str = "PG_WRITER_COMMIT_REFUSAL";
 
-pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/2";
-pub(crate) const PREVIOUS_MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/1";
+pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/1";
+/// The generation a hook pair is replaced from. No pair carries it until the protocol advances,
+/// so nothing is refreshed and a CLI that answers the current version is accepted as before.
+pub const PREVIOUS_MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/0";
 
 /// A declared model is a single launcher-selected token.
 pub fn valid_writer_model(model: &str) -> bool {

@@ -1,7 +1,7 @@
 //! Native phase publication across competing policy staging and hook generations.
 use super::*;
 
-const PREVIOUS: &str = "plangraph-managed-writer-hooks/1";
+const PREVIOUS: &str = writer_publish::PREVIOUS_MANAGED_HOOK_VERSION;
 
 /// Install a synthetic managed generation inside the fixture's worktree Git directory.
 fn generation(host: &Host, version: &str, old: bool) -> std::path::PathBuf {
