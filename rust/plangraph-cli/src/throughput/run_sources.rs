@@ -14,9 +14,10 @@ impl Inputs {
     /// with the age of the newest record as of `now`.
     pub(in crate::throughput) fn load_for_tick(
         env: &Env,
+        repo: &str,
         now: i64,
         quota_failed: bool,
-    ) -> (Self, [Source; 2]) {
+    ) -> (Self, [Source; 3]) {
         const RECORDS: &str = "writer_records";
         const QUOTA: &str = "quota";
         let configured = |name| env.get(name).filter(|value: &&String| !value.is_empty());
@@ -63,6 +64,7 @@ impl Inputs {
                 _ => Source::new(QUOTA, State::Unreadable),
             },
         };
-        (inputs, [records, quota])
+        let harness = super::run_sessions::load(&mut inputs, env, repo, now);
+        (inputs, [records, quota, harness])
     }
 }

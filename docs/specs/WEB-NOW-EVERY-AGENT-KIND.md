@@ -26,6 +26,8 @@ The collector reads all records before assigning rows. It pairs Claude workers w
 
 A run or session record that identifies a paired worker uses that worker's job, even without a shared session ID. Otherwise records can share a row by session. Two jobs with distinct workers get separate rows even when they share a session. The row keeps the run's name and item, and the owning job and worker supply its state, wait, parent, folder and model. The scan supplies running time when the merged row has no record timestamp. A standalone job uses its job ID for the row digest on every scan.
 
+A hand-started agent on a batch writer branch is counted as a writer. If its arguments and stdin supply no item, the collector reads the checkout's structured `BRIEF.md` assignment before falling back to the branch name.
+
 ## Reuse
 
 `agent_view_liveness.rs` for the identities a record holds, `agent_view_projection.rs::project` and `mask_words` for publication, `agent_view_measure.rs` time limits untouched.

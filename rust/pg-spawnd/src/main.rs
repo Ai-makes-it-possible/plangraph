@@ -11,6 +11,7 @@ mod test_python;
 mod adapter;
 mod agent_view;
 mod agent_view_disks;
+mod agent_view_harness;
 mod agent_view_journal;
 mod agent_view_liveness;
 mod agent_view_measure;
