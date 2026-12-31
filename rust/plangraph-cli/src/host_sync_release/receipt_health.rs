@@ -13,7 +13,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp";
+const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,InvocationID";
 /// A hung manager must not stall the rollout or the fleet read that asks it.
 const MANAGER_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -27,6 +27,12 @@ pub(crate) struct UnitHealth {
     /// Enabled or running, the unit or its family timer.
     on: bool,
     failed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    activation_failed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) activation_proven: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) process: Option<String>,
     /// Whether the loaded definition is the release's; `None` when either cannot be read.
     pub(crate) current: Option<bool>,
     pub(crate) run: Run,
@@ -36,6 +42,14 @@ impl UnitHealth {
     /// An earlier reader's record says it in its one word only.
     pub(crate) fn failed(&self) -> bool {
         self.failed || self.state == "failed"
+    }
+
+    /// Whether the failed process belongs to the current installation.
+    pub(crate) fn watch_failed(&self) -> bool {
+        self.current == Some(true)
+            && self.run != Run::OldProcess
+            && self.failed()
+            && self.activation_failed
     }
 }
 
@@ -88,6 +102,22 @@ fn written(file: &Path) -> Option<i64> {
     i64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_micros()).ok()
 }
 
+/// Use the Linux inode change time, which includes the rename into the installed path.
+#[cfg(target_os = "linux")]
+pub(super) fn published(file: &Path) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(file).ok()?;
+    meta.ctime()
+        .checked_mul(1_000_000)?
+        .checked_add(meta.ctime_nsec() / 1000)
+}
+
+/// There is no systemd publication observation on this platform.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn published(_: &Path) -> Option<i64> {
+    None
+}
+
 /// Whether the main process started after every one of `files` was written.
 fn started_after(props: &Properties<'_>, files: &[&Path]) -> Option<bool> {
     let start = props.get("ExecMainStartTimestamp").and_then(exit_micros)?;
@@ -119,6 +149,7 @@ struct Release<'a> {
     /// Units another unit starts only when it fails.
     handlers: BTreeSet<String>,
     shown: BTreeMap<String, String>,
+    published_us: Option<i64>,
 }
 
 /// The timer of the same family that starts this service.
@@ -149,6 +180,7 @@ fn released_state(failed: bool, current: Option<bool>, run: Run) -> &'static str
 }
 
 impl Release<'_> {
+    /// Keep activation proof separate from the legacy loaded-definition and process gates.
     fn health(&self, entry: &UnitEntry, unit: &str) -> UnitHealth {
         let timer = companion(entry, unit);
         let on = [Some(unit), timer.as_deref()]
@@ -178,12 +210,38 @@ impl Release<'_> {
             || props
                 .get("Result")
                 .is_some_and(|result| result != "success");
+        let loaded = props.get("LoadState") == Some("loaded") && current == Some(true);
+        let service = unit.ends_with(".service");
+        let start = props.get("ExecMainStartTimestamp").and_then(exit_micros);
+        let fresh = loaded
+            && start
+                .zip(self.published_us)
+                .is_some_and(|(start, published)| start > published)
+            && fragment
+                .zip(program(&props))
+                .is_some_and(|(file, exe)| started_after(&props, &[file, exe]) == Some(true));
+        let long_lived = service && timer.is_none() && props.get("Type") != Some("oneshot");
+        let process = long_lived
+            .then(|| {
+                props
+                    .get("InvocationID")
+                    .and_then(super::rollout::invocation)
+                    .zip(start)
+                    .map(|(id, start)| format!("{id}:{start}"))
+            })
+            .flatten();
         UnitHealth {
             state: released_state(failed, current, run).into(),
             on,
             failed,
             current,
             run,
+            activation_failed: failed && fresh,
+            activation_proven: loaded
+                && !failed
+                && run == Run::Proven
+                && (!service || (fresh && (!long_lived || process.is_some()))),
+            process,
         }
     }
 
@@ -235,12 +293,23 @@ impl Release<'_> {
 }
 
 /// Observe the units of this host, giving each manager call a deadline.
-pub(super) fn observe_host(repo: &Path, head: &str) -> BTreeMap<String, UnitHealth> {
-    observe(repo, head, &|argv| manager(argv, MANAGER_DEADLINE))
+pub(super) fn observe_host(
+    repo: &Path,
+    head: &str,
+    published_us: Option<i64>,
+) -> BTreeMap<String, UnitHealth> {
+    observe(repo, head, published_us, &|argv| {
+        manager(argv, MANAGER_DEADLINE)
+    })
 }
 
 /// Observe the manifest's systemd units against their definitions at `head`.
-fn observe(repo: &Path, head: &str, systemctl: &Systemctl) -> BTreeMap<String, UnitHealth> {
+fn observe(
+    repo: &Path,
+    head: &str,
+    published_us: Option<i64>,
+    systemctl: &Systemctl,
+) -> BTreeMap<String, UnitHealth> {
     let blob = |path: &str| {
         committed_blob_within(repo, head, path, GIT_LIMIT)
             .ok()
@@ -292,6 +361,7 @@ fn observe(repo: &Path, head: &str, systemctl: &Systemctl) -> BTreeMap<String, U
         sources,
         handlers,
         shown,
+        published_us,
     };
     units
         .iter()

@@ -549,6 +549,9 @@ A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
+On Unix, the affected plan builds `pg-spawnd` before running the
+`keeper_events` integration tests. The routed fixture needs that executable
+even on a fresh checkout. Python fixtures that also need it share the build.
 Changes to the review launch path select the `pg-spawnd` prompt transport
 integration test even when the test-reference lookup finds nothing. It starts
 the real launch adapter with the checkout-built policy CLI. Launch and readiness

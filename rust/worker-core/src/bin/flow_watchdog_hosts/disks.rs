@@ -25,6 +25,24 @@ pub struct Sample {
     consumers: Vec<Consumer>,
 }
 
+impl Sample {
+    /// Require a usable filesystem key and a finite percentage before grouping observations.
+    pub(super) fn validate(&self) -> Result<(), &'static str> {
+        if self.device.is_empty()
+            || self.device.trim() != self.device
+            || self.device.chars().any(char::is_control)
+        {
+            return Err(
+                "device must be nonempty with no surrounding whitespace or control characters",
+            );
+        }
+        if !(0.0..=100.0).contains(&self.used_percent) {
+            return Err("used_percent must be finite and between 0 and 100 inclusive");
+        }
+        Ok(())
+    }
+}
+
 pub struct Group {
     pub percent: f64,
     pub consumers: Vec<Consumer>,
