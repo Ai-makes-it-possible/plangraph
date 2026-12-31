@@ -861,6 +861,10 @@ The scheduled close leaves an item on an installation watch alone until its newe
 receipt is `installed` or `no_install`, then closes it with an `install_proof`; an unreadable
 controller holds the last good keys. See [Close on the watch](keeper/merged-close.md#close-on-the-watch).
 
+A close on an install proof whose watch fails later gets one `install_fault` audit row from the
+scheduled pass, listed as `install_faults` until an open regression item answers it; the Keeper
+files no incident. See [A watch that fails after the close](keeper/merged-close.md#a-watch-that-fails-after-the-close).
+
 ## Feeder start budget
 
 `serve-merge-refresh` also serves `/v1/feeder_backoff`, the shared count of

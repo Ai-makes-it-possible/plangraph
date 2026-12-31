@@ -196,11 +196,19 @@ fn run_pass(
         Some(scope) => scope.retain_ready(&session)?,
         None => Vec::new(),
     };
+    let mut install_faults = Vec::new();
     // A failed retry leaves the duty owed and never stops the closes.
     if request.apply {
         super::release::watch::tick(&session);
         if let Err(error) = py.retry_unresolved_duties(&session.server) {
             eprintln!("keeper: deployment duty retry failed: {error}");
+        }
+        // Only the scheduled pass records a failed watch; a named close never does.
+        if request.scheduled {
+            match py.record_install_faults(&session.server) {
+                Ok(open) => install_faults = open,
+                Err(error) => eprintln!("keeper: install fault record failed: {error}"),
+            }
         }
     }
     let report = pages(&session, scope.as_ref(), &request, apply_started);
@@ -252,6 +260,10 @@ fn run_pass(
     });
     if !seeded_from.is_empty() {
         response["seeded_from"] = json!(seeded_from);
+    }
+    // Closes whose watch failed since and that no open regression item answers.
+    if !install_faults.is_empty() {
+        response["install_faults"] = json!(install_faults);
     }
     if !request.apply {
         response["held"] = json!(held);

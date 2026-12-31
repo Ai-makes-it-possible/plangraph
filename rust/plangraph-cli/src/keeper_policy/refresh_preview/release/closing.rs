@@ -2,7 +2,7 @@
 use super::watch::controller_state;
 use chrono::{DateTime, Utc};
 use pg_worker_core::run::{
-    chain_record::{self, Install},
+    chain_record::{self, Install, LandingQueue},
     record::valid_run_id,
 };
 use serde_json::{json, Value};
@@ -34,6 +34,9 @@ struct Entry {
     digest: Option<String>,
     /// Whether each computer's watch time ran to its end.
     proven: bool,
+    repository: String,
+    /// The commit the landing merged, when the run's landing receipt names it.
+    commit: Option<String>,
 }
 
 /// The latest install receipt of the controller for each item key.
@@ -87,6 +90,11 @@ impl Index {
                         time: common.time,
                         digest: receipt.detail.acceptance_digest.clone(),
                         proven,
+                        repository: common.repository.clone(),
+                        commit: chain_record::read::<LandingQueue>(state, &run)
+                            .ok()
+                            .flatten()
+                            .and_then(|queued| queued.detail.landing.merge_commit),
                     },
                 );
             }
@@ -122,7 +130,32 @@ impl Index {
             "state": row.state,
             "acceptance_digest": row.digest,
             "observed_at": row.time,
+            "repository": row.repository,
+            "merge_commit": row.commit,
         }))
+    }
+
+    /// The failed receipt that now contradicts a close made on `proof`: the newest receipt of
+    /// the item is `failed` for the same repository and the same merge commit.
+    fn fault(&self, key: &str, proof: &Value) -> Option<Value> {
+        let row = self.0.get(key)?;
+        let commit = proof["merge_commit"]
+            .as_str()
+            .filter(|text| !text.is_empty())?;
+        let same = proof["repository"]
+            .as_str()
+            .is_some_and(|slug| slug.eq_ignore_ascii_case(&row.repository));
+        (same && row.state == "failed" && row.commit.as_deref() == Some(commit)).then(|| {
+            json!({
+                "run": row.run,
+                "state": row.state,
+                "reason": row.reason,
+                "observed_at": row.time,
+                "repository": row.repository,
+                "merge_commit": commit,
+                "acceptance_digest": row.digest,
+            })
+        })
     }
 }
 
@@ -199,8 +232,32 @@ pub(in crate::keeper_policy::refresh_preview) fn current(key: &str) -> Verdict {
     if let Some(verdict) = FIXTURE.with(|rows| rows.borrow().as_ref().map(|i| i.verdict(key))) {
         return verdict;
     }
+    refreshed(|cache| match (&cache.index, &cache.failure) {
+        (_, Some(reason)) => unreadable(cache.keys.as_ref(), reason, key),
+        (Some(index), None) => index.verdict(key),
+        (None, None) => Verdict::Unwatched,
+    })
+    .unwrap_or(Verdict::Unwatched)
+}
+
+/// The failed receipt that contradicts the close `proof` of `key`, if the readable receipts
+/// hold one. Unreadable receipts say nothing.
+pub(in crate::keeper_policy::refresh_preview) fn fault(key: &str, proof: &Value) -> Option<Value> {
+    #[cfg(test)]
+    if let Some(found) = FIXTURE.with(|rows| rows.borrow().as_ref().map(|i| i.fault(key, proof))) {
+        return found;
+    }
+    refreshed(|cache| match (&cache.index, &cache.failure) {
+        (Some(index), None) => index.fault(key, proof),
+        _ => None,
+    })
+    .flatten()
+}
+
+/// Read the receipts again when the held ones are stale, then look at them.
+fn refreshed<R>(look: impl FnOnce(&Cache) -> R) -> Option<R> {
     let Ok(mut cache) = CACHE.lock() else {
-        return Verdict::Unwatched;
+        return None;
     };
     if cache.read_at.is_none_or(|at| at.elapsed() > FRESH) {
         let read = controller_state(Instant::now() + Duration::from_secs(2)).and_then(|found| {
@@ -238,11 +295,7 @@ pub(in crate::keeper_policy::refresh_preview) fn current(key: &str) -> Verdict {
         }
         cache.read_at = Some(Instant::now());
     }
-    match (&cache.index, &cache.failure) {
-        (_, Some(reason)) => unreadable(cache.keys.as_ref(), reason, key),
-        (Some(index), None) => index.verdict(key),
-        (None, None) => Verdict::Unwatched,
-    }
+    Some(look(&cache))
 }
 
 /// The controller is set up but unreadable: hold the keys of the last good read, or every key
@@ -264,7 +317,7 @@ fn unreadable(last: Option<&BTreeSet<String>>, reason: &str, key: &str) -> Verdi
 pub(in crate::keeper_policy::refresh_preview) mod tests {
     use super::*;
     use chrono::TimeDelta;
-    use pg_worker_core::run::chain_record::{Activation, Common, Item, Receipt, SCHEMA};
+    use pg_worker_core::run::chain_record::{Activation, Common, Item, Landing, Receipt, SCHEMA};
 
     pub(in crate::keeper_policy::refresh_preview) fn receipt(
         run: &str,
@@ -317,6 +370,77 @@ pub(in crate::keeper_policy::refresh_preview) mod tests {
             chain_record::write(state.path(), row).unwrap();
         }
         Index::read(state.path(), "Fixture/Plangraph").unwrap()
+    }
+
+    /// Receipts plus a landing receipt that names `commit` as the merge of each run.
+    fn index_merged(rows: &[Receipt<Install>], commit: &str) -> Index {
+        let state = tempfile::tempdir().unwrap();
+        for row in rows {
+            chain_record::write(state.path(), row).unwrap();
+            let queued = Receipt {
+                common: Common {
+                    state: "merged".into(),
+                    reason: None,
+                    ..row.common.clone()
+                },
+                detail: LandingQueue {
+                    landing: Landing {
+                        number: 7,
+                        reviewed_head: "a".repeat(40),
+                        merge_run_id: Some("run-merge".into()),
+                        merge_commit: Some(commit.into()),
+                        merge_time: Some(row.common.time),
+                        since: row.common.time,
+                    },
+                },
+            };
+            chain_record::write(state.path(), &queued).unwrap();
+        }
+        Index::read(state.path(), "Fixture/Plangraph").unwrap()
+    }
+
+    /// A failed receipt of the same repository and merge commit contradicts the close; nothing
+    /// else does.
+    #[test]
+    fn only_a_failed_receipt_of_the_same_merge_commit_is_a_fault() {
+        let commit = "c".repeat(40);
+        let proof = json!({"repository": "fixture/plangraph", "merge_commit": commit});
+        let failed = index_merged(
+            &[receipt("run-a", "plangraph:A", "failed", 0, true)],
+            &commit,
+        );
+        let found = failed.fault("plangraph:A", &proof).unwrap();
+        assert_eq!(found["run"], "run-a");
+        assert_eq!(found["state"], "failed");
+        assert_eq!(found["merge_commit"], json!(commit));
+        assert_eq!(failed.fault("plangraph:B", &proof), None);
+        let other_commit =
+            json!({"repository": "fixture/plangraph", "merge_commit": "d".repeat(40)});
+        assert_eq!(failed.fault("plangraph:A", &other_commit), None);
+        let other_repository = json!({"repository": "other/plangraph", "merge_commit": commit});
+        assert_eq!(failed.fault("plangraph:A", &other_repository), None);
+        let no_commit = json!({"repository": "fixture/plangraph", "merge_commit": null});
+        assert_eq!(failed.fault("plangraph:A", &no_commit), None);
+        let healthy = index_merged(
+            &[receipt("run-a", "plangraph:A", "installed", 0, true)],
+            &commit,
+        );
+        assert_eq!(healthy.fault("plangraph:A", &proof), None);
+    }
+
+    /// The close proof names the repository and the merge commit the fault is judged against.
+    #[test]
+    fn close_proof_names_repository_and_merge_commit() {
+        let commit = "c".repeat(40);
+        let rows = index_merged(
+            &[receipt("run-a", "plangraph:A", "installed", 0, true)],
+            &commit,
+        );
+        let Verdict::Close(proof) = rows.verdict("plangraph:A") else {
+            panic!("an installed watch closes");
+        };
+        assert_eq!(proof["repository"], "fixture/plangraph");
+        assert_eq!(proof["merge_commit"], json!(commit));
     }
 
     /// With a saved last good read, unreadable receipts hold only its keys, with a reason.

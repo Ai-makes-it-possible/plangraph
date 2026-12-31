@@ -13,6 +13,7 @@ use crate::keeper_policy::refresh_preview::{
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
+mod faults;
 mod read;
 mod record;
 mod retry;
@@ -226,6 +227,15 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             put(py, row, "deployment", &py.json(&deployment)?)?;
             if let Verdict::Close(proof) = closing::current(&py.decode(&get(py, &item, "key")?)?) {
                 put(py, row, "install_proof", &py.json(&proof)?)?;
+                // The proof stays with the close it justified, for the pass that watches for faults.
+                if installed(py, &store)? {
+                    query(
+                        py,
+                        &store,
+                        crate::keeper_install_fault::PROOF,
+                        &[&py.text(&proof.to_string())?, &get(py, &item, "key")?],
+                    )?;
+                }
             }
             put(py, row, "pinned_main", &pin)?;
             scheduled_close::closed(py, &selected, &item)?;
