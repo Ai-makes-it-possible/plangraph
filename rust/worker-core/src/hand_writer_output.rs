@@ -319,6 +319,13 @@ pub(crate) fn reclaim(
             Some(clone),
             end,
         )?;
+        if recovery && record.deleting != Some(true) {
+            match fs::symlink_metadata(original) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Ok(_) => return Err(io::Error::other("original name occupied")),
+                Err(error) => return Err(error),
+            }
+        }
         in_time(end)
     })();
     if let Err(reason) = eligible {

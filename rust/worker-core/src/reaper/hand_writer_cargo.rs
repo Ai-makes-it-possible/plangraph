@@ -150,10 +150,19 @@ fn filesystem_error(error: io::Error) -> io::Error {
     }
 }
 
+/// A candidate that vanished during the walk leaves nothing to remove; any other refusal stays one.
+pub(super) fn walked<T>(result: Result<T, &'static str>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err("vanished") => Ok(None),
+        Err(reason) => Err(walk_error(reason)),
+    }
+}
+
 /// A completed candidate walk reports refusal reasons separately from I/O failures.
 fn walk_error(reason: &'static str) -> io::Error {
     match reason {
-        "probe_unavailable" | "vanished" => tree_error(io::Error::other(reason)),
+        "probe_unavailable" => tree_error(io::Error::other(reason)),
         "protected_project" => cleanup_policy::protected(),
         "young" => io::Error::other("changed too recently"),
         "leased" => io::Error::other("Cargo target is leased"),
@@ -340,23 +349,28 @@ fn reclaim(
     check_git(pass, clone, original, recovery)?;
     check_processes(scan.initial()?, original, path)?;
 
-    let mut proof = if deleting {
+    let Some(mut proof) = walked(if deleting {
         FinalProof::begin_pressure(item)
     } else {
         FinalProof::begin(item)
-    }
-    .map_err(walk_error)?;
-    if !proof
-        .advance(|| cleanup.check_time().is_ok())
-        .map_err(walk_error)?
-    {
-        return Err(tree_error(io::ErrorKind::TimedOut.into()));
+    })?
+    else {
+        return Ok(());
+    };
+    match walked(proof.advance(|| cleanup.check_time().is_ok()))? {
+        Some(true) => {}
+        Some(false) => return Err(tree_error(io::ErrorKind::TimedOut.into())),
+        None => return Ok(()),
     }
     // The walk checks mtime. A restored archive can have old mtimes and recent ctimes.
     // Inspect before parking, since renaming changes the root ctime.
     for entry in proof.measured_paths() {
         cleanup.check_time()?;
-        let meta = entry.symlink_metadata().map_err(tree_error)?;
+        let meta = match entry.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(tree_error(error)),
+        };
         if !deleting
             && u64::try_from(meta.ctime()).is_ok_and(|seconds| {
                 (seconds, meta.ctime_nsec())
@@ -379,7 +393,10 @@ fn reclaim(
     }
     let locks = build_locks(&proof)?;
     let mut refresh = |location: &Path| {
-        let fresh = disk_runtime::scheduled_cargo_references(cleanup.end, scan.roots)
+        // The original name is vacant while the output is parked: an argument into it still counts.
+        let mut roots = scan.roots.to_vec();
+        roots.push(original.to_path_buf());
+        let fresh = disk_runtime::scheduled_cargo_references(cleanup.end, &roots)
             .map_err(|error| super::unavailable("process inventory unavailable", error))?;
         note_unreadable(&fresh, report);
         scan.check_overflow(&fresh)?;

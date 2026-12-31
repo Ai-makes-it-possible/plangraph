@@ -388,6 +388,18 @@ fn scheduled_cargo_restores_output_for_a_late_argument() {
     assert_eq!(report["kept_counts"]["live_process"], 1, "{report}");
 }
 
+/// A candidate that vanishes in the walk is skipped, not refused, as on main.
+#[test]
+fn a_vanished_candidate_is_skipped_and_other_refusals_stay() {
+    assert!(matches!(
+        super::cargo::walked::<u8>(Err("vanished")),
+        Ok(None)
+    ));
+    assert!(matches!(super::cargo::walked(Ok(true)), Ok(Some(true))));
+    assert!(super::cargo::walked::<u8>(Err("probe_unavailable")).is_err());
+    assert!(super::cargo::walked::<u8>(Err("young")).is_err());
+}
+
 /// A pin published during the last process scan still resolves before the rename.
 #[test]
 fn scheduled_cargo_keeps_a_late_symlink_pin() {

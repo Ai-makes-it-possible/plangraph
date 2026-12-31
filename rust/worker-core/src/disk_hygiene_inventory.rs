@@ -113,7 +113,10 @@ impl HygieneInventory {
     pub(crate) fn finish_argument_scan(&mut self, roots: &[PathBuf]) -> io::Result<()> {
         self.absolute_arguments.retain(|bytes| {
             let path = Path::new(OsStr::from_bytes(bytes));
-            roots.iter().any(|root| path.starts_with(root)) && path.exists()
+            // A root that is gone (output parked away from it) keeps every argument into it.
+            roots
+                .iter()
+                .any(|root| path.starts_with(root) && (!root.exists() || path.exists()))
         });
         self.version = 2;
         // The process reader prints a trailing newline inside the capture limit.
@@ -287,6 +290,37 @@ mod tests {
                 .into_iter()
                 .map(|path| path.into_os_string().into_encoded_bytes())
                 .collect()
+        );
+    }
+
+    /// An argument into a root that parking vacated stays evidence; an unknown name in a live root goes.
+    #[test]
+    fn an_argument_into_a_vacated_root_stays_evidence() {
+        let temp = tempfile::tempdir().unwrap();
+        let live = temp.path().join("live");
+        fs::create_dir(&live).unwrap();
+        let vacated = temp.path().join("vacated");
+        let mut rows = HygieneInventory::default();
+        for path in [
+            vacated.join("debug/artifact"),
+            live.join("unknown"),
+            live.clone(),
+        ] {
+            rows.absolute_arguments
+                .insert(path.into_os_string().into_encoded_bytes());
+        }
+        rows.finish_argument_scan(&[live.clone(), vacated.clone()])
+            .unwrap();
+        assert_eq!(
+            rows.absolute_arguments,
+            [
+                vacated
+                    .join("debug/artifact")
+                    .into_os_string()
+                    .into_encoded_bytes(),
+                live.into_os_string().into_encoded_bytes(),
+            ]
+            .into()
         );
     }
 

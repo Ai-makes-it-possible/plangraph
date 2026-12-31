@@ -344,7 +344,7 @@ impl Pass<'_> {
                 }
             }
         }
-        if cargo.is_some_and(cargo::Scan::stopped) {
+        if cargo.is_some_and(cargo::Scan::stopped) && (has_target || pending.is_some()) {
             return Ok(());
         }
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
