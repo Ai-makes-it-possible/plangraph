@@ -277,6 +277,28 @@ fn reported(check: &Check, stdout: &str, stderr: &str) -> bool {
     }
 }
 
+/// The nextest command for one binary: only its package and its own test target are built.
+fn nextest_command(manifest: &str, package: &str, binary: &str, filter: &str) -> Command {
+    let target: Vec<&str> = match binary.split_once("::") {
+        None => vec!["--lib"],
+        Some((_, rest)) => match rest.strip_prefix("bin/") {
+            Some(bin) => vec!["--bin", bin],
+            None => vec!["--test", rest],
+        },
+    };
+    let mut cmd = Command::new("cargo");
+    cmd.args(["nextest", "run", "--manifest-path", manifest, "-p", package])
+        .args(target)
+        .args([
+            "--no-tests=fail",
+            "--status-level=pass",
+            "--retries=0",
+            "-E",
+            filter,
+        ]);
+    cmd
+}
+
 /// Run the exact selector and require a reported pass rather than a skip or zero matches.
 fn execute(
     checkout: &Path,
@@ -309,19 +331,7 @@ fn execute(
                     .find(|entry| entry.name == package)
                     .ok_or_else(|| format!("prior CI: no Cargo manifest for {package}"))?
                     .manifest;
-                let mut cmd = Command::new("cargo");
-                cmd.args([
-                    "nextest",
-                    "run",
-                    "--manifest-path",
-                    &manifest,
-                    "--no-tests=fail",
-                    "--status-level=pass",
-                    "--retries=0",
-                    "-E",
-                    &filter,
-                ]);
-                cmd
+                nextest_command(&manifest, package, binary, &filter)
             }
             Check::Cargo(args) if valid_cargo(args) => {
                 let mut cmd = Command::new(&args[0]);
@@ -337,6 +347,14 @@ fn execute(
         };
         crate::fast_checks::replay::scrub_test_env(&mut command);
         command.current_dir(cwd);
+        // A Rust replay builds into the host's shared Cargo target under its lease, never into
+        // the disposable checkout.
+        let _lease = match check {
+            Check::Rust(_) | Check::Target(_) => {
+                pg_worker_core::writer_publish::policy_lease(checkout, &mut command)?
+            }
+            _ => None,
+        };
         pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
         let output = capture(&mut command, BUDGET).map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);

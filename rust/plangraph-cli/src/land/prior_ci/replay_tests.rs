@@ -141,6 +141,23 @@ fn nextest() -> String {
     restore(include_str!("fixtures/nextest.log"))
 }
 
+/// The replay names the package and builds only the replayed binary, not the workspace.
+#[test]
+fn rust_replay_builds_only_the_package_and_binary_of_the_failed_test() {
+    let args = |binary: &str| -> String {
+        nextest_command("pg-spawnd/Cargo.toml", "pg-spawnd", binary, "f")
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let test = args("pg-spawnd::native_resume_route");
+    assert!(test.contains("-p pg-spawnd --test native_resume_route --no-tests=fail"));
+    assert!(args("pg-spawnd::bin/pg_jail").contains("-p pg-spawnd --bin pg_jail"));
+    assert!(args("pg-spawnd").contains("-p pg-spawnd --lib"));
+    assert!(!test.contains("--workspace"));
+}
+
 /// Recorded runner logs (CI runs of pull requests 1866, 1868, 1877 and 1882), cut to one target.
 #[test]
 fn paired_job_replay_keeps_both_jobs() {
