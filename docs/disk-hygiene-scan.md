@@ -3,6 +3,7 @@
 One Linux pass of `pg-disk-hygiene` has a fixed time budget (`disk_hygiene_plan.rs::Budget`).
 The pass spends it on the largest things first, ends with a named partial result when the time
 is over, and keeps what it measured for the next pass.
+For the space required at writer start, see [work drive backing](operations/writer-work-drive-backing.md).
 
 ## Order of a pass
 
