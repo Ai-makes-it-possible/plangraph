@@ -135,15 +135,7 @@ pub(super) fn run_with(
                     .map_err(|error| format!("prior CI: {name}: {error}"))?;
             }
             if selected.is_empty() {
-                let source = super::git::out(
-                    checkout,
-                    &[
-                        "show",
-                        &format!("{}:.github/workflows/tests.yml", red.failed_head),
-                    ],
-                )
-                .unwrap_or_default();
-                selected.extend(guard_step::step(&source, job, name, &red.failed_head));
+                selected.extend(guard_step::select(checkout, &red.failed_head, job, name));
             }
         }
         if selected.is_empty() {
@@ -322,11 +314,7 @@ fn execute(
 ) -> Result<(), String> {
     for check in checks {
         if let Check::Guard(parts) = &check {
-            let base = super::git::out(checkout, &["rev-parse", "origin/main"])?;
-            let head = super::git::out(checkout, &["rev-parse", "HEAD"])?;
-            let program = std::env::current_exe().map_err(|error| error.to_string())?;
-            guard_step::run(&program, checkout, &base, &head, BUDGET)?;
-            println!("prior CI replay passed: guard step {} on {head}", parts[0]);
+            guard_step::replay(checkout, parts, BUDGET)?;
             continue;
         }
         let mut command = match &check {

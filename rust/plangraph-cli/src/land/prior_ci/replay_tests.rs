@@ -167,13 +167,15 @@ fn guard_step_is_accepted_from_the_failed_workflow() {
         &guard_job(&[GUARD_STEP]),
         "Changelog fragment and docs",
         "old",
+        "program",
     );
     assert_eq!(
         check,
         Some(Check::Guard(vec![
             GUARD_STEP.into(),
             "ci repository-guards --base \"$PRECHECK_BASE\" --head \"$PRECHECK_HEAD\"".into(),
-            "old".into()
+            "old".into(),
+            "program".into()
         ]))
     );
 }
@@ -183,20 +185,26 @@ fn guard_step_is_accepted_from_the_failed_workflow() {
 fn guard_step_refuses_unknown_steps_changed_arguments_and_second_failures() {
     let name = "Changelog fragment and docs";
     assert_eq!(
-        guard_step::step(GUARD_FLOW, &guard_job(&["Fetch"]), name, "o"),
+        guard_step::step(GUARD_FLOW, &guard_job(&["Fetch"]), name, "o", "p"),
         None
     );
     let changed = GUARD_FLOW.replace("\"$PRECHECK_HEAD\"\n", "\"$PRECHECK_HEAD\" --skip\n");
     assert_eq!(
-        guard_step::step(&changed, &guard_job(&[GUARD_STEP]), name, "o"),
+        guard_step::step(&changed, &guard_job(&[GUARD_STEP]), name, "o", "p"),
         None
     );
     assert_eq!(
-        guard_step::step(GUARD_FLOW, &guard_job(&[GUARD_STEP, "Fetch"]), name, "o"),
+        guard_step::step(
+            GUARD_FLOW,
+            &guard_job(&[GUARD_STEP, "Fetch"]),
+            name,
+            "o",
+            "p"
+        ),
         None
     );
     assert_eq!(
-        guard_step::step(GUARD_FLOW, &guard_job(&[GUARD_STEP]), "Other job", "o"),
+        guard_step::step(GUARD_FLOW, &guard_job(&[GUARD_STEP]), "Other job", "o", "p"),
         None
     );
 }
@@ -205,12 +213,94 @@ fn guard_step_refuses_unknown_steps_changed_arguments_and_second_failures() {
 #[cfg(unix)]
 #[test]
 fn guard_replay_requires_exit_zero() {
-    let dir = std::env::temp_dir();
     let run = |program: &str| {
-        guard_step::run(Path::new(program), &dir, "b", "h", Duration::from_secs(20))
+        guard_step::run_command(&mut Command::new(program), Duration::from_secs(20))
     };
     assert_eq!(run("/usr/bin/true"), Ok(()));
     assert!(run("/usr/bin/false").is_err());
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// The guard program must come from a commit of origin/main, never from a branch.
+#[test]
+fn guard_program_must_be_a_clean_commit_of_origin_main() {
+    let root = tempfile::tempdir().unwrap();
+    let (origin, repo, train) = (
+        root.path().join("o"),
+        root.path().join("r"),
+        root.path().join("t"),
+    );
+    std::fs::create_dir(&origin).unwrap();
+    git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+    git_in(
+        root.path(),
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            repo.to_str().unwrap(),
+        ],
+    );
+    git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "main"]);
+    git_in(&repo, &["push", "-q", "origin", "HEAD:main"]);
+    git_in(&repo, &["fetch", "-q", "origin"]);
+    let on_main = git_in(&repo, &["rev-parse", "HEAD"]);
+    git_in(&repo, &["checkout", "-q", "-b", "branch"]);
+    git_in(
+        &repo,
+        &["commit", "-q", "--allow-empty", "-m", "branch only"],
+    );
+    let on_branch = git_in(&repo, &["rev-parse", "HEAD"]);
+    git_in(
+        root.path(),
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            train.to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(guard_step::protected_main(&train), Ok(on_main.clone()));
+    assert_eq!(guard_step::on_main(&train, &on_main), Ok(on_main.clone()));
+    let refused = guard_step::on_main(&train, &on_branch).unwrap_err();
+    assert!(refused.contains("is not on origin/main"), "{refused}");
+    let unknown = guard_step::on_main(&train, &"0".repeat(40)).unwrap_err();
+    assert!(unknown.contains("is unknown"), "{unknown}");
+
+    assert_eq!(guard_step::clean_at(&train, &on_branch), Ok(()));
+    assert!(guard_step::clean_at(&train, &on_main).is_err());
+    std::fs::write(train.join("stray"), "x").unwrap();
+    assert!(guard_step::clean_at(&train, &on_branch).is_err());
+}
+
+/// The program is built from the verified checkout's manifest and runs on the head's repository.
+#[test]
+fn guard_command_builds_the_program_checkout_and_runs_in_the_head_checkout() {
+    let command = guard_step::command(Path::new("/p/rust/Cargo.toml"), Path::new("/h"), "b", "h");
+    let args: Vec<_> = command
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(args.join(" ").contains("--manifest-path /p/rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci repository-guards --base b --head h"));
+    assert_eq!(command.get_current_dir(), Some(Path::new("/h")));
 }
 
 /// The replay names the package and builds only the replayed binary, not the workspace.
