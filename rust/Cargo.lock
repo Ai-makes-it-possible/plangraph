@@ -2713,8 +2713,6 @@ dependencies = [
  "tokio",
  "toml",
  "toml_edit",
- "tree-sitter",
- "tree-sitter-md",
  "ureq",
  "url",
  "windows-sys 0.61.2",

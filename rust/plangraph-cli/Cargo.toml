@@ -36,8 +36,6 @@ ring = "0.17"
 rustls-pki-types = "1"
 base64 = "0.22"
 gix = { version = "0.90", default-features = false, features = ["revision", "sha1"] }
-tree-sitter = "0.26"
-tree-sitter-md = "0.5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

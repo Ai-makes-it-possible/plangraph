@@ -107,63 +107,70 @@ pub(super) fn pin(
 
 /// The 1-based line of a landed question the packet leaves open or may hide, if any.
 ///
-/// Two readings must agree. The block tree judges every heading it visits; a plain line
-/// reading then finds every question heading in any form and any indent. A heading the plain
-/// reading finds is safe only if the tree visited it, or it lies in a fenced code block that
-/// the tree shows closed at the top level and that opens and closes at column zero. Anything
-/// else holds: a false hold costs one line in a spec, a miss starts a writer on an open question.
+/// The rule reads raw lines only and is closed. Every line that main would read as a question
+/// heading, and every line another reader could (any indent, quote or list marker, setext, any
+/// number of `#`), holds the pick. Two cases pass. The line stands in a fence that is certain
+/// code (see `code_rows`). Or its section, from the heading to the next heading of the same or
+/// a higher level, or to the end, holds exactly one nonblank line and that line says `none`.
+/// Anything else holds: a false hold costs one line in a spec, a miss starts a writer on an
+/// open question.
 fn landed_open_question(spec: &str) -> Option<usize> {
-    let mut parser = tree_sitter::Parser::new();
-    if parser
-        .set_language(&tree_sitter_md::LANGUAGE.into())
-        .is_err()
-    {
-        return Some(1);
-    }
-    let Some(tree) = parser.parse(spec, None) else {
-        return Some(1);
-    };
-    let root = tree.root_node();
-    if root.has_error() {
-        return Some(1);
-    }
-    let mut accounted = Vec::new();
-    if let Some(row) = walk_questions(root, spec, &mut accounted) {
-        return Some(row + 1);
-    }
-    question_rows(spec)
-        .find(|row| !accounted.contains(row) && !plainly_none(spec, *row))
-        .map(|row| row + 1)
+    let lines: Vec<&str> = spec.lines().collect();
+    let code = code_rows(&lines);
+    question_rows(&lines)
+        .into_iter()
+        .find(|&(row, level)| !code[row] && !plainly_none(&lines, row, level))
+        .map(|(row, _)| row + 1)
 }
 
-/// Whether the plain lines after a heading row hold nothing but `none` before the next heading.
-fn plainly_none(spec: &str, row: usize) -> bool {
-    let mut answers = spec
-        .lines()
-        .skip(row + 1)
-        .map(strip_prefix)
-        .filter(|line| !line.trim().is_empty())
-        .take_while(|line| !line.starts_with('#'));
+/// Whether the lines under a question heading are one `none` answer and nothing else.
+///
+/// The section ends at the next column-zero heading of the same or a higher level. Every other
+/// nonblank line belongs to it, whatever it looks like. A setext heading (level 0) never passes.
+fn plainly_none(lines: &[&str], row: usize, level: usize) -> bool {
+    if level == 0 {
+        return false;
+    }
+    let mut answers = lines[row + 1..]
+        .iter()
+        .take_while(|line| !heading_level(line).is_some_and(|ends| ends <= level))
+        .map(|line| line.trim_start_matches(['-', '*', ' ']).trim())
+        .filter(|line| !line.is_empty());
     answers.next().is_some_and(specs::says_none) && answers.next().is_none()
 }
 
-/// Rows where a question heading may start, read from the raw text: ATX or setext, behind any
-/// indent, quote or list marker, inside or outside a fence.
-fn question_rows(spec: &str) -> impl Iterator<Item = usize> + '_ {
-    let lines: Vec<&str> = spec.lines().map(strip_prefix).collect();
-    (0..lines.len()).filter(move |&row| {
-        let line = lines[row];
-        let hashes = line.bytes().take_while(|b| *b == b'#').count();
-        let title = &line[hashes..];
-        if (1..=6).contains(&hashes) && (title.is_empty() || title.starts_with(char::is_whitespace))
-        {
-            return specs::is_question_title(title);
-        }
-        let underline = lines.get(row + 1).copied().unwrap_or_default().trim();
-        specs::is_question_title(line)
-            && !underline.is_empty()
-            && underline.chars().all(|c| c == '=' || c == '-')
-    })
+/// The level of a column-zero heading line, as main reads it: any run of `#` and then a
+/// space, a tab or the end of the line.
+fn heading_level(line: &str) -> Option<usize> {
+    let title = line.trim_start_matches('#');
+    let level = line.len() - title.len();
+    (level > 0 && (title.is_empty() || title.starts_with(char::is_whitespace))).then_some(level)
+}
+
+/// Rows where a question heading may start, with the heading level (0 for a setext heading).
+/// Read from the raw text: ATX or setext, behind any indent, quote or list marker.
+fn question_rows(lines: &[&str]) -> Vec<(usize, usize)> {
+    let stripped: Vec<&str> = lines.iter().map(|line| strip_prefix(line)).collect();
+    (0..lines.len())
+        .filter_map(|row| {
+            if let Some(level) = heading_level(lines[row]) {
+                let title = lines[row].trim_start_matches('#');
+                return specs::is_question_title(title).then_some((row, level));
+            }
+            let line = stripped[row];
+            if let Some(level) = heading_level(line) {
+                let title = line.trim_start_matches('#');
+                return specs::is_question_title(title).then_some((row, level));
+            }
+            // A setext heading: an underline closes the paragraph that starts at this line.
+            let underlined = stripped[row + 1..]
+                .iter()
+                .map(|next| next.trim())
+                .take_while(|next| !next.is_empty())
+                .any(|next| next.chars().all(|c| c == '=' || c == '-'));
+            (specs::is_question_title(line) && underlined).then_some((row, 0))
+        })
+        .collect()
 }
 
 /// A line without the indent, quote marks and list markers that may precede a heading.
@@ -186,199 +193,59 @@ fn strip_prefix(line: &str) -> &str {
     }
 }
 
-/// Rows a block covers, without the row its trailing newline ends on.
-fn block_rows(node: tree_sitter::Node<'_>) -> std::ops::RangeInclusive<usize> {
-    let (start, end) = (node.start_position(), node.end_position());
-    let last = if end.column == 0 {
-        end.row.saturating_sub(1)
-    } else {
-        end.row
-    };
-    start.row..=last.max(start.row)
-}
-
-/// Walk the block tree. Returns the row of the question section that holds the pick, and
-/// collects the rows of visited headings and of fences the plain text confirms as code.
-fn walk_questions<'a>(
-    root: tree_sitter::Node<'_>,
-    spec: &'a str,
-    accounted: &mut Vec<usize>,
-) -> Option<usize> {
-    let mut scan = specs::OpenQuestions::default();
-    let mut item_headings = Vec::<Option<usize>>::new();
-    // Link definitions alone answer a question; beside other text they are skipped.
-    let mut definitions = Vec::<&'a str>::new();
-    let mut texted = false;
-    let mut question_row = 0;
-    let mut cursor = root.walk();
-    loop {
-        let node = cursor.node();
-        let descend = match node.kind() {
-            "document" | "section" | "list" => true,
-            "list_item" => {
-                item_headings.push(None);
-                true
-            }
-            "atx_heading" | "setext_heading" => {
-                let (level, title) = heading(node, spec);
-                accounted.extend(block_rows(node));
-                if specs::is_question_title(&title) {
-                    question_row = node.start_position().row;
-                }
-                if node.kind() == "setext_heading" {
-                    // A paragraph above a divider is still answer text for an open question.
-                    let content = node.child_by_field_name("heading_content");
-                    for line in content.map_or("", |c| &spec[c.byte_range()]).lines() {
-                        scan.text(line);
-                        texted = true;
-                    }
-                }
-                settle(&mut scan, &mut definitions, &mut texted);
-                // Each item's headings sit below every heading in its parent.
-                let depth = 6 * item_headings.len() + level;
-                if let Some(shallowest) = item_headings.last_mut() {
-                    *shallowest = Some(shallowest.map_or(depth, |old| old.min(depth)));
-                }
-                if scan.heading(depth, &title, !item_headings.is_empty()) {
-                    return Some(question_row);
-                }
-                false
-            }
-            "paragraph" => {
-                for line in spec[node.byte_range()].lines() {
-                    scan.text(line);
-                    texted = true;
-                }
-                false
-            }
-            "link_reference_definition" => {
-                definitions.push(&spec[node.byte_range()]);
-                false
-            }
-            "block_continuation" | "thematic_break" => false,
-            kind if !node.is_named() || kind.starts_with("list_marker_") => false,
-            kind => {
-                let text = spec[node.byte_range()].trim();
-                if kind == "fenced_code_block" && confirmed_fence(node, spec) {
-                    accounted.extend(block_rows(node));
-                }
-                // Opaque blocks count as substantive text inside a question section.
-                if !text.is_empty() {
-                    scan.text("Markdown block");
-                    texted = true;
-                }
-                false
-            }
-        };
-        if descend && cursor.goto_first_child() {
-            continue;
-        }
-
-        loop {
-            // Close a heading scoped to a list item before visiting its sibling.
-            if cursor.node().kind() == "list_item" {
-                if let Some(depth) = item_headings.pop().flatten() {
-                    settle(&mut scan, &mut definitions, &mut texted);
-                    // An item whose question heading holds no answer leaves the question
-                    // to whatever follows the item.
-                    if scan.open_and_empty() || scan.heading(depth, "", false) {
-                        return Some(question_row);
-                    }
-                }
-            }
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                settle(&mut scan, &mut definitions, &mut texted);
-                return scan.held().then_some(question_row);
-            }
-        }
-    }
-}
-
-/// Whether the plain text confirms that a fenced block hides its lines as code.
+/// Rows that are certain code: the lines of a closed top-level fence.
 ///
-/// The opening line carries a run of three or more backticks or tildes and the closing line a
-/// run of the same character at least as long; a fence inside a list item may instead end with
-/// its item. Every line inside must sit at least as deep as the opening mark, unless the block
-/// stands at the top level after a line that is not a list line, where a lower indent cannot
-/// come from a list the tree nested wrongly.
-fn confirmed_fence(node: tree_sitter::Node<'_>, spec: &str) -> bool {
-    let rows = block_rows(node);
-    let lines: Vec<&str> = spec.lines().collect();
-    let (Some(open), Some(close)) = (lines.get(*rows.start()), lines.get(*rows.end())) else {
-        return false;
-    };
-    let mark_text = strip_prefix(open);
-    let depth = open.len() - mark_text.len();
-    let mark = match mark_text.bytes().next() {
-        Some(b'`') => b'`',
-        Some(b'~') => b'~',
-        _ => return false,
-    };
-    let length = mark_text.bytes().take_while(|b| *b == mark).count();
-    let tail = close.trim_start_matches(' ');
-    let closing = tail.bytes().take_while(|b| *b == mark).count();
-    let closed = rows.start() < rows.end()
-        && closing >= length
-        && tail[closing..].trim().is_empty()
-        && close.len() - tail.len() <= 3 + depth;
-    let in_item = std::iter::successors(node.parent(), |n| n.parent())
-        .any(|ancestor| ancestor.kind() == "list_item");
-    let top = node
-        .parent()
-        .is_some_and(|parent| matches!(parent.kind(), "document" | "section"));
-    if length < 3 || !(closed || in_item) || !(top || in_item) {
-        return false;
-    }
-    let before = lines[..*rows.start()]
-        .iter()
-        .rev()
-        .find(|line| !line.trim().is_empty());
-    let plain =
-        top && before.is_none_or(|line| strip_prefix(line) == *line && !line.starts_with(' '));
-    plain
-        || lines[*rows.start() + 1..*rows.end()]
-            .iter()
-            .all(|line| line.trim().is_empty() || line.len() - line.trim_start().len() >= depth)
-}
-
-/// Count link definitions as the answer when no other text came before the next heading.
-fn settle<'a>(
-    scan: &mut specs::OpenQuestions<'a>,
-    definitions: &mut Vec<&'a str>,
-    texted: &mut bool,
-) {
-    if !*texted {
-        definitions.drain(..).for_each(|line| scan.text(line));
-    }
-    definitions.clear();
-    *texted = false;
-}
-
-/// Read the level and title of a block already classified as a heading.
-fn heading(node: tree_sitter::Node<'_>, spec: &str) -> (usize, String) {
-    let block = &spec[node.byte_range()];
-    let level = if node.kind() == "atx_heading" {
-        block
-            .trim_start()
-            .bytes()
-            .take_while(|b| *b == b'#')
-            .count()
-    } else {
-        let underline = block.trim_end().lines().last().unwrap_or_default();
-        if underline.trim_start().starts_with('=') {
-            1
-        } else {
-            2
+/// A fence counts only if its opening line starts at column zero directly after a blank line
+/// (or opens the text), a later line closes it, and no line before it carries any other fence
+/// mark, in a list, a quote or an indent, or opens a fence nothing closes. Such a line could
+/// swallow the opening line or turn the fence into something else, so after it nothing is
+/// code. The closing line is the first one that closes the fence by the usual rule.
+fn code_rows(lines: &[&str]) -> Vec<bool> {
+    let mut code = vec![false; lines.len()];
+    let mut clear = true;
+    let mut row = 0;
+    while row < lines.len() {
+        let line = lines[row];
+        let after_blank = row == 0 || lines[row - 1].trim().is_empty();
+        match fence_opening(line) {
+            Some((mark, length)) if clear && after_blank => {
+                let close = (row + 1..lines.len()).find(|&n| fence_closes(lines[n], mark, length));
+                if let Some(close) = close {
+                    code[row..=close].fill(true);
+                    row = close + 1;
+                    continue;
+                }
+                clear = false;
+            }
+            _ if fence_mark(strip_prefix(line)).is_some() => clear = false,
+            _ => {}
         }
-    };
-    let title = node
-        .child_by_field_name("heading_content")
-        .map_or("", |content| &spec[content.byte_range()]);
-    (
-        level,
-        title.split_whitespace().collect::<Vec<_>>().join(" "),
-    )
+        row += 1;
+    }
+    code
+}
+
+/// The mark and run length of a line that starts a fence at column zero.
+fn fence_opening(line: &str) -> Option<(u8, usize)> {
+    let (mark, length) = fence_mark(line)?;
+    (mark != b'`' || !line[length..].contains('`')).then_some((mark, length))
+}
+
+/// The mark and run length when a line starts with three or more backticks or tildes.
+fn fence_mark(line: &str) -> Option<(u8, usize)> {
+    let mark = *line
+        .as_bytes()
+        .first()
+        .filter(|b| matches!(b, b'`' | b'~'))?;
+    let length = line.bytes().take_while(|b| *b == mark).count();
+    (length >= 3).then_some((mark, length))
+}
+
+/// Whether a line closes a fence: up to three spaces, a run of the mark at least as long as
+/// the opening run, and nothing else.
+fn fence_closes(line: &str, mark: u8, length: usize) -> bool {
+    let tail = line.trim_start_matches(' ');
+    line.len() - tail.len() <= 3
+        && tail.bytes().take_while(|b| *b == mark).count() >= length
+        && tail.trim_start_matches(mark as char).trim().is_empty()
 }
