@@ -29,6 +29,8 @@ export interface Run {
   parent: string | null
   /** What it waits for, in words. */
   wait: string | null
+  /** What it waits for, as the collector names it. */
+  waitCode?: string | null
 }
 
 export interface HostCard {
@@ -164,6 +166,7 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
     parentId: agent.parentId,
     parent: agent.parent,
     wait: agent.wait === null ? null : (WAITS[agent.wait] ?? words(agent.wait)),
+    waitCode: agent.wait,
   }
 }
 

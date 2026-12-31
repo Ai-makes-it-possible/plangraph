@@ -22,6 +22,11 @@ pub fn default_folder(home: &Path) -> PathBuf {
     crate::paths::state(home).join("pass")
 }
 
+/// The default folder for a captured command environment.
+pub(crate) fn default_folder_in(home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+    crate::paths::state_from_env(home, env).join("pass")
+}
+
 /// `plangraph pass …`: exit 0 when done, 2 when refused.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
     if matches!(

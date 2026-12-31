@@ -98,8 +98,18 @@ impl Config {
         Ok(config)
     }
 
-    /// Parse and validate the settings without opening the service token.
+    /// Parse and validate the settings of the service, using its own environment.
     pub(super) fn read_settings(path: &Path, home: &Path) -> Result<Self, SettingsError> {
+        Self::read_settings_in(path, home, &crate::env::process_unicode())
+    }
+
+    /// Parse and validate the settings without opening the service token, resolving the state
+    /// directory from the given environment.
+    pub(super) fn read_settings_in(
+        path: &Path,
+        home: &Path,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Self, SettingsError> {
         let text = std::fs::read_to_string(path).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
                 SettingsError::Missing
@@ -112,8 +122,8 @@ impl Config {
             .map_err(|_| SettingsError::Refused("cannot resolve owner-web.toml".into()))?;
         let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
         config.notice_cutoff =
-            crate::paths::state(home).join(format!("owner-web-since-{key:x}.json"));
-        config.default_pass_dir = crate::pass::default_folder(home);
+            crate::paths::state_from_env(home, env).join(format!("owner-web-since-{key:x}.json"));
+        config.default_pass_dir = crate::pass::default_folder_in(home, env);
         Ok(config)
     }
 

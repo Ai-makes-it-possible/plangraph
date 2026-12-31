@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { agentSummary, type AgentCount, type AgentGroup } from "./agentSummary"
+import { agentSummary, reportedActivity, type AgentCount, type AgentGroup } from "./agentSummary"
 import { readAgents } from "@/data/agents"
 import { indexItems } from "./details"
 import { hostCards } from "./now"
@@ -98,4 +98,14 @@ test.each([
   const rows = agentSummary(runs, "provider")
   expect(rows.find(({ runs }) => runs.some(({ name }) => name === "spawned"))?.name).toBe(provider)
   expect(rows.find(({ runs }) => runs.some(({ name }) => name === "native"))?.name).toBe("codex")
+})
+
+test("only the free-place wait keeps an unknown state out of unknown activity", () => {
+  const file = readAgents({ hosts: [{ host: "Sample", readable: true, agents: [
+    { runtime: "codex", role: "test", state: "unknown", wait: "place" },
+    { runtime: "codex", role: "test", state: "unknown", wait: "a_free_place" },
+  ] }] })
+  const [placed, other] = hostCards(file, [], indexItems([]))[0]!.runs
+  expect(reportedActivity(placed!)).toBe("waiting")
+  expect(reportedActivity(other!)).toBe("unknown activity")
 })

@@ -26,8 +26,9 @@ const SNAPSHOT: &str = r#"<script type="application/json" id="snapshot-data">"#;
 /// One build may take five minutes; a second publication waits for it.
 const BUILD_LIMIT: Duration = Duration::from_secs(300);
 const LOCK_WAIT: Duration = Duration::from_secs(360);
-/// The deadline the renderer gives the same publication step.
+/// The reason given for a publication whose content is no JSON object.
 const NOT_OBJECT: &str = "it is no JSON object";
+/// The deadline the renderer gives the same publication step.
 const PUBLISH_LIMIT: Duration = Duration::from_secs(10);
 /// The host permits user namespaces to this path only, so no copy of the program is started.
 const BWRAP: &str = "/usr/bin/bwrap";

@@ -56,7 +56,7 @@ impl Findings {
 
 /// Inspect the installed owner settings and report notice readiness without opening the token.
 pub(crate) fn check(home: &Path, env: &BTreeMap<String, String>) -> (i32, Vec<String>) {
-    let config = match Config::read_settings(&Config::settings_path(home, env), home) {
+    let config = match Config::read_settings_in(&Config::settings_path(home, env), home, env) {
         Ok(config) => config,
         Err(issue) => {
             let code = if matches!(issue, SettingsError::Missing) {

@@ -38,7 +38,7 @@ const typeOf = (run: Run) => (Object.hasOwn(ROLES, run.role ?? "") ? ROLES[run.r
 export function reportedActivity(run: Run) {
   const reported = run.state?.toLowerCase()
   // The collector reports a wait for a free place independently of process liveness.
-  if (reported === "unknown" && run.wait !== "a free place") return "unknown activity"
+  if (reported === "unknown" && run.waitCode !== "place") return "unknown activity"
   return reported === "waiting" || run.wait ? "waiting" : "running"
 }
 

@@ -114,3 +114,17 @@ fn notice_settings_status_distinguishes_missing_and_refused_inputs() {
     fs::write(&settings, example).unwrap();
     assert_eq!(scan().0, 1);
 }
+
+/// The setup check resolves the notice state from its captured environment, not the process's.
+#[test]
+fn settings_resolve_the_state_from_the_captured_environment() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("elsewhere");
+    let settings = home.path().join("fixture.toml");
+    let example = include_str!("../../../../deploy/systemd/owner-web.toml.example");
+    fs::write(&settings, example).unwrap();
+    let env = BTreeMap::from([("XDG_STATE_HOME".to_owned(), state.display().to_string())]);
+    let config = Config::read_settings_in(&settings, home.path(), &env).unwrap();
+    assert!(config.notice_cutoff.starts_with(state.join("plangraph")));
+    assert_eq!(config.default_pass_dir, state.join("plangraph/pass"));
+}

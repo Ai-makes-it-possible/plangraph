@@ -198,7 +198,7 @@ impl Charts {
         let mut whole = whole.into_inner();
         stored_heads(
             &mut self.rounds,
-            &home.join(".local/state/plangraph"),
+            &crate::paths::spawn_state_from_env(home, env),
             cohort,
             inputs.writers().filter(|row| writer_record(row)),
             repo,
