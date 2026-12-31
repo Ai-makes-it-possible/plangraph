@@ -107,6 +107,8 @@ fn a_hold_refuses_only_builds_on_the_held_device() {
     assert!(on(&[Some(8), Some(8)]).is_ok());
     assert!(on(&[Some(8), Some(7)]).is_err());
     assert!(on(&[Some(8), None]).is_err());
+    // A start that names no device at all is as wide as one that names an unknown one.
+    assert!(on(&[]).is_err());
     assert!(disk_pressure::require_capacity(state.path()).is_err());
     let missing = tempfile::tempdir().unwrap().path().join("none");
     assert!(disk_pressure::require_capacity_on(&missing, &[Some(8)]).is_ok());

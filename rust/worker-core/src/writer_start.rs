@@ -282,6 +282,23 @@ fn select_work_drive(
     intent: Intent,
     sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    select_work_drive_on(
+        lookup,
+        unbuilt,
+        intent,
+        sample,
+        &crate::disk_pressure::path_device,
+    )
+}
+
+/// [`select_work_drive`] with the device of a mount read by `device`.
+fn select_work_drive_on(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    unbuilt: &[Unbuilt],
+    intent: Intent,
+    sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
+    device: &dyn Fn(&Path) -> Option<u64>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let [mounts, policy, selection, percent] = work_disks::DRIVE_VARIABLES.map(lookup);
     let rule = Selection::of_order(selection.and_then(|value| value.into_string().ok()));
     let work = work_drives(mounts.clone());

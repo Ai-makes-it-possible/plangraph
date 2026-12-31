@@ -101,7 +101,7 @@ pub fn resolve_child() -> io::Result<Placement> {
 
 /// Get the target for startup writability checks independently of build admission.
 pub fn preview_child() -> io::Result<Placement> {
-    resolve_child_with(|| profile::resolve_local(None, true))
+    resolve_child_with(profile::resolve_unheld)
 }
 
 /// Revalidate an inherited pin or use the requested placement operation.

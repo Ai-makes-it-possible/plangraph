@@ -101,6 +101,27 @@ pub(super) fn resolve_local(pin: Option<&Placement>, preview: bool) -> io::Resul
     resolve_local_with(pin, admission)
 }
 
+/// Resolve local placement for the startup writability probe.
+pub(super) fn resolve_unheld() -> io::Result<Placement> {
+    resolve_unheld_with(
+        BuildConfig::local()?,
+        env::var_os(FREE_PERCENT).as_deref(),
+        &BuildMountProbe,
+    )
+}
+
+fn resolve_unheld_with(
+    config: BuildConfig,
+    percent: Option<&OsStr>,
+    probe: &impl MountProbe,
+) -> io::Result<Placement> {
+    let admission = Admission {
+        preview: true,
+        ..Admission::default()
+    };
+    config.resolve_with(None, admission, percent, probe)
+}
+
 /// Resolve local build placement using the requested admission floor.
 fn resolve_local_with(pin: Option<&Placement>, admission: Admission) -> io::Result<Placement> {
     BuildConfig::local()?.resolve_with(

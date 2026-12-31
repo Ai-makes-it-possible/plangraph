@@ -79,6 +79,63 @@ fn a_hold_refuses_only_starts_on_the_held_drive_and_placement_avoids_it() {
     assert_eq!(take().unwrap_err().kind(), io::ErrorKind::StorageFull);
 }
 
+/// A held work drive is passed over for one that is not held; a question about the drives
+/// ignores the hold, and every work drive held refuses.
+#[cfg(unix)]
+#[test]
+fn a_held_work_drive_is_passed_over_for_one_that_is_not_held() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (first, second) = (root.join("work-a"), root.join("work-b"));
+    let state = root.join("state");
+    let list = std::env::join_paths([&first, &second]).unwrap();
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        work_disks::WORKTREE_MOUNTS => Some(list.clone()),
+        _ => None,
+    };
+    let device = |path: &Path| Some(if path.starts_with(&first) { 1 } else { 2 });
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let pick = |intent| {
+        let sample = |path: &Path| Ok(room(path).into());
+        select_work_drive_on(&lookup, &[], intent, sample, &device)
+    };
+    let root_of = |mount: &Path| work_disks::worktree_root(mount);
+    record(&state, 100, [(1, 4 * GB), (2, 40 * GB)].into(), limits).unwrap();
+    assert_eq!(pick(Intent::Take).unwrap().unwrap().0, root_of(&second));
+    assert_eq!(pick(Intent::Ask).unwrap().unwrap().0, root_of(&first));
+    record(&state, 200, [(1, 4 * GB), (2, 4 * GB)].into(), limits).unwrap();
+    assert!(pick(Intent::Take).is_err());
+    assert_eq!(pick(Intent::Ask).unwrap().unwrap().0, root_of(&first));
+}
+
+/// The temp folder of a start counts, the working directory of the process does not.
+#[cfg(unix)]
+#[test]
+fn admission_of_a_start_reads_its_temp_folder_and_not_the_working_directory() {
+    use crate::disk_pressure::{admit_devices_with, path_device, record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some(root.clone().into_os_string()),
+        _ => None,
+    };
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let held = path_device(&root).unwrap();
+    record(&state, 100, [(held, 4 * GB)].into(), limits).unwrap();
+    let refused = admit_devices_with(&lookup, &[Some(held + 1)]).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
+    // Where the working directory lies on another filesystem, a hold there refuses nothing.
+    let own = path_device(&std::env::current_dir().unwrap()).unwrap();
+    if own != held {
+        record(&state, 200, [(own, 4 * GB)].into(), limits).unwrap();
+        assert!(admit_devices_with(&lookup, &[Some(held)]).is_ok());
+    }
+}
+
 /// Mounted build drives of 1000 GB each; only the one whose name ends in `-small` has 65 GB free.
 struct Mounts(Vec<PathBuf>);
 
