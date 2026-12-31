@@ -170,8 +170,13 @@ fn scratch() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (dir, state, repo)
 }
 
-const NO_REFERENCES: &str =
-    r#"{"version":1,"cwds":[],"open_paths":[],"cargo_targets":[],"own_processes_complete":true}"#;
+/// A complete inventory whose one process works elsewhere.
+fn no_references(state: &Path) -> serde_json::Value {
+    serde_json::json!({
+        "version": 1, "cwds": [state.join("elsewhere").as_os_str().as_encoded_bytes()],
+        "open_paths": [], "cargo_targets": [], "own_processes_complete": true
+    })
+}
 
 /// Clones go oldest first by the newest file in their build output, not by the folder's own date.
 #[test]
@@ -189,7 +194,7 @@ fn clone_targets_go_in_the_order_of_their_newest_file() {
         .unwrap()
         .set_modified(at)
         .unwrap();
-    let references: serde_json::Value = serde_json::from_str(NO_REFERENCES).unwrap();
+    let references = no_references(&state);
     let report = pass(&state, &repo, &[writers], &references);
     assert!(!a_target.exists() && !b_target.exists(), "{report:?}");
     let removed: Vec<_> = report
@@ -211,7 +216,7 @@ fn output_under_a_day_old_stays_once_the_floor_is_met() {
     let writers = state.join("writers");
     let (_, [old_target, _]) = built(&writers, "old", 2 * DAY);
     let (_, [recent_target, _]) = built(&writers, "recent", 180);
-    let references: serde_json::Value = serde_json::from_str(NO_REFERENCES).unwrap();
+    let references = no_references(&state);
     let probe = old_target.clone();
     // Below the 20 GiB floor until the old output is gone, then above it.
     let report = pass_with(&state, &repo, &[writers], &references, move |_| {
