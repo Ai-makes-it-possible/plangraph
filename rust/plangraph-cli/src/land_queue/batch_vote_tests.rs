@@ -46,7 +46,8 @@ impl Case {
         fs::create_dir_all(dir.join("chain")).unwrap();
         fs::create_dir_all(dir.join("reviews")).unwrap();
         let stored = if self.tamper {
-            b"{}".to_vec()
+            // The same accepting review with other bytes than the digest names.
+            serde_json::to_vec_pretty(&self.review).unwrap()
         } else {
             bytes.clone()
         };
@@ -122,6 +123,20 @@ fn only_a_family_outside_the_writers_votes() {
 fn a_stored_review_that_differs_from_its_digest_does_not_count() {
     let mut case = Case::new();
     case.tamper = true;
+    assert!(!case.approved());
+}
+
+#[test]
+fn a_review_stored_for_another_head_does_not_count() {
+    let mut case = Case::new();
+    case.review = json!({"run_id":REVIEW,"head":"3".repeat(40),"seats":[clean()]});
+    assert!(!case.approved());
+}
+
+#[test]
+fn a_basis_of_another_head_does_not_count() {
+    let mut case = Case::new();
+    case.basis["head"] = json!("3".repeat(40));
     assert!(!case.approved());
 }
 
