@@ -4,18 +4,19 @@
 //! carried either way. The predecessor is found through the launch records and its transcript
 //! is only read. See `docs/SESSION-LIFECYCLE.md`.
 
-use super::{
-    predecessor::{card_stamp, handoff_of, original_of, session_running, Places},
-    resume::role_of,
-};
+mod sources;
+
+use super::predecessor::{session_running, Places};
 use chrono::{DateTime, Utc};
+use pg_worker_core::run::record_file::{self, open_record};
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use sources::{predecessors, read_json};
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     fs,
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     sync::LazyLock,
     time::{Duration, Instant},
@@ -175,73 +176,6 @@ fn carried_inputs(
     Ok((replay.inputs, answered))
 }
 
-/// When the predecessor's card was written: the earlier of the time in its header and the
-/// time of the file, so that neither a later stamp nor a later edit hides a message.
-fn card_time(places: &Places, role: &str) -> Option<DateTime<Utc>> {
-    let handoff = handoff_of(&places.routing, &places.home, role)?;
-    let card = original_of(&handoff).with_extension("card.md");
-    let found = fs::metadata(&card).ok().filter(|found| found.is_file())?;
-    let written: DateTime<Utc> = found.modified().ok()?.into();
-    let stamp = card_stamp(&fs::read_to_string(&card).ok()?)?.and_utc();
-    Some(stamp.min(written))
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
-}
-
-/// The launch records of the role's numbered sessions, by counter.
-fn sessions(routing: &Path, role: &str) -> BTreeMap<u64, Value> {
-    let launch = routing.join("launch");
-    let numbered = fs::read_dir(launch.join("sessions"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "json"));
-    let mut found = BTreeMap::new();
-    for path in [
-        launch.join(format!("{role}.json")),
-        launch.join(format!("{role}.pending.json")),
-    ]
-    .into_iter()
-    .chain(numbered)
-    {
-        let Some(record) = read_json(&path) else {
-            continue;
-        };
-        let counter = record["session_name"]
-            .as_str()
-            .filter(|name| role_of(name, &BTreeMap::new()) == role)
-            .and_then(|name| name.rsplit_once('-')?.1.parse().ok());
-        if let Some(counter) = counter {
-            found.insert(counter, record);
-        }
-    }
-    found
-}
-
-/// The sessions of the role older than the one asking (known by its session or job id), else
-/// all of them; newest first. Also says whether the one asking is known.
-fn older(places: &Places, role: &str, job: Option<&Path>) -> (Vec<Value>, bool) {
-    let mut sessions = sessions(&places.routing, role);
-    let job = job
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned());
-    let own = sessions
-        .iter()
-        .find(|(_, record)| {
-            let is =
-                |key: &str, id: &Option<String>| id.as_deref().is_some_and(|id| record[key] == id);
-            is("session_id", &places.session_id) || is("job_id", &job)
-        })
-        .map(|(counter, _)| *counter);
-    if let Some(own) = own {
-        sessions.retain(|counter, _| *counter < own);
-    }
-    (sessions.into_values().rev().collect(), own.is_some())
-}
-
 /// The transcript of a recorded session: the one its job state names, else the file of its
 /// session id.
 fn transcript(places: &Places, record: &Value) -> Option<PathBuf> {
@@ -321,16 +255,83 @@ fn wait_for_stop(places: &Places, role: &str, record: &Value) -> Option<String> 
     None
 }
 
+struct ReadyDigest {
+    id: String,
+    routing: PathBuf,
+    stopped: bool,
+}
+
+fn ready_digest(role: &str) -> Result<Option<ReadyDigest>, &'static str> {
+    let Some(path) = std::env::var_os("PLANGRAPH_READY_DIGEST_FILE").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let read = || {
+        let directory = path.parent()?;
+        let launch = directory.parent()?;
+        if !path.is_absolute()
+            || path.file_name()?.to_str()? != "digest.json"
+            || !directory.file_name()?.to_str()?.starts_with("ready-")
+            || launch.file_name()?.to_str()? != "launch"
+        {
+            return None;
+        }
+        let stored = record_file::read_json(&path).ok()?;
+        let supplied =
+            serde_json::from_str::<Value>(&std::env::var("PLANGRAPH_READY_DIGEST").ok()?).ok()?;
+        let (bound_role, id, card): (String, String, PathBuf) =
+            serde_json::from_value(stored.clone()).ok()?;
+        if bound_role != role || card.parent() != Some(directory) || stored != supplied {
+            return None;
+        }
+        let mut receipt = String::new();
+        let stopped = open_record(&directory.join("digest.stopped"))
+            .is_ok_and(|file| file.take(37).read_to_string(&mut receipt).is_ok() && receipt == id);
+        Some(ReadyDigest {
+            id,
+            routing: launch.parent()?.to_owned(),
+            stopped,
+        })
+    };
+    read()
+        .map(Some)
+        .ok_or("ready digest binding unavailable; run the same command again")
+}
+
 /// The page lines for `role`; `job` is the job directory of the session asking. A session that
 /// never answered (a start that was given up) does not hide the one before it.
 pub(super) fn section(places: &Places, role: &str, job: Option<&Path>) -> Vec<String> {
-    let (records, own) = older(places, role, job);
-    let card = card_time(places, role);
+    let ready = match ready_digest(role) {
+        Ok(ready) => ready,
+        Err(note) => return vec!["== Carried messages".into(), format!("note: {note}")],
+    };
+    let bound = ready.as_ref().map(|ready| Places {
+        routing: ready.routing.clone(),
+        home: places.home.clone(),
+        claude: places.claude.clone(),
+        session_id: places.session_id.clone(),
+    });
+    let (records, own, card) = predecessors(bound.as_ref().unwrap_or(places), role, job);
     let mut from = None;
     let mut notes = Vec::new();
-    // Only a session that knows itself can tell the others from itself.
-    if let Some(newest) = records.first().filter(|_| own) {
+    if let Some(ready) = ready {
+        if !records
+            .first()
+            .is_some_and(|record| record["session_id"] == ready.id)
+        {
+            return vec![
+                "== Carried messages".into(),
+                "note: ready predecessor binding could not be resolved".into(),
+            ];
+        }
+        notes.push(if ready.stopped {
+            "Predecessor stop verified.".into()
+        } else {
+            "Preview: the predecessor's stop has not been verified. Give a startup response if needed, then run the same command again before acting on these orders.".into()
+        });
+    } else if let Some(newest) = records.first().filter(|_| own) {
         notes.extend(wait_for_stop(places, role, newest));
+    } else if std::env::var_os("PLANGRAPH_READY_DIGEST").is_some() {
+        notes.push("Preview: run the bound command from the startup prompt again before acting on these orders.".into());
     }
     let mut messages = Vec::new();
     for record in records.iter().take(LOOK_BACK) {

@@ -17,6 +17,14 @@ pub trait Host {
     fn roster(&self) -> io::Result<Vec<Value>>;
     /// Whether a roster row is a running session (see `row_is_live`).
     fn live(&self, row: &Value) -> bool;
+    /// Capture the live process identity for admission and any later roster gap.
+    fn ready_process(&self, row: &Value) -> io::Result<Option<ReadyProcess>> {
+        Ok(self.live(row).then_some(ReadyProcess::Unverified))
+    }
+    /// Job directories explicitly linked to this session by the daemon.
+    fn ready_jobs(&self, _row: &Value) -> io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     /// Run a command; (exit code, stdout).
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)>;
     /// Run a command; (exit code, stdout, stderr). Defaults to `run` with no stderr.
@@ -25,6 +33,9 @@ pub trait Host {
     }
     /// Whether the session's transcript holds an assistant turn.
     fn assistant_turn(&self, session_id: &str) -> bool;
+    fn assistant_turn_for_job(&self, session_id: &str, _launch: Option<(&str, u64)>) -> bool {
+        self.assistant_turn(session_id)
+    }
     /// Admit a handoff against the current oversight inbox.
     /// Whether the owner typed into the session within `window_s` seconds.
     fn attended(&self, _session_id: &str, _window_s: u64) -> bool {
@@ -34,6 +45,12 @@ pub trait Host {
     fn alert(&self, line: &str);
     fn now(&self) -> f64;
     fn wait(&self, seconds: f64);
+}
+
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum ReadyProcess {
+    Verified { pid: i64, start: String },
+    Unverified,
 }
 
 pub struct Ctx {
@@ -46,6 +63,8 @@ pub struct Ctx {
     pub step_s: f64,
     /// This machine's fleet host name; a role placed on another host is not ours to start.
     pub host: String,
+    /// Transcript root for an explicit CLI ready handover.
+    pub ready_config: Option<PathBuf>,
 }
 
 /// Whether a launch spec places the role on `local`: no host, or a host the placement code calls local.
@@ -81,20 +100,23 @@ pub fn row_is_live(row: &Value, workers: &Value, start_of: &dyn Fn(i64) -> Optio
     worker_is_live(row, workers, start_of)
 }
 
+/// Whether a session row has an identity and a liveness field.
+pub(super) fn session_rows(rows: &[Value]) -> bool {
+    let says = |row: &Value, keys: &[&str]| {
+        keys.iter()
+            .any(|key| row[*key].as_str().is_some_and(|s| !s.is_empty()))
+    };
+    rows.iter()
+        .all(|row| says(row, &["sessionId", "id", "name"]) && says(row, &["status", "state"]))
+}
+
 /// Verify a session's process identity against the daemon roster or its interactive row.
 pub(super) fn worker_is_live(
     row: &Value,
     workers: &Value,
     start_of: &dyn Fn(i64) -> Option<String>,
 ) -> bool {
-    let by_id = row["id"].as_str().and_then(|id| workers.get(id));
-    let worker = by_id.or_else(|| {
-        let sid = row["sessionId"].as_str()?;
-        workers
-            .as_object()?
-            .values()
-            .find(|w| w["sessionId"] == sid)
-    });
+    let worker = worker_for(row, workers);
     let process = match worker {
         Some(worker) => worker,
         None if row["status"]
@@ -113,6 +135,17 @@ pub(super) fn worker_is_live(
         (Some(_), None | Some("")) => true,
         (Some(found), Some(recorded)) => found == recorded,
     }
+}
+
+pub(super) fn worker_for<'a>(row: &Value, workers: &'a Value) -> Option<&'a Value> {
+    let by_id = row["id"].as_str().and_then(|id| workers.get(id));
+    by_id.or_else(|| {
+        let sid = row["sessionId"].as_str()?;
+        workers
+            .as_object()?
+            .values()
+            .find(|w| w["sessionId"] == sid)
+    })
 }
 
 /// Whether `row` belongs to `role`: by its counter name (a resumed or renamed session keeps
@@ -208,6 +241,33 @@ pub fn write_json(path: &Path, doc: &Value) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// Publish the role record for a confirmed launch before completing its handover.
+pub(super) fn promote_pending(
+    state: &Path,
+    role: &str,
+    id: &str,
+    ready: bool,
+) -> Result<(), String> {
+    let launch = state.join("launch");
+    let pending = launch.join(format!("{role}.pending.json"));
+    let mut doc = read_json(&pending)
+        .filter(Value::is_object)
+        .ok_or("launch record promotion: pending record missing or unreadable")?;
+    if doc["session_id"] != id
+        && (ready
+            || doc["session_id"]
+                .as_str()
+                .is_some_and(|saved| !saved.is_empty()))
+    {
+        return Err("launch record promotion: pending record names a different session".into());
+    }
+    doc["session_id"] = json!(id);
+    write_json(&launch.join(format!("{role}.json")), &doc)
+        .map_err(|error| format!("launch record promotion: {error}"))?;
+    let _ = fs::remove_file(&pending);
+    Ok(())
+}
+
 /// The launch spec of a role when it names a model, an effort and a prompt file.
 pub fn launch_spec(state: &Path, role: &str) -> Option<Value> {
     let spec =
@@ -300,7 +360,11 @@ pub fn stop(host: &dyn Host, session_id: &str) {
 /// short wait. `claude stop` ends daemon background jobs only, so an interactive session
 /// stays and the caller reports it.
 pub fn stop_verified(host: &dyn Host, session_id: &str) -> bool {
-    stop(host, session_id);
+    stop_job_verified(host, session_id, session_id)
+}
+
+pub(super) fn stop_job_verified(host: &dyn Host, session_id: &str, job: &str) -> bool {
+    stop(host, job);
     let deadline = host.now() + STOP_WAIT_S;
     loop {
         match host.roster() {
@@ -324,8 +388,13 @@ pub fn stop_verified(host: &dyn Host, session_id: &str) -> bool {
 /// Longest wait for a stopped session to leave the roster.
 const STOP_WAIT_S: f64 = 5.0;
 
+#[path = "lifecycle_confirmation.rs"]
+pub(super) mod confirmation;
+#[path = "lifecycle_ready_exit.rs"]
+mod ready_exit;
 #[path = "lifecycle_start.rs"]
 mod start;
+pub(super) use ready_exit::{exit_verified, outgoing_job, outgoing_process, retire_ready};
 #[cfg(test)]
 pub(super) use start::launch;
-pub use start::start_role;
+pub(super) use start::{start_role, Admit};
