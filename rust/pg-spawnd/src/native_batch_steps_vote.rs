@@ -31,26 +31,26 @@ pub(super) fn review(
     let saved = retry(|| late_review::read_pending(&path))?;
     let kept = Cell::new(false);
     let keep = |run: &Value| {
+        // A review that is still running has no result to keep.
+        if run["status"] == "review_running" {
+            return Ok(());
+        }
         let bytes = json!({"basis":basis,"run":run}).to_string();
         let saved = retry(|| durable_write(&path, bytes.as_bytes()));
         kept.set(saved.is_ok());
         saved
     };
-    let run = if let Some(saved) =
-        saved.filter(|saved| saved["basis"] == *basis && saved["run"]["head"] == head)
-    {
+    let run = if let Some(saved) = saved.filter(|saved| {
+        saved["basis"] == *basis
+            && saved["run"]["head"] == head
+            && saved["run"]["status"] != "review_running"
+    }) {
         let pending = host.basis_pending_path(basis, head);
         retry(|| late_review::consume_kept(&pending, &saved["run"]))?;
         kept.set(true);
         saved["run"].clone()
     } else {
-        host.review_run(
-            head,
-            previous,
-            Some(&|run: &Value| {
-                let _ = keep(run);
-            }),
-        )?
+        host.review_run(head, previous, Some(&keep))?
     };
     if run["status"] == "base_stale" || run["head"] != head {
         return Ok(run);

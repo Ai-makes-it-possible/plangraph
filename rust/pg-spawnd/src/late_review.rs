@@ -70,7 +70,7 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
     recover_preserving(state, pending, head, None)
 }
 
-pub(crate) type KeepResult<'a> = &'a dyn Fn(&Value);
+pub(crate) type KeepResult<'a> = &'a dyn Fn(&Value) -> Result<(), String>;
 
 /// Save a usable evaluated result before consuming its ready or pending receipt.
 pub(crate) fn recover_preserving(
@@ -86,7 +86,7 @@ pub(crate) fn recover_preserving(
             return Err("late review head mismatch".into());
         }
         if let Some(keep) = keep.filter(|_| !missing_driver_tests(&result)) {
-            keep(&result);
+            keep(&result)?;
         }
         remove(pending)?;
         remove(&ready)?;
@@ -222,7 +222,7 @@ fn finish_pending(
     }
     if let (Some(result), Some(keep)) = (result.as_ref().filter(|r| !missing_driver_tests(r)), keep)
     {
-        keep(result);
+        keep(result)?;
     }
     discard(pending, request)?;
     Ok(result)

@@ -247,6 +247,43 @@ fn old_and_compact_votes_of_one_identity_count_once() {
 }
 
 /// An ended run turns a compact waiting vote into one refusal and repeats without a new attempt.
+/// An imported copy belongs to its owner; the ending of the run must leave it as fetched.
+#[test]
+fn ended_run_leaves_an_imported_waiting_vote_alone() {
+    let state = tempfile::tempdir().unwrap();
+    let mut vote = compact_vote();
+    vote.common.state = "waiting".into();
+    vote.common.reason = Some("review running".into());
+    let run = vote.common.writer_run_id.clone();
+    let wire = serde_json::to_value(&vote).unwrap();
+    import(state.path(), &run, "worker-host", Vote::FILE, &wire, false).unwrap();
+    refuse_waiting(state.path(), &run, "run ended before the review settled").unwrap();
+    let path = directory(state.path(), &run).unwrap().join(Vote::FILE);
+    let stored = record_file::read_json(&path).unwrap();
+    assert_eq!(stored["state"], "waiting");
+    assert_eq!(stored["attempt"], 1);
+    assert_eq!(stored["fetched_from"], "worker-host");
+}
+
+/// A blank reason still refuses the vote with a valid reason instead of an invalid record.
+#[test]
+fn blank_refusal_reason_falls_back_to_a_fixed_text() {
+    let state = tempfile::tempdir().unwrap();
+    let mut vote = compact_vote();
+    vote.common.state = "waiting".into();
+    vote.common.reason = Some("review running".into());
+    let run = vote.common.writer_run_id.clone();
+    write(state.path(), &vote).unwrap();
+    refuse_waiting(state.path(), &run, "  \n ").unwrap();
+    let stored = read::<Vote>(state.path(), &run).unwrap().unwrap();
+    assert_eq!(stored.common.state, "refused");
+    assert!(stored
+        .common
+        .reason
+        .as_deref()
+        .is_some_and(|r| !r.trim().is_empty()));
+}
+
 #[test]
 fn ended_run_refuses_a_waiting_compact_vote_once() {
     let state = tempfile::tempdir().unwrap();

@@ -71,6 +71,15 @@ impl Step for Vote {
 /// Replace a compact vote that still says "waiting" with a refusal, once its run has ended.
 /// Any other state, or a legacy vote, is left unchanged.
 pub fn refuse_waiting(state: &std::path::Path, run: &str, reason: &str) -> std::io::Result<()> {
+    // An imported copy belongs to the host that wrote it and is never rewritten here.
+    let path = super::directory(state, run)?.join(Vote::FILE);
+    match super::record_file::read_json(&path) {
+        Ok(copy) if copy.get("fetched_from").is_some() => return Ok(()),
+        Err(super::record_file::ReadError::Invalid) => {
+            return Err(std::io::Error::other("local chain copy unreadable"))
+        }
+        _ => {}
+    }
     let Some(mut vote) =
         super::read::<Vote>(state, run)?.filter(|vote| vote.detail.summary.is_some())
     else {
@@ -82,6 +91,11 @@ pub fn refuse_waiting(state: &std::path::Path, run: &str, reason: &str) -> std::
         .take(128)
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .collect();
+    let reason = if reason.trim().is_empty() {
+        "run ended before the review settled".to_string()
+    } else {
+        reason
+    };
     if vote.common.state == "waiting" {
         vote.common.attempt += 1;
         vote.common.time = chrono::Utc::now();
