@@ -10,7 +10,7 @@ use crate::{
     hosts::{HostEntry, HostRegistry},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path, process::Command, time::Duration};
 
 const PUSH_LIMIT: Duration = Duration::from_secs(15);
 const REMOTE_DIR: &str = "$HOME/.local/state/plangraph/host-ready";
@@ -31,7 +31,9 @@ fn reports(dir: &Path, registry: &HostRegistry) -> Vec<(String, Vec<u8>)> {
         })
         .filter_map(|host| {
             let bytes = std::fs::read(dir.join(format!("{}.json", host.id))).ok()?;
-            serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+            serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .filter(serde_json::Value::is_object)?;
             Some((format!("{}.json", host.id), bytes))
         })
         .collect()
@@ -56,6 +58,7 @@ fn with_alias_copies(set: &[(String, Vec<u8>)], host: &HostEntry) -> Vec<(String
         }
         let renamed = own
             .and_then(|(_, bytes)| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+            .filter(serde_json::Value::is_object)
             .map(|mut row| {
                 row["host"] = alias.as_str().into();
                 row.to_string().into_bytes()
@@ -109,8 +112,8 @@ fn remote_script(part: &[(String, Vec<u8>)]) -> String {
     script
 }
 
-/// Write the reports to one host through its registry SSH or WSL route.
-pub fn ssh_put(host: &HostEntry, part: &[(String, Vec<u8>)]) -> io::Result<()> {
+/// The SSH command that writes the reports on one host through its registry SSH or WSL route.
+fn put_command(host: &HostEntry, part: &[(String, Vec<u8>)]) -> io::Result<Command> {
     let route = host
         .ssh_route()
         .ok_or_else(|| io::Error::other("no SSH route"))?;
@@ -122,15 +125,27 @@ pub fn ssh_put(host: &HostEntry, part: &[(String, Vec<u8>)]) -> io::Result<()> {
     } else {
         command.arg(script);
     }
-    let output = host_command::capture(&mut command, PUSH_LIMIT)?;
+    Ok(command)
+}
+
+/// Write the reports to one host; a failure carries the first line of the remote's complaint.
+pub fn ssh_put(host: &HostEntry, part: &[(String, Vec<u8>)]) -> io::Result<()> {
+    let output = host_command::capture(&mut put_command(host, part)?, PUSH_LIMIT)?;
     if output.status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "remote write exited {}",
-            output.status
-        )))
+        return Ok(());
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let line: String = stderr
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect();
+    Err(io::Error::other(format!(
+        "remote write exited {}: {line}",
+        output.status
+    )))
 }
 
 #[cfg(test)]

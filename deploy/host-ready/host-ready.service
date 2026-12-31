@@ -10,4 +10,6 @@ EnvironmentFile=-%h/.config/plangraph/plangraph.env
 ExecStart=/usr/bin/python3 -m plangraph.spawner.host_ready
 ExecStopPost=-%h/.local/bin/pg-fleet-series push-ready
 TimeoutStartSec=135s
+# The hand-over after the sweep runs up to 15 s per host and report.
+TimeoutStopSec=300s
 UMask=0077

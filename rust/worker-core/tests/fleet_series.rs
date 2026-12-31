@@ -32,9 +32,48 @@ fn version_works_without_host_configuration() {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert_eq!(
             output.stderr,
-            b"pg-fleet-series: usage: pg-fleet-series sample\n"
+            b"pg-fleet-series: usage: pg-fleet-series sample|push-ready\n"
         );
     }
+}
+
+/// `push-ready` reads the registry, hands nothing to a registry of only this host and exits 0;
+/// without a registry it fails with the registry error, not the usage text.
+#[test]
+fn push_ready_runs_against_the_registry_and_fails_without_one() {
+    let home = tempfile::tempdir().unwrap();
+    let run = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
+            .arg("push-ready")
+            .env_clear()
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .current_dir(home.path())
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("usage"));
+    let config = home.path().join(".config/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("hosts.json"),
+        json!({"version":1,"self":"keep","hosts":[{"id":"keep","aliases":[],"state_dir":"/tmp",
+            "os":"linux","transport":"local","roles":["implement"],
+            "env":{"PG_HOST_ROLES":"keeper,worker"},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
+            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "session_mb":4096,"repos":{}}]})
+        .to_string(),
+    )
+    .unwrap();
+    let output = run();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
 }
 
 fn sample(t: u64, oom: u64, sessions: &[&str]) -> Sample {
