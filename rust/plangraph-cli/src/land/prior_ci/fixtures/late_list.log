@@ -1,0 +1,2 @@
+2026-12-30T12:41:50.9257998Z error: 1 target failed:
+2026-12-30T12:41:50.9258438Z     `-p pg-worker-core --test executable_fixtures`

@@ -15,7 +15,8 @@ cards:
     write_set:
       - rust/plangraph-cli/src/land/prior_ci/replay.rs
       - rust/plangraph-cli/src/land/prior_ci/replay_tests.rs
-      - rust/plangraph-cli/src/land/prior_ci_tests.rs
+      - rust/plangraph-cli/src/land/prior_ci/replay_named.rs
+      - rust/plangraph-cli/src/land/prior_ci/fixtures/
       - docs/landing-train.md
       - changelog.d/PRIOR-CI-REPLAY-BINDS-EARLY-CARGO-HINTS-TO-THEIR-FAILED-GROUP.md
     exports: []

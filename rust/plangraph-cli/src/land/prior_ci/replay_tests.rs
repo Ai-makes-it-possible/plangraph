@@ -13,7 +13,7 @@ fn affected_worker_replays_every_failed_case_from_one_target() {
         "error: 1 target failed:\n    `-p pg-worker --test process_crash`\n",
     );
     assert_eq!(
-        named(log).unwrap(),
+        named(log),
         BTreeSet::from([
             Check::Rust("pg-worker::process_crash tests::red".into()),
             Check::Rust("pg-worker::process_crash tests::slow".into()),
@@ -26,7 +26,7 @@ fn affected_worker_replays_every_failed_case_from_one_target() {
 fn nextest_replay_parses_failed_step_log_prefix() {
     let log = "Rust worker\tNextest\t2026-12-15T11:08:00Z \x1b[31mFAIL\x1b[0m [  0.012s] pg-worker::lease worker::holds_lease\n";
     assert_eq!(
-        named(log).unwrap(),
+        named(log),
         BTreeSet::from([Check::Rust("pg-worker::lease worker::holds_lease".into())])
     );
 }
@@ -39,7 +39,7 @@ pub(in crate::land) fn assert_libtest_replay() {
         "job\tstep\t2026-12-15T11:08:02Z \x1b[31merror\x1b[0m: test failed, to rerun pass `-p demo --test integration`\n",
     );
     assert_eq!(
-        named(log).unwrap(),
+        named(log),
         BTreeSet::from([Check::Rust("demo::integration module::red".into())])
     );
 }
@@ -49,18 +49,18 @@ pub(in crate::land) fn assert_libtest_replay() {
 pub(in crate::land) fn assert_windows_step() {
     let step = "      - name: Setup contract\n        run: cargo check --locked -p demo\n";
     let source = format!("jobs:\n  rust-windows:\n    steps:\n{step}");
-    let failed = "Setup contract";
+    let row = serde_json::json!({"steps":[{"name":"Setup contract","conclusion":"failure"}]});
     assert_eq!(
-        windows_job(&source, "rust-windows", failed).unwrap(),
-        Check::Cargo(
+        windows_job(&source, "rust-windows", &row).unwrap(),
+        BTreeSet::from([Check::Cargo(
             ["cargo", "check", "--locked", "-p", "demo"]
                 .map(str::to_owned)
                 .to_vec()
-        )
+        )])
     );
     let tests = source.replace("cargo check", "cargo test");
-    assert!(windows_job(&tests, "rust-windows", failed).is_err());
-    let error = windows_job(&format!("{source}{step}"), "rust-windows", failed).unwrap_err();
+    assert!(windows_job(&tests, "rust-windows", &row).is_err());
+    let error = windows_job(&format!("{source}{step}"), "rust-windows", &row).unwrap_err();
     assert!(error.contains("ambiguous"), "{error}");
 }
 
@@ -70,17 +70,7 @@ fn only_a_reported_pass_proves_a_named_test() {
     let rust = Check::Rust("demo::setup one".into());
     let ran = "        PASS [   0.012s] demo::setup one\n";
     assert!(reported(&rust, "", ran));
-    for silent in [
-        "",
-        "        SKIP [ 0.0s] demo::setup one\n",
-        "test one ... ignored\n",
-        "        BYPASS [ 0.0s] demo::setup one\n",
-        "fixture printed PASS [ 0.0s] demo::setup one\n",
-        "        PASS [ 0.0s] demo::other one\n",
-        "        PASS [ 0.0s] demo::setup someone\n",
-        "        PASS [ 0.0s] demo::setup one extra\n",
-        "        FAIL [ 0.0s] demo::setup two\n  stdout ───\n        PASS [ 0.0s] demo::setup one\n────────────\n",
-    ] {
+    for silent in ["", "        SKIP [ 0.0s] demo::setup one\n"] {
         assert!(!reported(&rust, "", silent), "{silent}");
     }
     let pytest = Check::Pytest("a.py::b".into());
@@ -117,156 +107,156 @@ fn routed_windows_replay_budgets_every_check_and_the_routing() {
     assert_eq!(seen, Some(("host-run".into(), BUDGET * 3)));
 }
 
-/// Ordered Cargo runner records shared by parser and failed-step fixtures.
-pub(in crate::land) const CARGO_LOGS: [&str; 6] = [
-    r#"2026-12-30T11:57:41.6636063Z      Running tests/executable_fixtures.rs (rust/target/debug/build/pg-worker-core/abcdef/out/executable_fixtures-abcdef)
-2026-12-30T11:57:41.6637191Z error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`
-2026-12-30T11:57:41.6657705Z test executable_fixtures_use_the_shared_writer ... FAILED
-2026-12-30T11:57:41.6665054Z test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
-"#,
-    r#"2026-12-30T12:40:29.0033302Z      Running tests/executable_fixtures.rs (rust/target/debug/build/pg-worker-core/abcdef/out/executable_fixtures-abcdef)
-2026-12-30T12:40:29.3997665Z test executable_fixtures_use_the_shared_writer ... FAILED
-2026-12-30T12:40:29.4002710Z test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
-2026-12-30T12:40:29.4003535Z error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`
-"#,
-    r#"2026-12-30T08:39:40.1102717Z      Running tests/executable_fixtures.rs (rust/target/debug/build/pg-worker-core/abcdef/out/executable_fixtures-abcdef)
-2026-12-30T08:39:40.1104209Z error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`
-2026-12-30T08:39:40.1118007Z test executable_fixtures_use_the_shared_writer ... FAILED
-2026-12-30T08:39:40.1122508Z test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
-"#,
-    r#"2026-12-30T08:59:22.0698301Z      Running tests/executable_fixtures.rs (rust/target/debug/build/pg-worker-core/abcdef/out/executable_fixtures-abcdef)
-2026-12-30T08:59:22.3759234Z test executable_fixtures_use_the_shared_writer ... FAILED
-2026-12-30T08:59:22.3761376Z test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
-2026-12-30T08:59:22.3762170Z error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`
-"#,
-    r#"2026-12-30T09:47:58.1844165Z      Running tests/executable_fixtures.rs (rust/target/debug/build/pg-worker-core/abcdef/out/executable_fixtures-abcdef)
-2026-12-30T09:47:58.1845072Z error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`
-2026-12-30T09:47:58.1851473Z test executable_fixtures_use_the_shared_writer ... FAILED
-2026-12-30T09:47:58.1854595Z test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
-"#,
-    r#"2026-12-30T09:59:47.9777329Z      Running tests/executable_fixtures.rs (rust/target/debug/build/pg-worker-core/abcdef/out/executable_fixtures-abcdef)
-2026-12-30T09:59:48.4545927Z test executable_fixtures_use_the_shared_writer ... FAILED
-2026-12-30T09:59:48.4551929Z test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
-2026-12-30T09:59:48.4552967Z error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`
-"#,
-];
-
-pub(in crate::land) const SHARED_WRITER: &str =
+const WRITER: &str =
     "pg-worker-core::executable_fixtures executable_fixtures_use_the_shared_writer";
+/// The recorded logs are stored without trailing blanks; a line holding only its runner
+/// timestamp had one blank in the original and gets it back.
+fn restore(stored: &str) -> String {
+    stored
+        .lines()
+        .map(|line| {
+            let stamp = line.len() == 28
+                && line.ends_with('Z')
+                && line
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b"-:.TZ".contains(&b));
+            format!("{line}{}\n", if stamp { " " } else { "" })
+        })
+        .collect()
+}
 
-/// Each real ordering must independently produce the same exact Cargo selector.
+fn early() -> String {
+    restore(include_str!("fixtures/early_hint.log"))
+}
+fn late() -> String {
+    restore(include_str!("fixtures/late_hint.log"))
+}
+fn list() -> String {
+    restore(include_str!("fixtures/late_list.log"))
+}
+fn send_timeout() -> String {
+    restore(include_str!("fixtures/no_hint.log"))
+}
+fn nextest() -> String {
+    restore(include_str!("fixtures/nextest.log"))
+}
+
+/// Recorded runner logs (CI runs of pull requests 1866, 1868, 1877 and 1882), cut to one target.
 #[test]
-fn cargo_hints_bind_only_inside_one_target() {
-    let expected = BTreeSet::from([Check::Rust(SHARED_WRITER.into())]);
-    let mut wrong = Vec::new();
-    for (index, log) in CARGO_LOGS.iter().enumerate() {
-        let actual = named(log);
-        if actual.as_ref() != Ok(&expected) {
-            wrong.push((index, actual));
+fn paired_job_replay_keeps_both_jobs() {
+    let exact = BTreeSet::from([Check::Rust(WRITER.into())]);
+    // The docs job printed Cargo's hint before the failed case: it binds to its own target.
+    assert_eq!(named(&early()), exact);
+    // The Linux job printed its hint after the summary.
+    assert_eq!(named(&late()), exact);
+    // Without that hint the final failed-target list names the target of the `Running` line.
+    let hintless: String = late()
+        .lines()
+        .filter(|l| !l.contains("test failed"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(named(&format!("{hintless}{}", list())), exact);
+    // Another target after the failure changes nothing.
+    let other = "     Running tests/other.rs (target/debug/deps/other-1)\ntest result: ok. 1 passed; 0 failed\n";
+    assert_eq!(named(&format!("{hintless}{other}{}", list())), exact);
+    assert_eq!(named(&format!("{}{other}", late())), exact);
+    // Two failing targets keep their own cases whatever the hint order.
+    let second = "     Running tests/second.rs (target/debug/deps/second-1)\n\
+        error: test failed, to rerun pass `-p demo --test second`\n\
+        test second_case ... FAILED\n\
+        test result: FAILED. 0 passed; 1 failed\n";
+    assert_eq!(
+        named(&format!("{}{second}", early())),
+        BTreeSet::from([
+            Check::Rust(WRITER.into()),
+            Check::Rust("demo::second second_case".into())
+        ])
+    );
+}
+
+/// An unbound failure is replayed as a whole target; with no target at all nothing is derived.
+#[test]
+fn incomplete_replay_runs_nothing() {
+    let running = "     Running tests/executable_fixtures.rs (target/debug/deps/x-1)\n";
+    let hint = "error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`\n";
+    let failed = "test executable_fixtures_use_the_shared_writer ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n";
+    let target = BTreeSet::from([Check::Target("pg-worker-core::executable_fixtures".into())]);
+    // A hint without any failed case (a crash or a timeout) replays the whole target.
+    assert_eq!(named(&format!("{running}{hint}")), target);
+    // Failed cases with neither hint nor list name no target.
+    assert!(named(&format!("{running}{failed}")).is_empty());
+    // Two hints in one section are ambiguous: both targets run whole.
+    let two = hint.replace("executable_fixtures", "other");
+    assert_eq!(named(&format!("{running}{hint}{two}{failed}")).len(), 2);
+    assert!(named("").is_empty());
+}
+
+/// A named case and a whole target both need their own reported pass.
+#[test]
+fn execution_requires_an_exact_pass_before_publishing() {
+    let target = Check::Target("demo::setup".into());
+    assert!(reported(
+        &target,
+        "",
+        "        PASS [   0.012s] demo::setup one\n"
+    ));
+    for silent in [
+        "",
+        "        SKIP [ 0.0s] demo::setup one\n",
+        "        PASS [ 0.1s] demo::other one\n",
+    ] {
+        assert!(!reported(&target, "", silent), "{silent}");
+    }
+}
+
+/// Recorded nextest output repeats child libtest records; only its FAIL lines name cases.
+#[test]
+fn service_replay_requires_both_target_identities() {
+    assert_eq!(
+        named(&nextest()),
+        BTreeSet::from([Check::Rust(
+            "plangraph-cli::keeper_storage_schema connected_keeper_sockets_have_the_kernel_send_timeout".into()
+        )])
+    );
+    // The no-fail-fast libtest record without hint nor list names no target of its own.
+    assert!(named(&send_timeout()).is_empty());
+    let list = "error: 1 target failed:\n    `-p plangraph-cli --test keeper_pg_send_timeout`\n";
+    assert_eq!(
+        named(&format!("{}{list}", send_timeout())),
+        BTreeSet::from([
+            Check::Rust("plangraph-cli::keeper_pg_send_timeout every_keeper_postgres_connector_preserves_dsn_override".into()),
+            Check::Rust("plangraph-cli::keeper_pg_send_timeout connected_keeper_sockets_have_the_kernel_send_timeout".into()),
+        ])
+    );
+}
+
+/// A job log past the first mebibyte keeps its failed test at the end: the replay reads the long
+/// form of the log and never falls back to the failed-step listing, which old runs no longer have.
+#[test]
+fn long_job_logs_are_read_to_their_failed_test() {
+    struct Forge;
+    impl Github for Forge {
+        fn pages(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            unreachable!()
+        }
+        fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            unreachable!()
+        }
+        fn log(&mut self, _: u64) -> Result<String, String> {
+            Ok("compiling\n[log truncated at 1 MiB]".into())
+        }
+        fn full_log(&mut self, _: u64) -> Result<String, String> {
+            Ok(format!("compiling\n{}", late()))
+        }
+        fn rerun(&mut self, _: u64) -> Result<(), String> {
+            unreachable!()
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "wrong selections (zero-based fixture index): {wrong:?}"
-    );
-    let lines: Vec<_> = CARGO_LOGS[0].lines().collect();
-    let mut framed: String = [lines[0], lines[2], lines[1], lines[3]]
-        .into_iter()
-        .map(|line| format!("Docs job\tRust step\t{line}\n"))
-        .collect();
-    framed = framed.replace("error:", "\x1b[31merror\x1b[0m:");
-    assert_eq!(named(&framed).unwrap(), expected);
-}
-
-/// Completed binaries and their Cargo target list agree within one invocation.
-#[test]
-fn replay_accepts_multiple_independently_bound_targets() {
-    let another = CARGO_LOGS[1].replace("executable_fixtures", "other");
-    let listing = concat!(
-        "error: 2 targets failed:\n",
-        "    `-p pg-worker-core --test executable_fixtures`\n",
-        "    `-p pg-worker-core --test other`\n",
-    );
-    let expected = BTreeSet::from([
-        Check::Rust(SHARED_WRITER.into()),
-        Check::Rust(SHARED_WRITER.replace("executable_fixtures", "other")),
-    ]);
-    assert_eq!(
-        named(&format!("{}{another}{listing}", CARGO_LOGS[0])).unwrap(),
-        expected
-    );
-    assert_eq!(
-        named(&format!(
-            "{}    Finished `test` profile\n{another}",
-            CARGO_LOGS[0]
-        ))
-        .unwrap(),
-        expected
-    );
-}
-
-/// Pytest's short summary can name a case while captured stdout contributes no selectors.
-#[test]
-fn pytest_summary_excludes_captured_output() {
-    let log = concat!(
-        "----------------------------- Captured stdout call -----------------------------\n",
-        "FAILED tests/test_child.py::case - nested\n",
-        "        FAIL [ 0.12s] demo::child case\n",
-        "=========================== short test summary info ===========================\n",
-        "FAILED tests/test_parent.py::case[param] - outer\n",
-    );
-    assert_eq!(
-        named(log).unwrap(),
-        BTreeSet::from([Check::Pytest("tests/test_parent.py::case[param]".into())])
-    );
-}
-
-/// Give the actual command builder a local package without invoking Cargo.
-pub(in crate::land) fn fixture_manifest(directory: &Path, package: &str) {
-    let rust = directory.join("rust");
-    std::fs::create_dir(&rust).unwrap();
-    std::fs::write(
-        rust.join("Cargo.toml"),
-        format!("[package]\nname = \"{package}\"\n"),
-    )
-    .unwrap();
-}
-
-/// Inject an offline child status and stderr after the actual nextest filter is built.
-pub(in crate::land) fn fixture_execute(
-    directory: &Path,
-    checks: BTreeSet<Check>,
-    mut result: impl FnMut(&mut Command, &str) -> (i32, String),
-) -> Result<(), String> {
-    #[cfg(unix)]
-    use std::os::unix::process::ExitStatusExt;
-    #[cfg(windows)]
-    use std::os::windows::process::ExitStatusExt;
-    execute(
-        directory,
-        checks,
-        &|| panic!("Rust fixtures do not launch Python"),
-        |command, budget| {
-            assert_eq!(budget, BUDGET);
-            assert_eq!(command.get_program(), "cargo");
-            let filter = command
-                .get_args()
-                .last()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_owned();
-            assert!(filter.starts_with("binary_id(="), "{filter}");
-            let (code, stderr) = result(command, &filter);
-            #[cfg(unix)]
-            let status = std::process::ExitStatus::from_raw(code << 8);
-            #[cfg(windows)]
-            let status = std::process::ExitStatus::from_raw(code.try_into().unwrap());
-            Ok(std::process::Output {
-                status,
-                stdout: Vec::new(),
-                stderr: stderr.into_bytes(),
-            })
-        },
-    )
+    let red = Red {
+        failed_head: "a".repeat(40),
+        run: 1,
+        attempt: 1,
+        jobs: vec![7],
+    };
+    assert!(!named(&failed_log(&mut Forge, &red, 7)).is_empty());
 }

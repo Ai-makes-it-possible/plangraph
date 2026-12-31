@@ -1,1 +1,1 @@
-Prior CI replay pairs Cargo rerun hints with the matching failed test binary in either order. It checks failed-step attribution and rejects incomplete evidence before running any selectors. Receipts retain every failed job and require an exact pass for each named test on its platform.
+Prior CI replay binds each Cargo rerun hint and failed case to the `Running` test target of its own section, so an early hint no longer loses the failed case. An unbound or ambiguous failure replays its whole test binary instead of refusing.

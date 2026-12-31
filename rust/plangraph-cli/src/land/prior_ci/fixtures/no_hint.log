@@ -1,0 +1,61 @@
+2026-12-30T08:24:42.5061206Z
+2026-12-30T08:24:42.5061434Z test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.55s
+2026-12-30T08:24:42.5061721Z
+2026-12-30T08:24:42.5117342Z      Running tests/keeper_pg_send_timeout.rs (rust/target/debug/build/plangraph-cli/xx/out/keeper_pg_send_timeout-xx)
+2026-12-30T08:24:42.5145223Z
+2026-12-30T08:24:42.5145337Z running 2 tests
+2026-12-30T08:24:42.8300366Z test every_keeper_postgres_connector_preserves_dsn_override ... FAILED
+2026-12-30T08:24:43.5550244Z test connected_keeper_sockets_have_the_kernel_send_timeout ... FAILED
+2026-12-30T08:24:43.5550680Z
+2026-12-30T08:24:43.5550786Z failures:
+2026-12-30T08:24:43.5550960Z
+2026-12-30T08:24:43.5551233Z ---- every_keeper_postgres_connector_preserves_dsn_override stdout ----
+2026-12-30T08:24:43.5551617Z
+2026-12-30T08:24:43.5552138Z thread 'every_keeper_postgres_connector_preserves_dsn_override' (172217) panicked at plangraph-cli/tests/keeper_pg_send_timeout.rs:59:5:
+2026-12-30T08:24:43.5552787Z
+2026-12-30T08:24:43.5552884Z running 1 test
+2026-12-30T08:24:43.5553260Z test every_keeper_postgres_connector_preserves_dsn_override ... FAILED
+2026-12-30T08:24:43.5553574Z
+2026-12-30T08:24:43.5553720Z failures:
+2026-12-30T08:24:43.5554099Z
+2026-12-30T08:24:43.5554206Z failures:
+2026-12-30T08:24:43.5554539Z     every_keeper_postgres_connector_preserves_dsn_override
+2026-12-30T08:24:43.5554854Z
+2026-12-30T08:24:43.5555238Z test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.26s
+2026-12-30T08:24:43.5555644Z
+2026-12-30T08:24:43.5555648Z
+2026-12-30T08:24:43.5555794Z keeper: postgres tcp_user_timeout_ms=60000
+2026-12-30T08:24:43.5556414Z Traceback (most recent call last):
+2026-12-30T08:24:43.5557538Z     have = _installed(raw)
+2026-12-30T08:24:43.5557816Z            ^^^^^^^^^^^^^^^
+2026-12-30T08:24:43.5558603Z     if not (row[0] and row[1]):
+2026-12-30T08:24:43.5558807Z                        ~~~^^^
+2026-12-30T08:24:43.5559024Z IndexError: tuple index out of range
+2026-12-30T08:24:43.5559170Z
+2026-12-30T08:24:43.5559508Z thread 'every_keeper_postgres_connector_preserves_dsn_override' (172225) panicked at plangraph-cli/tests/keeper_pg_send_timeout.rs:190:6:
+2026-12-30T08:24:43.5560324Z called `Result::unwrap()` on an `Err` value: PyErr { type: <class 'RuntimeError'>, value: RuntimeError('Keeper Python failed to call existing Keeper function'), traceback: None }
+2026-12-30T08:24:43.5560992Z note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-30T08:24:43.5561266Z
+2026-12-30T08:24:43.5561427Z note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-30T08:24:43.5561657Z
+2026-12-30T08:24:43.5561827Z ---- connected_keeper_sockets_have_the_kernel_send_timeout stdout ----
+2026-12-30T08:24:43.5562060Z
+2026-12-30T08:24:43.5562378Z thread 'connected_keeper_sockets_have_the_kernel_send_timeout' (172216) panicked at plangraph-cli/tests/keeper_pg_send_timeout.rs:59:5:
+2026-12-30T08:24:43.5562758Z
+2026-12-30T08:24:43.5562836Z running 1 test
+2026-12-30T08:24:43.5563093Z test connected_keeper_sockets_have_the_kernel_send_timeout ... FAILED
+2026-12-30T08:24:43.5563309Z
+2026-12-30T08:24:43.5563379Z failures:
+2026-12-30T08:24:43.5563473Z
+2026-12-30T08:24:43.5563543Z failures:
+2026-12-30T08:24:43.5563748Z     connected_keeper_sockets_have_the_kernel_send_timeout
+2026-12-30T08:24:43.5564113Z
+2026-12-30T08:24:43.5564330Z test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.99s
+2026-12-30T08:24:43.5564622Z
+2026-12-30T08:24:43.5564625Z
+2026-12-30T08:24:43.5564628Z
+2026-12-30T08:24:43.5564936Z thread 'connected_keeper_sockets_have_the_kernel_send_timeout' (172222) panicked at plangraph-cli/tests/keeper_pg_send_timeout.rs:208:53:
+2026-12-30T08:24:43.5565392Z fixture DSN: EmptyHost
+2026-12-30T08:24:43.5565666Z note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-30T08:24:43.5565897Z
+2026-12-30T08:24:43.5565900Z

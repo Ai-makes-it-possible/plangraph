@@ -2,8 +2,8 @@
 
 - plan_source. Keeper plangraph:PRIOR-CI-REPLAY-BINDS-EARLY-CARGO-HINTS-TO-THEIR-FAILED-GROUP, priority 8, high review. SHA-256 c712d5b280e69f45df8607ffee7b74fb744ec89539ed060bda7190fa78e1b9e2 of Objective through Open questions.
 - base commit. fa9d92c36b4fb7ffc500447476d9ee47dfdb637a
-- card SHA-256. e03c53debe9baf087b233012478ff80f19656e27cadf380521b05b4dee80132d
-- tree SHA-256. 4b61dc81ccde33e2e21acaeec55983e157f8580cf5a29774411949104691d438
+- card SHA-256. d0372d854139e6f16b2af53afcc5014e05d6289ea4292e9fae3d582caab73905
+- tree SHA-256. fc7e6aa79ebf498cd3b2efcd5222c9b7625fa768c92b6f2f032cb2b2d3d3119f
 - evidence_after_deploy. Retain the corrected tool revision, candidate heads, normal replay output and separate hosted service results for the four deliveries.
 
 ## Objective
