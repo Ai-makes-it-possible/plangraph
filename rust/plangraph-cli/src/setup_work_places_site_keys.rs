@@ -40,20 +40,67 @@ fn work_places_key(text: &str) -> bool {
         .map_or_else(|| bare(quoted), |key| key.get() == "work_places")
 }
 
-/// Skip a value with a closing delimiter even when its TOML contents or suffix are malformed.
+/// Skip a delimited value, or recover at the next declaration if its container is left open.
 fn after_multiline_assignment<'a>(text: &'a str, line: &str) -> Option<&'a str> {
-    let value = line.match_indices('=').find_map(|(end, _)| {
-        Key::parse(line[..end].trim())
-            .ok()
-            .map(|_| line[end + 1..].trim_start())
-    })?;
+    let value = assignment_value(line)?;
     if !value.starts_with(['[', '{']) && !value.starts_with("\"\"\"") && !value.starts_with("'''") {
         return None;
     }
-    let source = &text.as_bytes()[line.len() - value.len()..];
-    let suffix = value_suffix(source)?;
-    let end = text.len() - suffix.len();
-    Some(text[end..].split_once('\n').map_or("", |(_, next)| next))
+    let source = &text[line.len() - value.len()..];
+    if let Some(suffix) = value_suffix(source.as_bytes()) {
+        return Some(next_line(&source[source.len() - suffix.len()..]));
+    }
+    value
+        .starts_with(['[', '{'])
+        .then(|| recover_unclosed_container(next_line(text)))
+}
+
+fn assignment_value(line: &str) -> Option<&str> {
+    line.match_indices('=').find_map(|(end, _)| {
+        Key::parse(line[..end].trim())
+            .ok()
+            .map(|_| line[end + 1..].trim_start())
+    })
+}
+
+fn next_line(text: &str) -> &str {
+    text.split_once('\n').map_or("", |(_, rest)| rest)
+}
+
+fn recover_unclosed_container(mut text: &str) -> &str {
+    while !text.is_empty() {
+        let start = text.trim_start_matches([' ', '\t']);
+        let line = start.split_once('\n').map_or(start, |(line, _)| line);
+        if let Some(rest) = after_container_item(start) {
+            text = rest;
+        } else if start.starts_with('[')
+            || work_places_key(line)
+            || assignment_value(line).is_some()
+        {
+            return text;
+        } else {
+            text = next_line(text);
+        }
+    }
+    text
+}
+
+/// A bracketed item followed by a comma can only be a value. A standalone bracketed
+/// line can also be a header, so keep it inside the container only if it parses as a value.
+fn after_container_item(text: &str) -> Option<&str> {
+    if !text.starts_with(['[', '"', '\'']) {
+        return None;
+    }
+    let suffix = value_suffix(text.as_bytes())?;
+    let (item, rest) = text.split_at(text.len() - suffix.len());
+    let end = rest.split_once('\n').map_or(rest, |(line, _)| line).trim();
+    if end.starts_with(',')
+        || ((end.is_empty() || end.starts_with('#'))
+            && format!("item = {item}").parse::<toml::Table>().is_ok())
+    {
+        return Some(next_line(rest));
+    }
+    None
 }
 
 fn value_suffix(mut bytes: &[u8]) -> Option<&[u8]> {

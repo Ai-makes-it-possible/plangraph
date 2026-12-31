@@ -42,6 +42,8 @@ fn malformed_multiline_values_do_not_hide_root_work_places() {
     let site = fixture.home.path().join("site.toml");
     for body in [
         "values = [\n  [\"a\" \"b\"],\n]\n",
+        "values = [\n  [1, 2],\n",
+        "values = [\n  1,\n  [\"a\" \"b\"],\n",
         "notes = '''\n[unrelated]\n''' stray\n",
     ] {
         fs::write(&site, format!("{body}work_places.build_root = {{\n")).unwrap();
@@ -67,6 +69,8 @@ fn unrelated_malformed_multiline_values_leave_general_repairs_available() {
     check_rows(&absent.1, "rust-build");
     for body in [
         "values = [\n  [\"work_places\" \"b\"],\n]\n",
+        "values = [\n  [\"work_places\"],\n",
+        "values = [\n  [1, 2],\n[unrelated]\nwork_places.build_root = {\n",
         "notes = '''\n[work_places]\n''' stray\n",
     ] {
         fs::write(&site, body).unwrap();
@@ -74,6 +78,29 @@ fn unrelated_malformed_multiline_values_leave_general_repairs_available() {
         assert!(!fixture.settings.exists());
         assert!(!fixture.settings.with_file_name("rust-build.env").exists());
     }
+}
+
+#[test]
+fn general_apply_refuses_unclosed_nested_array_before_any_repairs() {
+    let fixture = Fixture::new();
+    fixture.registry(serde_json::json!({}));
+    let probe = fixture.record_package_probe();
+    let site = fixture.home.path().join("site.toml");
+    let rust = fixture.settings.with_file_name("rust-build.env");
+    let apply = || fixture.cli(&["setup", "apply"]);
+    fs::write(&site, "values = [\n  [1, 2],\nwork_places.build_root = {\n").unwrap();
+    let (code, rows) = result(&mut apply());
+    assert_eq!(code, 1, "{rows}");
+    check_rows(&rows, "invalid-site-config");
+    assert!(!probe.exists());
+    assert!(!rust.exists());
+    assert!(!fixture.settings.exists());
+
+    fs::write(&site, "values = [\n  [\"work_places\"],\n").unwrap();
+    let (_, rows) = result(&mut apply());
+    assert!(probe.is_file(), "{rows}");
+    assert!(rust.is_file(), "{rows}");
+    assert!(!fixture.settings.exists());
 }
 
 #[test]

@@ -7,7 +7,9 @@ use pg_worker_core::{
     automatic_reap::{overlaps_hand_writer_root, validate_hand_writer_root},
     cargo_build_target::{self, MountProbe},
     cargo_cache::{shared_target_from, under_roots},
-    cargo_pool, writer_start,
+    cargo_pool,
+    host_profile::Selection,
+    writer_start,
 };
 use std::{
     env,
@@ -128,17 +130,10 @@ pub(super) fn check_consumer(
     layout: &BuildLayout<'_>,
     probe: &impl MountProbe,
 ) -> Result<(), &'static str> {
+    if consumer.name == NATIVE && host.build_mounts.is_none() {
+        return Err("missing-build-drives");
+    }
     let mounted = host.build_mounts.is_some() || host.requires_mounts;
-    let validate = |primary: &Path| {
-        if mounted && matches!(consumer.name, NATIVE | RELEASE) {
-            check_mounted_primary(primary)?;
-        }
-        match consumer.name {
-            NATIVE => check_native_pool(primary),
-            RELEASE => check_release_target(consumer, primary),
-            _ => Ok(()),
-        }
-    };
     if mounted {
         check_build(
             layout,
@@ -146,7 +141,22 @@ pub(super) fn check_consumer(
             host.selection,
             consumer.name != RELEASE,
             probe,
-            validate,
+            |primary, first_writable| match consumer.name {
+                NATIVE => {
+                    check_mounted_primary(primary)?;
+                    check_native_pool(primary)
+                }
+                RELEASE => {
+                    check_mounted_primary(primary)?;
+                    // Ordered selection prefers the first writable mount when it has headroom.
+                    // The runtime rechecks the explicit target if disk pressure causes fallback.
+                    if first_writable || host.selection != Selection::Ordered {
+                        check_release_target(consumer, primary)?;
+                    }
+                    Ok(())
+                }
+                _ => Ok(()),
+            },
         )
     } else {
         let target = consumer
@@ -154,7 +164,10 @@ pub(super) fn check_consumer(
             .or_else(|| layout.default.map(Into::into));
         let primary = legacy_target(home, target.as_deref(), layout.blocked)?;
         check_output(&primary, layout.blocked, layout.cleaners, probe)?;
-        validate(&primary)
+        if consumer.name == RELEASE {
+            check_release_target(consumer, &primary)?;
+        }
+        Ok(())
     }
 }
 
@@ -207,7 +220,6 @@ pub(super) fn check_write_target(path: &Path, probe: &impl MountProbe) -> Result
 mod tests {
     use super::*;
     use mounted::FixtureProbe;
-    use pg_worker_core::host_profile::Selection;
 
     #[test]
     fn mounted_primary_refuses_relocation_on_a_second_verified_disk() {
@@ -239,7 +251,7 @@ mod tests {
                 Selection::Pinned,
                 true,
                 &probe,
-                validate,
+                |primary, _| validate(primary),
             )
         };
         assert_eq!(check(|_| Ok(())), Ok(()));
@@ -277,7 +289,7 @@ mod tests {
                 Selection::MostFree,
                 true,
                 &probe,
-                |_| Ok(()),
+                |_, _| Ok(()),
             )
         };
         assert_eq!(check(&layout), Ok(()));
@@ -311,8 +323,11 @@ mod tests {
             blocked: &[],
             cleaners: &[],
         };
-        let check =
-            |selection| check_build(&layout, Some(&mounts), selection, true, &probe, |_| Ok(()));
+        let check = |selection| {
+            check_build(&layout, Some(&mounts), selection, true, &probe, |_, _| {
+                Ok(())
+            })
+        };
         assert_eq!(check(Selection::Ordered), Ok(()));
         assert_eq!(check(Selection::Pinned), Err("build-placement-unavailable"));
     }

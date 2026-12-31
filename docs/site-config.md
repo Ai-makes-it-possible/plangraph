@@ -107,6 +107,8 @@ The [work places component](setup-components.md#work-places) validates the
 declaration before general setup starts repairs. An unreadable site file or
 malformed top-level work-place declaration stops setup. A nested
 `work_places` key in an unrelated table does not select the component.
+Native writers require configured build mounts. For ordered releases, set
+the explicit Cargo target to the first writable mount's output directory.
 General apply reads the site and consumer settings again after other repairs.
 Setup revalidates pending assignments under the settings lock and reports the
 current consumer overrides.

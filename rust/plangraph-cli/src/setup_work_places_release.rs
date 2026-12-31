@@ -7,6 +7,7 @@ use crate::{
         Manifest, MANIFEST_PATH,
     },
     host_sync::release::{executable, stamp_path, verify_installed},
+    land::deploy_derive::Crates,
 };
 use serde::Deserialize;
 use std::{
@@ -55,7 +56,7 @@ impl ReleasePolicy {
         Ok(Some(policy))
     }
 
-    /// A matching, verified producer with complete hooks can publish without a local build.
+    /// A matching producer must supply the release binaries and hooks to replace a local build.
     pub(super) fn uses_build_host(
         &self,
         config_dir: &Path,
@@ -75,11 +76,8 @@ impl ReleasePolicy {
         if keeper && self.with_keeper_backup == Some(false) {
             return Err(io::Error::other("keeper release required by host role"));
         }
-        let record = stamp_path(
-            &source.state_dir,
-            keeper || self.with_keeper_backup == Some(true),
-        )
-        .with_extension("json");
+        let with_keeper = keeper || self.with_keeper_backup == Some(true);
+        let record = stamp_path(&source.state_dir, with_keeper).with_extension("json");
         let lock = match open_regular(&source.state_dir.join("release-install.lock")) {
             Ok(lock) => lock,
             Err(error) if error.kind() == io::ErrorKind::NotFound && !record.try_exists()? => {
@@ -108,14 +106,50 @@ impl ReleasePolicy {
         }
         receipt.verify(&ReleaseStamp::from_revision(&self.repo, &head)?)?;
         verify_installed(&source.bin_dir, &receipt)?;
-        for program in ["plangraph", "pg-spawnd"] {
-            if !receipt.binaries.contains_key(&executable(program)) {
+        self.check_artifacts(&head, with_keeper, &receipt)?;
+        self.hooks_covered(&head, &receipt)
+    }
+
+    fn check_artifacts(
+        &self,
+        head: &str,
+        with_keeper: bool,
+        receipt: &ReleaseReceipt,
+    ) -> io::Result<()> {
+        let show = |path: &str| git(&self.repo, &["show", &format!("{head}:{path}")]);
+        let workspace: toml::Table = show("rust/Cargo.toml")?.parse().map_err(io::Error::other)?;
+        let members = workspace
+            .get("workspace")
+            .and_then(|workspace| workspace.get("members"))
+            .and_then(toml::Value::as_array)
+            .filter(|members| !members.is_empty())
+            .ok_or_else(|| io::Error::other("candidate workspace members are missing"))?;
+        let manifests = members
+            .iter()
+            .map(|member| {
+                let dir = member
+                    .as_str()
+                    .map(|dir| dir.trim_start_matches("./").trim_end_matches('/'))
+                    .filter(|dir| !dir.contains(['*', '?', '[', ']', '{', '}']))
+                    .ok_or_else(|| io::Error::other("invalid candidate workspace member"))?;
+                let manifest = show(&format!("rust/{dir}/Cargo.toml"))?;
+                manifest.parse::<toml::Table>().map_err(io::Error::other)?;
+                Ok((dir.to_owned(), manifest))
+            })
+            .collect::<io::Result<_>>()?;
+        let mut required = Crates::marks(&manifests, "host-binaries");
+        if with_keeper {
+            required.extend(Crates::marks(&manifests, "optional-host-binaries"));
+        }
+        required.extend(["plangraph", "pg-spawnd", "pg-disk-hygiene"].map(str::to_owned));
+        for program in required {
+            if !receipt.binaries.contains_key(&executable(&program)) {
                 return Err(io::Error::other(format!(
-                    "candidate receipt is missing controller {program}"
+                    "candidate receipt is missing {program}"
                 )));
             }
         }
-        self.hooks_covered(&head, &receipt)
+        Ok(())
     }
 
     fn hooks_covered(&self, head: &str, receipt: &ReleaseReceipt) -> io::Result<bool> {

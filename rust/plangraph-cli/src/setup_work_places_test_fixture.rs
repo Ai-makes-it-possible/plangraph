@@ -7,6 +7,7 @@ mod release_tests;
 pub(super) struct Fixture {
     pub(super) home: tempfile::TempDir,
     pub(super) writers: std::path::PathBuf,
+    pub(super) mount: std::path::PathBuf,
     pub(super) build: std::path::PathBuf,
     pub(super) settings: std::path::PathBuf,
 }
@@ -16,19 +17,40 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         let writers = home.path().join("writers");
-        let build = home.path().join("build");
+        let mount = home.path().join("build");
+        let build = mount.join("plangraph/cargo-target");
         let settings = home.path().join(".config/plangraph/hand-writer-reaper.env");
         for directory in [&writers, &build] {
-            fs::create_dir(directory).unwrap();
+            fs::create_dir_all(directory).unwrap();
         }
         let fixture = Self {
             home,
             writers,
+            mount,
             build,
             settings,
         };
         fixture.site(&fixture.build, &[]);
         fixture
+    }
+
+    /// Configure the mount list loaded by the native service.
+    pub(super) fn native_mount(&self, mount: &Path) {
+        fs::create_dir_all(self.settings.parent().unwrap()).unwrap();
+        fs::write(
+            self.settings.with_file_name("plangraph.env"),
+            format!("PLANGRAPH_BUILD_MOUNTS={}\n", mount.display()),
+        )
+        .unwrap();
+    }
+
+    /// Record dispatch of an Apply package probe and refuse any package transaction.
+    pub(super) fn record_package_probe(&self) -> std::path::PathBuf {
+        write_private_executable(
+            self.home.path().join("dpkg-query"),
+            b"#!/bin/sh\n[ \"$FIXTURE_PREVIEW\" != 1 ] || exit 1\nprintf 'probe\n' > \"$HOME/package-probe\"\nexit 2\n",
+        );
+        self.home.path().join("package-probe")
     }
 
     /// Change only the site build choice and exclusion boundaries.
@@ -52,6 +74,7 @@ impl Fixture {
             .current_dir(home)
             .env("HOME", home)
             .env("PATH", home)
+            .env("PG_TEST_BUILD_MOUNT", &self.mount)
             .env("PLANGRAPH_HOST_NAME", "fixture-host")
             .env("PLANGRAPH_SITE_CONFIG", home.join("site.toml"));
         command
@@ -116,9 +139,10 @@ pub(super) fn refused(command: &mut Command, diagnostic: &str) {
 #[test]
 fn operator_checkout_root_is_not_scanned_when_cleaner_is_disabled() {
     let fixture = Fixture::new();
-    let target = fixture.writers.join("cargo");
-    fs::create_dir(&target).unwrap();
+    let target = fixture.writers.join("plangraph/cargo-target");
+    fs::create_dir_all(&target).unwrap();
     fixture.site(&target, &[]);
+    fixture.native_mount(&fixture.writers);
     fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
     let saved = format!(
         "PLANGRAPH_HAND_WRITER_ROOT={}\nPLANGRAPH_HAND_WRITER_ROOTS=\n",
@@ -134,9 +158,18 @@ fn operator_checkout_root_is_not_scanned_when_cleaner_is_disabled() {
         ),
     )
     .unwrap();
-    refused(&mut fixture.preview(), "cargo-inside-writer-root");
+    refused(
+        fixture
+            .preview()
+            .env("PG_TEST_BUILD_MOUNT", &fixture.writers),
+        "cargo-inside-writer-root",
+    );
     fs::remove_file(override_file).unwrap();
-    let (code, rows) = result(&mut fixture.component("apply"));
+    let (code, rows) = result(
+        fixture
+            .component("apply")
+            .env("PG_TEST_BUILD_MOUNT", &fixture.writers),
+    );
     assert_eq!(code, 1, "{rows}");
     let installed = fs::read_to_string(&fixture.settings).unwrap();
     assert_eq!(
@@ -150,6 +183,7 @@ fn operator_checkout_root_is_not_scanned_when_cleaner_is_disabled() {
 #[test]
 fn full_apply_revalidates_release_override() {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     fixture.registry(serde_json::json!({}));
     let service = fixture.settings.with_file_name("host-sync.env");
     fs::write(
@@ -181,28 +215,6 @@ fn full_apply_revalidates_release_override() {
         !shared.contains("PLANGRAPH_CARGO_TARGET_DIR="),
         "{rows}\n{shared}"
     );
-}
-
-/// A configured release must name the same explicit target Cargo placement will use.
-#[test]
-fn checks_release_explicit_cargo_target() {
-    let fixture = Fixture::new();
-    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
-    let service = fixture.settings.with_file_name("host-sync.env");
-    fs::write(&service, "").unwrap();
-    refused(&mut fixture.preview(), "release-cargo-target-missing");
-    fs::write(
-        &service,
-        format!("CARGO_TARGET_DIR={}\n", fixture.writers.display()),
-    )
-    .unwrap();
-    refused(&mut fixture.preview(), "release-cargo-target-differs");
-    fs::write(
-        &service,
-        format!("CARGO_TARGET_DIR={}\n", fixture.build.display()),
-    )
-    .unwrap();
-    assert_eq!(result(&mut fixture.preview()).0, 0);
 }
 
 /// Omit defaults if an explicit operator target disappeared.
@@ -247,6 +259,7 @@ fn rejects_profile_worktree_root_overlap() {
 #[test]
 fn dry_run_and_apply_reject_hardlinked_lock() {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
     let other = fixture.home.path().join("other");
     fs::write(&other, "fixture").unwrap();
@@ -288,6 +301,7 @@ enum Change {
 /// Hold the atomic writer's fixture lock until setup has finished preflight.
 fn concurrent_place_change(change: Change) {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
     let cleaner = format!(
         "PLANGRAPH_HAND_WRITER_ROOTS={}\n",
@@ -333,7 +347,7 @@ fn concurrent_place_change(change: Change) {
         Change::Mounts => Some(format!(
             "{}PLANGRAPH_BUILD_MOUNTS={}\n",
             fixture.installed(),
-            fixture.build.display()
+            fixture.mount.display()
         )),
         Change::Target => Some(fixture.installed().replace(
             fixture.build.to_str().unwrap(),
@@ -373,22 +387,4 @@ fn concurrent_place_change(change: Change) {
         check_rows(&rows, "settings-changed");
         assert_eq!(fs::read_to_string(&fixture.settings).ok(), competing);
     }
-}
-
-/// A generated pinned policy takes precedence over the legacy fallback order.
-#[test]
-fn configured_pinned_policy_forbids_fallback() {
-    let fixture = Fixture::new();
-    let missing = fixture.home.path().join("detached");
-    let primary = fixture.build.join("plangraph/cargo-target");
-    fs::create_dir_all(&primary).unwrap();
-    fixture.site(&primary, &[]);
-    let mounts = std::env::join_paths([&missing, &fixture.build]).unwrap();
-    let mut command = fixture.preview();
-    command
-        .env("PG_TEST_BUILD_MOUNT", &fixture.build)
-        .env("PLANGRAPH_BUILD_MOUNTS", mounts)
-        .env("PLANGRAPH_BUILD_MOUNT_SELECTION", "ordered")
-        .env("PLANGRAPH_BUILD_DRIVE_POLICY", "pinned:0:0");
-    refused(&mut command, "build-placement-unavailable");
 }

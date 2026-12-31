@@ -16,3 +16,4 @@ Recognize malformed top-level work-place keys before general setup repairs,
 while preserving the fallback for unrelated malformed tables.
 Allow setup without a local host-sync Cargo target when verified build-host
 artifacts cover the cached release and its required hooks.
+Check native build mounts, ordered release targets and complete build-host receipts.

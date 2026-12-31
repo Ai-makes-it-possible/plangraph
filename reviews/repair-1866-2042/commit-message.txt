@@ -1,0 +1,14 @@
+Align work-place setup with its build and release consumers
+
+Check an ordered release target against the first writable mount and
+validate alternate output paths. Require build drives for native writer
+admission. Verify the candidate's marked artifacts, controllers, disk
+hygiene binary and hooks before waiving local release Cargo. Recover a
+root declaration following an unterminated array with nested items.
+
+Class-Search: check_release_target\( -> 3 hits, 2 changed
+Class-Search: consumer.name == NATIVE|NATIVE =>|let primary = legacy_target -> 3 hits, 2 changed
+Class-Search: receipt.binaries.contains_key|\.uses_build_host\( -> 3 hits, 1 changed
+Class-Search: declares_work_places\(|after_multiline_assignment\(|value_suffix\( -> 6 hits, 2 changed
+
+Plan-Item-Part: plangraph:WS-WORK-DRIVES epoch 4

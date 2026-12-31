@@ -33,6 +33,13 @@ case "$1:$2:$5" in
   ls-tree:-z:.claude/settings.json) printf '100644 blob %s\t.claude/settings.json\000' '{TIP}' ;;
   ls-tree:-z:rust/plangraph-cli/Cargo.toml) printf '100644 blob %s\trust/plangraph-cli/Cargo.toml\000' '{CLI_BLOB}' ;;
   ls-tree:-z:deploy/exceptions.toml) ;;
+  show:{TIP}:*)
+    case "$2" in
+      {TIP}:rust/Cargo.toml) printf '[workspace]\nmembers = ["fixture"]\n' ;;
+      {TIP}:rust/fixture/Cargo.toml)
+        printf '[package]\nname = "fixture"\n[package.metadata.plangraph]\nhost-binaries = ["plangraph", "pg-spawnd", "pg-disk-hygiene", "fixture-worker"]\noptional-host-binaries = ["fixture-keeper"]\n' ;;
+      *) exit 2 ;;
+    esac ;;
   cat-file:blob:*)
     case "$3" in
       '{RUST_TREE}') printf '%s' '{MANIFEST}' ;;
@@ -57,7 +64,13 @@ fn verified_release(fixture: &Fixture) -> (Value, Value) {
     }
     fixture_git(home);
     fs::write(state.join("release-install.lock"), "").unwrap();
-    for name in ["plangraph", "pg-spawnd", "fixture-worker", "fixture-hook"] {
+    for name in [
+        "plangraph",
+        "pg-spawnd",
+        "pg-disk-hygiene",
+        "fixture-worker",
+        "fixture-hook",
+    ] {
         write_private_executable(bin.join(name), BINARY);
     }
     let manifest = format!("{:x}", Sha256::digest(MANIFEST.as_bytes()));
@@ -82,7 +95,7 @@ fn verified_release(fixture: &Fixture) -> (Value, Value) {
             "schema": 2, "build_head": TIP, "rust_tree": RUST_TREE,
             "binaries": {
                 "plangraph": artifact, "pg-spawnd": artifact,
-                "fixture-worker": artifact, "fixture-hook": artifact,
+                "pg-disk-hygiene": artifact, "fixture-worker": artifact, "fixture-hook": artifact,
             },
         }),
     )
@@ -91,6 +104,7 @@ fn verified_release(fixture: &Fixture) -> (Value, Value) {
 #[test]
 fn general_setup_accepts_verified_build_host_without_local_cargo() {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     fixture.registry(json!({}));
     write_private_executable(
         fixture.home.path().join("dpkg-query"),
@@ -180,6 +194,46 @@ fn general_apply_refuses_a_verified_receipt_missing_a_controller() {
     check_rows(&rows, "plangraph-host-sync invalid-build-host-release");
     assert!(!fixture.settings.exists());
     assert!(!fixture.settings.with_file_name("rust-build.env").exists());
+}
+
+#[test]
+fn general_apply_requires_cleaner_and_other_marked_release_artifacts() {
+    let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
+    fixture.registry(json!({}));
+    let probe = fixture.record_package_probe();
+    let (config, complete) = verified_release(&fixture);
+    let service = fixture.settings.with_file_name("host-sync.env");
+    let policy = fixture.settings.with_file_name("host-sync.json");
+    let record = fixture
+        .home
+        .path()
+        .join("build-state/release-built-tree.json");
+    fs::write(&service, "").unwrap();
+    fs::write(&policy, config.to_string()).unwrap();
+    let apply = || fixture.cli(&["setup", "apply"]);
+    for missing in ["pg-disk-hygiene", "fixture-worker"] {
+        let mut receipt = complete.clone();
+        receipt["binaries"]
+            .as_object_mut()
+            .unwrap()
+            .remove(missing)
+            .unwrap();
+        fs::write(&record, receipt.to_string()).unwrap();
+        let (code, rows) = result(&mut apply());
+        assert_eq!(code, 2, "{missing}: {rows}");
+        check_rows(&rows, "plangraph-host-sync invalid-build-host-release");
+        assert!(!fixture.settings.exists());
+        assert!(!fixture.settings.with_file_name("rust-build.env").exists());
+        assert!(!probe.exists());
+    }
+
+    fs::write(&record, complete.to_string()).unwrap();
+    let (_, rows) = result(&mut apply());
+    check_rows(&rows, "hand-writer-reaper.env installed");
+    assert!(fixture.settings.is_file());
+    assert!(probe.is_file());
+    assert_eq!(fs::read_to_string(service).unwrap(), "");
 }
 
 #[test]

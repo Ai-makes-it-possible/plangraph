@@ -17,7 +17,7 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
     const READBACK_DONE: &str = "Verified work-place Cargo readback";
     if let Some(home) = std::env::var_os(READBACK) {
         let home = Path::new(&home);
-        let target = home.join("build");
+        let target = home.join("build/plangraph/cargo-target");
         let output = pg_worker_core::rust_build::RustBuild::defaults()
             .env_for_directory(home, None, &Default::default(), |sample| {
                 assert_eq!(sample, target);
@@ -65,14 +65,16 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
 
     fs::create_dir(build).unwrap();
     write_site(build);
+    fixture.native_mount(&fixture.mount);
     let config = settings.parent().unwrap();
     fs::create_dir_all(config).unwrap();
     let other = home.join("operator");
     fs::create_dir(&other).unwrap();
     let plangraph = config.join("plangraph.env");
+    let native = fs::read_to_string(&plangraph).unwrap();
     fs::write(
         &plangraph,
-        format!("PLANGRAPH_CARGO_TARGET_DIR={}\n", other.display()),
+        format!("{native}PLANGRAPH_CARGO_TARGET_DIR={}\n", other.display()),
     )
     .unwrap();
     refused(
@@ -81,7 +83,7 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
     );
     let partial = env::parse(&fs::read_to_string(settings).unwrap()).unwrap();
     assert!(!partial.contains_key("PLANGRAPH_CARGO_TARGET_DIR"));
-    fs::remove_file(&plangraph).unwrap();
+    fs::write(&plangraph, native).unwrap();
     assert_eq!(result(&mut fixture.component("apply")).0, 0);
     let original = fs::read_to_string(settings).unwrap();
     assert_eq!(
@@ -164,6 +166,7 @@ fn operator_checkout_root_forbidden_blocks_additions() {
 #[test]
 fn operator_checkout_root_valid_allows_other_additions() {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     let path = fixture.home.path().join("operator");
     fs::create_dir(&path).unwrap();
     let saved = check_operator_checkout_root(&fixture, &path, "operator-value");
@@ -181,11 +184,18 @@ fn operator_checkout_root_valid_allows_other_additions() {
 #[test]
 fn dry_run_previews_without_writing_and_names_unwired_checkout_setting() {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     let (code, rows) = result(&mut fixture.preview());
     assert_eq!(code, 0, "{rows}");
     check_rows(&rows, "PLANGRAPH_CARGO_TARGET_DIR would-add");
     check_rows(&rows, "PLANGRAPH_HAND_WRITER_ROOT no-placement-reader");
-    assert!(!fixture.home.path().join(".config").exists());
+    assert_eq!(
+        fs::read_dir(fixture.settings.parent().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
+    assert!(!fixture.settings.exists());
 }
 
 /// Apply and preview share the writer's refusal of a redirected settings directory.
@@ -217,6 +227,7 @@ fn preserved_values_use_consumer_path_semantics() {
         ),
     ] {
         let fixture = Fixture::new();
+        fixture.native_mount(&fixture.mount);
         fs::create_dir(fixture.home.path().join("operator")).unwrap();
         fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
         fs::write(&fixture.settings, saved).unwrap();
@@ -271,6 +282,7 @@ fn mounted_build_placement_must_match_site_target() {
 #[test]
 fn checks_release_mounts_without_writer_admission() {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     let state = fixture.home.path().join(".local/state/plangraph");
     use pg_worker_core::disk_pressure::{record, require_capacity, Limits};
     record(&state, 1, [(7, 0)].into(), Limits::new(1, 2, 3).unwrap()).unwrap();
@@ -279,30 +291,22 @@ fn checks_release_mounts_without_writer_admission() {
         std::io::ErrorKind::StorageFull
     );
     let config = fixture.settings.parent().unwrap();
-    let primary = fixture.build.join("plangraph/cargo-target");
-    fs::create_dir_all(&primary).unwrap();
-    fixture.site(&primary, &[]);
     fs::create_dir_all(config).unwrap();
     fs::write(
         config.join("host-sync.env"),
         format!(
             "PLANGRAPH_BUILD_MOUNTS={}\nCARGO_TARGET_DIR={}\nPLANGRAPH_SPAWN_STATE={}\n",
+            fixture.mount.display(),
             fixture.build.display(),
-            primary.display(),
             state.display()
         ),
     )
     .unwrap();
     refused(
-        &mut fixture.preview(),
+        fixture.preview().env_remove("PG_TEST_BUILD_MOUNT"),
         "plangraph-host-sync build-placement-unavailable",
     );
-    let (code, rows) = result(
-        fixture
-            .preview()
-            .env("PG_TEST_BUILD_MOUNT", &fixture.build)
-            .env("PLANGRAPH_SPAWN_STATE", &state),
-    );
+    let (code, rows) = result(fixture.preview().env("PLANGRAPH_SPAWN_STATE", &state));
     assert_eq!(code, 0, "{rows}");
 }
 
@@ -310,6 +314,7 @@ fn checks_release_mounts_without_writer_admission() {
 #[test]
 fn setup_write_prerequisites_apply_only_to_additions() {
     let fixture = Fixture::new();
+    fixture.native_mount(&fixture.mount);
     fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
     let lock = fixture.settings.with_extension("env.plangraph-lock");
     let victim = fixture.home.path().join("untouched");
@@ -334,7 +339,7 @@ fn setup_write_prerequisites_apply_only_to_additions() {
 #[test]
 fn rejects_pool_and_registry_seat_overlap() {
     let mut fixture = Fixture::new();
-    fixture.writers = fixture.build.with_file_name("build-pool");
+    fixture.writers = fixture.build.with_file_name("cargo-target-pool");
     fs::create_dir(&fixture.writers).unwrap();
     fixture.site(&fixture.build, &[]);
     refused(&mut fixture.preview(), "cargo-inside-writer-root");
