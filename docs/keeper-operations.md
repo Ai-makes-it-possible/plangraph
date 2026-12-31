@@ -857,6 +857,10 @@ offline ready, blocked, critical, alerts and digest reads. For local administrat
 `plangraph keeper-policy client --config FILE admin export DIR` and the
 corresponding `admin import` preserve deployed edges in YAML.
 
+The scheduled close leaves an item on an installation watch alone until its newest install
+receipt is `installed` or `no_install`, then closes it with an `install_proof`; an unreadable
+controller holds the last good keys. See [Close on the watch](keeper/merged-close.md#close-on-the-watch).
+
 ## Feeder start budget
 
 `serve-merge-refresh` also serves `/v1/feeder_backoff`, the shared count of
