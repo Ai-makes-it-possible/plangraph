@@ -414,6 +414,32 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read_to_string(&events).unwrap(), "build\ndelegate\n");
     assert_eq!(fs::read_to_string(&updates).unwrap(), input);
+    // A spec publication on a plain topic branch takes the same managed path and the same release.
+    let spec = root.join("docs/specs/lease-release.md");
+    fs::create_dir_all(spec.parent().unwrap()).unwrap();
+    fs::write(&spec, "spec\n").unwrap();
+    assert!(git(&root, &["add", "docs/specs"]).status.success());
+    assert!(git(
+        &root,
+        &["-c", "core.hooksPath=/dev/null", "commit", "-qm", "spec"]
+    )
+    .status
+    .success());
+    let spec_head = String::from_utf8(git(&root, &["rev-parse", "HEAD"]).stdout).unwrap();
+    let spec_input = format!(
+        "HEAD {} refs/heads/topic-spec {}\n",
+        spec_head.trim(),
+        "0".repeat(40)
+    );
+    // The delegate checks the lease before any gate and expects the gates to refuse this commit:
+    // it has no Writer trailer and the base is not the pinned one.
+    let output = run(false, &spec_input, head.trim());
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(&updates).unwrap(), spec_input);
+    assert!(git(&root, &["reset", "-q", "--hard", head.trim()])
+        .status
+        .success());
+    fs::write(&events, "build\ndelegate\n").unwrap();
     let output = run(true, &input, "");
     assert!(!output.status.success(), "{output:?}");
     assert_eq!(

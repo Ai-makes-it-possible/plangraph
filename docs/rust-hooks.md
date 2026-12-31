@@ -85,7 +85,7 @@ The pre-push fixtures supply the Cargo-built `pg-policy` binary, the full hook t
 
 The `git_install` pre-push fixture holds a managed target's exclusive lease and sets
 `PLANGRAPH_CARGO_LEASE_WAIT_SECS=1`, so the hook's refusal of a held lease is seen after one
-second. A caller can only shorten the hook's 30 minute wait.
+second. A caller can only shorten the hook's 30 minute wait. A staging test takes the exclusive lease before the hook runs, which proves the preparation released its build lease.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
