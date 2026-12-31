@@ -590,8 +590,7 @@ once two hourly runs see it.
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl` and the status files kept from aged-out rows in
 `feeder/permitted-starts.txt`. A live feeder writer whose status file is in neither
-is an urgent finding. A start-record row counts only when its status file belongs to its own run,
-and a writer whose reserved report path names a feeder run is a feeder writer. A `pg-feeder.timer` active for ten minutes without a shadow
+is an urgent finding. A start-record row counts only for its own run's status file, and a report path naming a feeder run marks a feeder writer. A `pg-feeder.timer` active for ten minutes without a shadow
 record in the last ten is a warning. A shadow history that cannot be read does
 not show that the unit writes none. An unreadable start record or timer state
 makes the pass incomplete. See the [feeder decision evidence](feeder-decision-evidence.md) for pick-store faults.
