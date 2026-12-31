@@ -38,6 +38,7 @@ mod fleet_projection;
 pub(super) mod friction;
 mod host_fleet_share;
 mod host_load;
+mod host_sync_lag;
 mod install_current;
 mod item_review;
 mod keeper;
@@ -129,6 +130,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     always_failing::ID,
     disk_refusals::ID,
     install_current::ID,
+    host_sync_lag::ID,
     disk_used::ID,
     land_queue::ID,
     ci_waiting::ID,
@@ -205,6 +207,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         "disk.free" | "disk.growth" => disk::evaluate(ctx),
         disk_refusals::ID => disk_refusals::evaluate(ctx),
         install_current::ID => install_current::evaluate(ctx),
+        host_sync_lag::ID => host_sync_lag::evaluate(ctx),
         disk_used::ID => disk_used::evaluate(ctx),
         land_queue::ID => land_queue::evaluate(ctx),
         ci_waiting::ID => ci_waiting::evaluate(ctx),

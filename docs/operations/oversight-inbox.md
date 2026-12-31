@@ -358,6 +358,8 @@ measured on it.
 of this host, or the receipt's Rust source differs from the checkout's
 `origin/main`.
 
+`host-sync.lagging` asks each host every five minutes for its host-sync runs of the last twelve hours. When the last three runs failed, the last good install is older than an hour and main of the remote is another head, it raises one urgent line that names the host, the last good commit and the refusal of the newest run. One failed run, or a success among the last three, stays quiet. The line clears after the next success. A journal, receipt or remote that cannot be read makes the check `blind`, never fine.
+
 `keeper.health` reads the Keeper each minute and alarms on the second read in a
 row that gets no answer.
 

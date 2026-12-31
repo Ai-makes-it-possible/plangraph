@@ -340,6 +340,16 @@ to = ["attended-impl"]
 clear_after = 1
 
 [[check]]
+id = "host-sync.lagging"
+signal = "a host whose last good release install is over an hour old while main is newer and whose last three host-sync runs failed; one urgent line with the last good commit and the last refusal"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "host-sync.lagging:<host>:<subject>"
+to = ["attended-impl"]
+clear_after = 1
+
+[[check]]
 id = "disk.used"
 signal = "the root filesystem above 85% used, with the five largest directories measured on it"
 algorithm = "threshold"

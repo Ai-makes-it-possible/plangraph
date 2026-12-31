@@ -1,0 +1,1 @@
+Raise one urgent oversight finding for a host whose last three host-sync runs failed while its last good install is over an hour old and main is newer; it names the last good commit and the last refusal, clears after the next success and reports an unreadable host as blind.
