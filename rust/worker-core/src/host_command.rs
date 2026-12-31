@@ -305,8 +305,39 @@ pub fn capture_until<T>(
     preserve_group: bool,
     decode: impl FnOnce(Output) -> io::Result<T>,
 ) -> io::Result<T> {
+    capture_until_with(command, window, started, preserve_group, false, decode)
+}
+
+/// Like `capture_until`, and the decoder also gets the first bytes of the command's stderr.
+pub fn capture_until_keeping_stderr<T>(
+    command: &mut Command,
+    window: Option<(Instant, Instant)>,
+    started: &mut bool,
+    preserve_group: bool,
+    decode: impl FnOnce(Output) -> io::Result<T>,
+) -> io::Result<T> {
+    capture_until_with(command, window, started, preserve_group, true, decode)
+}
+
+fn capture_until_with<T>(
+    command: &mut Command,
+    window: Option<(Instant, Instant)>,
+    started: &mut bool,
+    preserve_group: bool,
+    keep_stderr: bool,
+    decode: impl FnOnce(Output) -> io::Result<T>,
+) -> io::Result<T> {
     let mut stdout = tempfile::tempfile()?;
-    command.stdout(stdout.try_clone()?).stderr(Stdio::null());
+    let stderr = if keep_stderr {
+        Some(tempfile::tempfile()?)
+    } else {
+        None
+    };
+    command.stdout(stdout.try_clone()?);
+    match &stderr {
+        Some(file) => command.stderr(file.try_clone()?),
+        None => command.stderr(Stdio::null()),
+    };
     run_bounded(command, None, window, started, preserve_group, |status| {
         let bytes = if preserve_group {
             read_bounded(stdout)?
@@ -318,10 +349,14 @@ pub fn capture_until<T>(
             stdout.take(extent).read_to_end(&mut bytes)?;
             bytes
         };
+        let kept = match stderr {
+            Some(file) => read_output(file, CaptureLimit::Prefix(4096))?,
+            None => Vec::new(),
+        };
         decode(Output {
             status,
             stdout: bytes,
-            stderr: Vec::new(),
+            stderr: kept,
         })
     })
 }

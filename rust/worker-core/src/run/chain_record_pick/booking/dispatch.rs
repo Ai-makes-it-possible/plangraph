@@ -101,6 +101,29 @@ impl Booking {
         }
     }
 
+    /// Take an entered attempt back to armed when its registration failed before any claim
+    /// existed: no admission, no pending claim request and no saved native request.
+    pub fn abort_registration(&self, state: &Path, spawner: &Path) -> Result<(), String> {
+        let (mut current, dispatch) =
+            Self::read_attempt(state, &self.pick().id)?.ok_or("pick_booking_missing")?;
+        if current.run != self.run {
+            return Err("pick booking changed".into());
+        }
+        if dispatch != Some(Dispatch::Entered) {
+            return Ok(());
+        }
+        let directory = run_dir(spawner, &self.run).map_err(|error| error.to_string())?;
+        if !matches!(
+            chain_record::read::<Admission>(spawner, &self.run),
+            Ok(None)
+        ) || !missing(&directory.join("pending-batch-claim.json"))
+            || !missing(&directory.join("native-request.json"))
+        {
+            return Err("pick claim evidence exists; registration stays entered".into());
+        }
+        current.save_dispatch(state, Dispatch::Armed)
+    }
+
     /// Anchor prior booking evidence before authorizing dispatch.
     pub fn mark_history(state: &Path, id: &str) -> Result<(), String> {
         let path = history_path(state, id)?;

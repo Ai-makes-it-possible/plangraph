@@ -3,7 +3,7 @@
 use super::*;
 use crate::feeder::picks::{checks, store};
 use pg_worker_core::{
-    host_command::capture_until,
+    host_command::capture_until_keeping_stderr,
     redact::redact,
     run::{
         chain_record::{self, Admission, Receipt},
@@ -39,15 +39,18 @@ pub(super) fn run(home: &Path, env: &Env, id: &str, paths: &[String]) -> i32 {
         options.started = Some(Instant::now());
         let state = booking::state(home);
         let spawner = places::spawner_state(env, home);
+        // The launch carries the caller's own login; only the claim and budget verbs use the
+        // feeder's claims login.
+        let claims = claim_env(env);
         start(
             home,
             &state,
             &spawner,
             id,
             |pick| reads::manual(home, env, &options, &state, pick),
-            |booked| launch(home, &claim_env(env), &state, booked),
+            |booked| launch(home, env, &state, booked),
             |booked, outcome, reason| {
-                let keeper = adapters::Keeper { env };
+                let keeper = adapters::Keeper { env: &claims };
                 let end = Instant::now() + Duration::from_secs(10);
                 if let Err(error) =
                     pick_start_budget::settle(&keeper, home, &booked.run, (outcome, reason), end)
@@ -107,6 +110,7 @@ fn start(
             previous.archive(state)?;
             if died {
                 given::withdraw(spawner, &previous, given::DIED);
+                take_back(state, &previous);
             }
             Some(previous.sealed)
         }
@@ -184,6 +188,10 @@ fn start(
         let refused = row["status"] == "refused";
         if refused {
             given::withdraw(spawner, &booked, &reason);
+            take_back(state, &booked);
+        } else if row["status"] == "failed" && !given::handoff_acknowledged(spawner, &booked.run) {
+            // The writer failed before the supervisor took it over, so it never ran.
+            given::withdraw(spawner, &booked, &reason);
         }
         settle(
             &booked,
@@ -221,6 +229,18 @@ fn note_unanswered(spawner: &Path, state: &Path, booked: &Booking) {
     }
 }
 
+/// Take the start back in the ledger when the spawner never ran, so it stops counting.
+fn take_back(state: &Path, booked: &Booking) {
+    let row = json!({"event":"withdrawn", "at":chrono::Utc::now().timestamp(),
+        "pick_id":booked.pick().id, "run_id":booked.run, "status_path":booked.status});
+    if let Err(error) = start_record::append(state, row) {
+        eprintln!(
+            "pick {}: cannot take back the start: {error}",
+            booked.pick().id
+        );
+    }
+}
+
 /// Return the ledger row that identifies this attempt independently of its reply.
 fn journal(booked: &Booking, event: &str) -> Value {
     json!({"event":event, "at":chrono::Utc::now().timestamp(),
@@ -247,14 +267,44 @@ fn launch(home: &Path, env: &Env, state: &Path, booked: &Booking) -> Result<Valu
     checks::controls(home, pick)?;
     // Keep the caller alive through the spawner's 180-second admission and rollback window.
     let end = Instant::now() + Duration::from_secs(200);
-    capture_until(
+    let (code, stdout, stderr) = capture_until_keeping_stderr(
         command.stdin(Stdio::null()),
         Some((end, end)),
         &mut false,
         true,
-        |output| serde_json::from_slice(&output.stdout).map_err(std::io::Error::other),
+        |output| Ok((output.status.code(), output.stdout, output.stderr)),
     )
-    .map_err(|_| format!("pick_launch_outcome_unknown: {}", booked.run))
+    .map_err(|_| format!("pick_launch_outcome_unknown: {}", booked.run))?;
+    launch_row(booked, code, &stdout, &stderr)
+}
+
+/// Read the spawner's answer. A refusal exits 2 with its reason on stderr and nothing on stdout;
+/// it never started a run, so it is a refused row and not an unknown outcome.
+fn launch_row(
+    booked: &Booking,
+    code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<Value, String> {
+    if let Ok(row) = serde_json::from_slice(stdout) {
+        return Ok(row);
+    }
+    if code == Some(2) && stdout.iter().all(u8::is_ascii_whitespace) {
+        let text = String::from_utf8_lossy(stderr);
+        let line = text
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("pick_start_refused");
+        let reason: String = redact(line).chars().take(300).collect();
+        return Ok(
+            json!({"run_id":booked.run, "status":"refused", "reason":reason,
+            "writer_status_path":booked.status, "feeder_pick_id":booked.pick().id,
+            "item_keys":booked.pick().card["item_keys"]}),
+        );
+    }
+    Err(format!("pick_launch_outcome_unknown: {}", booked.run))
 }
 
 /// Read the active booking when the placed native registration asks to claim, release or settle.
@@ -276,12 +326,14 @@ pub(in crate::feeder) fn check_owner(env: &Env, args: &[String]) -> Result<(), S
         return Err("pick booking changed".into());
     }
     booked.check_journal(&kept)?;
-    let keeper = adapters::Keeper { env };
+    let claims = claim_env(env);
+    let keeper = adapters::Keeper { env: &claims };
     match phase.as_str() {
         "claim" => {
             checks::owner_check(home, env, &booked, None, end)?;
             Booking::enter_registration(&kept, &booked.card())
         }
+        "abort" => booked.abort_registration(&kept, state),
         "release" => {
             let admission = chain_record::read::<Admission>(state, run)
                 .map_err(|error| error.to_string())?

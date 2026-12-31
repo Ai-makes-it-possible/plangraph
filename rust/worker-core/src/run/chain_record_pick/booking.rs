@@ -296,4 +296,31 @@ mod tests {
         fs::write(dir.join("batch-handoff.json"), b"true").unwrap();
         assert_eq!(booking.released_owner(state).unwrap(), Some(owner));
     }
+
+    /// A registration that failed before any claim existed is retryable; claim evidence holds it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn aborted_registration_frees_the_attempt_only_without_claim_evidence() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let mut booking = booked(state, &[ITEM]);
+        let _native = lock_batch(state, ID).unwrap();
+        journal(state, &booking);
+        booking.save_dispatch(state, Dispatch::Armed).unwrap();
+        Booking::enter_registration(state, &booking.card()).unwrap();
+        let dir = run_dir(state, RUN).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("pending-batch-claim.json"), b"{}").unwrap();
+        assert!(booking
+            .abort_registration(state, state)
+            .unwrap_err()
+            .contains("claim evidence"));
+        let (_, phase) = Booking::read_attempt(state, ID).unwrap().unwrap();
+        assert_eq!(phase, Some(Dispatch::Entered));
+        fs::remove_file(dir.join("pending-batch-claim.json")).unwrap();
+        booking.abort_registration(state, state).unwrap();
+        let (_, phase) = Booking::read_attempt(state, ID).unwrap().unwrap();
+        assert_eq!(phase, Some(Dispatch::Armed));
+        assert_eq!(booking.retry_epoch(state, phase, |_| false), Ok(10));
+    }
 }

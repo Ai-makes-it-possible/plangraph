@@ -230,6 +230,7 @@ fn a_start_that_died_before_registration_frees_its_pick() {
     assert_eq!(freed.common.state, "withdrawn");
     assert_eq!(freed.common.attempt, 2);
     assert!(freed.common.reason.is_some_and(|reason| !reason.is_empty()));
+    assert!(withdrawn_rows(&state).contains(&dead.status.display().to_string()));
     let live = chain_record::read::<Given>(spawner, &next.run)
         .unwrap()
         .unwrap();
@@ -264,6 +265,129 @@ fn a_refused_launch_withdraws_its_pick_receipt() {
         .unwrap();
     assert_eq!(receipt.common.state, "withdrawn");
     assert_eq!(receipt.common.reason.as_deref(), Some("no place"));
+    assert!(withdrawn_rows(&state).contains(&booked.status.display().to_string()));
+}
+
+/// The status files of the starts that the ledger took back.
+fn withdrawn_rows(state: &Path) -> Vec<String> {
+    start_record::records(state)
+        .unwrap()
+        .iter()
+        .filter(|row| row["event"] == "withdrawn")
+        .filter_map(|row| row["status_path"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// A spawner refusal exits 2 with its reason on stderr and no JSON: it is refused, not unknown.
+#[test]
+fn a_spawner_refusal_without_json_settles_as_refused_with_its_reason() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let id = stored_pick(home);
+    let state = booking::state(home);
+    let spawner = state.parent().unwrap();
+    let settled = std::cell::RefCell::new(Vec::new());
+    let refused = start(
+        home,
+        &state,
+        spawner,
+        &id,
+        |_| live(10, "original"),
+        |booked| {
+            launch_row(
+                booked,
+                Some(2),
+                b"",
+                b"traceback line\nSpawnRefused: no place\n",
+            )
+        },
+        |_, outcome, reason| {
+            settled
+                .borrow_mut()
+                .push((outcome.to_owned(), reason.to_owned()));
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refused, "SpawnRefused: no place");
+    assert_eq!(
+        *settled.borrow(),
+        [("capacity".to_owned(), "SpawnRefused: no place".to_owned())]
+    );
+    let (booked, phase) = Booking::read_attempt(&state, &id).unwrap().unwrap();
+    assert!(booked.refused);
+    assert_eq!(phase, Some(booking::Dispatch::Armed));
+    let receipt = chain_record::read::<Given>(spawner, &booked.run)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.common.state, "withdrawn");
+    assert!(withdrawn_rows(&state).contains(&booked.status.display().to_string()));
+}
+
+/// Only an exit 2 with empty stdout is a refusal; any other unreadable answer stays unknown.
+#[test]
+fn an_unreadable_launch_answer_is_refused_only_for_exit_two() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let id = stored_pick(home);
+    let state = booking::state(home);
+    let spawner = state.parent().unwrap();
+    let _ = start(
+        home,
+        &state,
+        spawner,
+        &id,
+        |_| live(10, "original"),
+        |booked| {
+            for (code, stdout) in [(Some(1), &b""[..]), (Some(2), b"garbage"), (None, b"")] {
+                let error = launch_row(booked, code, stdout, b"SpawnRefused: x").unwrap_err();
+                assert!(error.starts_with("pick_launch_outcome_unknown"), "{error}");
+            }
+            let row = launch_row(booked, Some(1), br#"{"status":"running"}"#, b"").unwrap();
+            assert_eq!(row["status"], "running");
+            Err("stop".into())
+        },
+        |_, _, _| (),
+    );
+}
+
+/// A writer that failed before the supervisor took it over never ran, so its receipt is taken back.
+#[test]
+fn a_failure_before_the_supervisor_handoff_withdraws_the_pick_receipt() {
+    for acknowledged in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let id = stored_pick(home);
+        let state = booking::state(home);
+        let spawner = state.parent().unwrap();
+        let _ = start(
+            home,
+            &state,
+            spawner,
+            &id,
+            |_| live(10, "original"),
+            |booked| {
+                if acknowledged {
+                    let dir = run_dir(spawner, &booked.run).unwrap();
+                    fs::create_dir_all(&dir).unwrap();
+                    fs::write(dir.join("batch-handoff.json"), b"true").unwrap();
+                }
+                Ok(
+                    json!({"run_id":booked.run,"status":"failed","ended":chrono::Utc::now().timestamp(),
+                    "exit_code":6,"reason":"handoff aborted","writer_status_path":booked.status,
+                    "feeder_pick_id":id,"item_keys":["demo:ONE"]}),
+                )
+            },
+            |_, _, _| (),
+        );
+        let (booked, _) = Booking::read_attempt(&state, &id).unwrap().unwrap();
+        let receipt = chain_record::read::<Given>(spawner, &booked.run)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            receipt.common.state,
+            if acknowledged { "picked" } else { "withdrawn" }
+        );
+    }
 }
 
 /// Store a sealed trial pick, book before the runner sees it and settle only that receipt.

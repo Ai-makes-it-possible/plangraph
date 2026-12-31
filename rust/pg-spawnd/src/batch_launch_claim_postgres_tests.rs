@@ -26,7 +26,7 @@ mod maintenance;
 
 /// An l1 batch uses its legacy client throughout the lease lifecycle in either Keeper mode.
 #[test]
-fn l1_batch_claim_uses_legacy_body_with_either_keeper_setting() {
+fn l1_batch_claim_uses_legacy_client_with_either_keeper_setting() {
     for enabled in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path();
@@ -35,6 +35,7 @@ fn l1_batch_claim_uses_legacy_body_with_either_keeper_setting() {
         write_keeper_fixtures(&tools);
         item(&tools, "fixture-holder", 7, LEASE);
         fs::write(tools.join("item"), r#"{"work_exists":{"lanes":[]}}"#).unwrap();
+        write_private_executable(tools.join("plangraph"), "#!/bin/sh\nexit 91\n");
         let mut environment = crate::test_python::command();
         configure_client(path, &mut environment);
         environment

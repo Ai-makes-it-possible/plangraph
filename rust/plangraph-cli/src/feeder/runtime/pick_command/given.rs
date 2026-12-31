@@ -75,3 +75,11 @@ pub(super) fn withdraw(spawner: &Path, booked: &Booking, reason: &str) {
         eprintln!("pick receipt for {}: {error}", booked.run);
     }
 }
+
+/// True once the supervisor acknowledged the owner's handoff, so the writer may have run.
+pub(super) fn handoff_acknowledged(spawner: &Path, run: &str) -> bool {
+    pg_worker_core::run::record::run_dir(spawner, run)
+        .ok()
+        .and_then(|directory| fs::read(directory.join("batch-handoff.json")).ok())
+        .is_some_and(|bytes| bytes.trim_ascii() == b"true")
+}

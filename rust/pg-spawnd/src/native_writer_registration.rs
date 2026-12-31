@@ -18,6 +18,8 @@ use std::{
 const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(155);
 // Keep time for Keeper identity, request replay and release after the work cutoff.
 const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
+// Time to hand a failed pick registration back to its booking after the work cutoff.
+const ABORT_WINDOW: Duration = Duration::from_secs(10);
 #[path = "native_writer_registration/pick.rs"]
 mod pick;
 #[cfg(target_os = "linux")]
@@ -186,7 +188,16 @@ fn register_before(
     launch_args.insert("registration_run_id".into(), json!(run));
     launch_args.insert("registration_starter".into(), seed.clone());
     pick::check(state, &seed, "claim", deadline.work)?;
-    let admitted = super::admit_card(state, &launch_args, deadline, admit)?;
+    let admitted = match super::admit_card(state, &launch_args, deadline, admit) {
+        Ok(admitted) => admitted,
+        Err(error) => {
+            // No claim may exist yet: the booked attempt returns to armed so the pick can retry.
+            if let Err(abort) = pick::check(state, &seed, "abort", Instant::now() + ABORT_WINDOW) {
+                eprintln!("pick registration abort: {abort}");
+            }
+            return Err(error);
+        }
+    };
     let card = &admitted["card"];
     let saved = (|| {
         let _lock = crate::state::writer_admission_lock_for(
