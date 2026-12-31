@@ -11,7 +11,11 @@ seek to that bounded tail. Oversized new samples leave history intact.
 Lost sessions require adjacent reachable samples with an increasing OOM counter.
 Terminal runs get a host-specific `oom_kill_delta` when both ends are covered.
 The same observations feed the [placement request](feeder-decision-evidence.md#placement-report).
-Host-sync installs the timer on hosts with the `worker` or `wsl` deployment role.
+Host-sync installs the timer on hosts with the `worker`, `wsl` or `keeper` deployment role.
+On the keeper it reads the workers of its registry, which lists them all, so the feeder and the
+spawner there compare every worker; it writes nothing on them. A worker that does not answer
+gets an outage row and never holds up the others. A worker's reading may carry any alias its
+registry entry lists.
 Its rollout probe uses `pg-fleet-series --version`, which prints the binary name
 and version without reading or writing host state.
 Check that `systemctl --user is-active pg-fleet-series.timer` succeeds and that

@@ -750,9 +750,9 @@ not_deployed = "docs/operations/ci-runners.md: enabled by hand on one build host
 [[unit]]
 name = "pg-fleet-series"
 files = ["pg-fleet-series.service", "pg-fleet-series.timer"]
-hosts = ["worker", "wsl"]
+hosts = ["keeper", "worker", "wsl"]
 env_files = ["plangraph.env"]
-first_run = "systemctl --user is-active pg-fleet-series.timer succeeds and the newest reading in the local host's fleet/<host>.ndjson is reachable and at most 120 seconds old"
+first_run = "systemctl --user is-active pg-fleet-series.timer succeeds and the newest reading of a worker in fleet/<host>.ndjson is reachable and at most 120 seconds old"
 
 [[binary]]
 package = "pg-worker-core"
