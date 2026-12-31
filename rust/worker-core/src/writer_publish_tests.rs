@@ -285,6 +285,8 @@ fn writer_provenance_prepares_origin_relative_to_source() {
                 "alias.build=!f() { ",
                 "test \"$CARGO_TARGET_DIR\" = \"$FIXTURE_EXPECTED\" && ",
                 "test \"$CARGO_BUILD_BUILD_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                // The policy build runs under the target's lease: the exclusive one is refused.
+                "{ test -z \"$FIXTURE_LOCK\" || ! flock -n -x \"$FIXTURE_LOCK\" true; } && ",
                 "printf '%s\\n' \"$FIXTURE_ARTIFACT\"; }; f"
             ),
         ])
@@ -298,10 +300,27 @@ fn writer_provenance_prepares_origin_relative_to_source() {
                 "caller-target".into()
             },
         )
+        .env(
+            "FIXTURE_LOCK",
+            if cfg!(target_os = "linux") {
+                fixture.join("target.plangraph-lock").into_os_string()
+            } else {
+                "".into()
+            },
+        )
         .env("FIXTURE_ARTIFACT", cargo_json.to_string());
     let staged = prepare_publication(&root, &base, cargo).unwrap();
     let record: Record = serde_json::from_slice(&fs::read(staged.record()).unwrap()).unwrap();
-    assert_eq!(staged._lease.is_some(), cfg!(target_os = "linux"));
+    // The staged policy is a private copy: the build lease ends with the build, so the legacy
+    // hook it starts next can take the exclusive lease of the same target.
+    #[cfg(target_os = "linux")]
+    assert!(
+        crate::cargo_cache::try_exclusive_lease(&fixture.join("target"))
+            .unwrap()
+            .is_some(),
+        "the policy build lease is still held by the preparation: {}",
+        crate::disk_runtime::lease_holder(&fixture.join("target"))
+    );
     assert_eq!(
         fs::read(record.executable).unwrap(),
         b"protected policy artifact"

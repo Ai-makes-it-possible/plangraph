@@ -235,7 +235,9 @@ Managed worktrees use `commit-msg --install-managed CHECKOUT`; every
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the
-existing hook. The prepared checkout resolves a relative local origin from the
+existing hook. The policy build holds the host's shared Cargo target lease and releases it once the
+staged policy and its digest exist, so the hook it starts can take the exclusive lease of the same
+target. The prepared checkout resolves a relative local origin from the
 source checkout and keeps Git remote transport addresses unchanged.
 The launcher's identity supplies the managed Writer trailer after Git message
 cleanup and staged validation. Independent commits supply explicit attribution.
