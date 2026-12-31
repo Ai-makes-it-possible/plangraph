@@ -369,5 +369,8 @@ fn a_command_line_path_is_a_process_reference() {
         assert!(rows.blocks(path), "{rows:?}");
     }
     assert!(!rows.blocks(&root.join("other")), "{rows:?}");
-    assert!(!rows.references().any(|path| path.starts_with("/x")), "{rows:?}");
+    assert!(
+        !rows.references().any(|path| path.starts_with("/x")),
+        "{rows:?}"
+    );
 }

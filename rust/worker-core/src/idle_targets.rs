@@ -14,7 +14,8 @@ use std::{
 };
 
 /// Containers of legacy targets, relative to the home directory.
-pub const LEGACY_CONTAINERS: [&str; 3] = [".cache/cargo-target", ".cache/pg-target-warm", "hw-targets"];
+pub const LEGACY_CONTAINERS: [&str; 3] =
+    [".cache/cargo-target", ".cache/pg-target-warm", "hw-targets"];
 /// A target untouched for this long belongs to no build.
 pub const IDLE_AFTER: Duration = Duration::from_secs(24 * 3600);
 

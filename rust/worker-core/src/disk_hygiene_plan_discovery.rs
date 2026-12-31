@@ -359,7 +359,10 @@ impl Layout<'_> {
                     .unwrap_or(&boundary);
                 let mut item = Candidate::new(target, parent.to_path_buf(), age)?;
                 item.maintenance = historical;
-                if (scratch || historical) && !fast_check && configured_boundary.as_ref() != Some(&boundary) {
+                if (scratch || historical)
+                    && !fast_check
+                    && configured_boundary.as_ref() != Some(&boundary)
+                {
                     item.stray_target = true;
                     if let Some(tree) = pushed.get(&item.path) {
                         item.scope = tree.clone();
@@ -433,12 +436,9 @@ impl Layout<'_> {
             sample,
         );
         let limits = crate::disk_pressure::Limits::configured();
-        for item in found
-            .iter_mut()
-            .filter(|item| {
-                item.stray_target || (item.hand_writer && item.hand_writer_original.is_none())
-            })
-        {
+        for item in found.iter_mut().filter(|item| {
+            item.stray_target || (item.hand_writer && item.hand_writer_original.is_none())
+        }) {
             let Some(device) = report.devices.get(&item.identity.0) else {
                 continue;
             };

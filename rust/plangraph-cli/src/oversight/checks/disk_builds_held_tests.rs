@@ -28,7 +28,10 @@ fn observe(record: Option<Value>, now: i64) -> Observation {
 }
 
 fn stopped(last_at: i64, since: &[(&str, i64)]) -> Value {
-    let since: serde_json::Map<_, _> = since.iter().map(|(id, at)| (id.to_string(), json!(at))).collect();
+    let since: serde_json::Map<_, _> = since
+        .iter()
+        .map(|(id, at)| (id.to_string(), json!(at)))
+        .collect();
     json!({"devices": {}, "stopped_builds": {"boot": "b", "last_at": last_at, "since": since,
         "alerted": false, "pending": []}})
 }
@@ -44,8 +47,15 @@ fn builds_stopped_for_more_than_ten_minutes_raise_one_urgent_alert() {
 
 #[test]
 fn a_short_hold_no_hold_a_stale_record_and_no_record_raise_nothing() {
-    assert!(observe(Some(stopped(2000, &[("a", 1400)])), 2010).signals.is_empty(), "600 s is not more");
+    assert!(
+        observe(Some(stopped(2000, &[("a", 1400)])), 2010)
+            .signals
+            .is_empty(),
+        "600 s is not more"
+    );
     assert!(observe(Some(stopped(2000, &[])), 2010).signals.is_empty());
-    assert!(observe(Some(stopped(1000, &[("a", 0)])), 2010).signals.is_empty());
+    assert!(observe(Some(stopped(1000, &[("a", 0)])), 2010)
+        .signals
+        .is_empty());
     assert!(observe(None, 2010).signals.is_empty());
 }

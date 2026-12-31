@@ -6,7 +6,12 @@ use std::fs;
 const DAY: u64 = 24 * 60;
 
 /// One pass with `--apply` on a drive far above its cleanup floor.
-fn pass(state: &Path, repo: &Path, writers: &[PathBuf], references: &serde_json::Value) -> HygieneReport {
+fn pass(
+    state: &Path,
+    repo: &Path,
+    writers: &[PathBuf],
+    references: &serde_json::Value,
+) -> HygieneReport {
     let pins = state.join("pins.json");
     fs::write(&pins, "[]").unwrap();
     let args = [
@@ -106,7 +111,10 @@ fn an_idle_clone_target_goes_above_the_floor_oldest_first_and_nothing_in_use_doe
         assert!(kept.exists(), "{kept:?}: {report:?}");
     }
     // The clone, its sources and commits stay, and the link to it is no second clone.
-    assert_eq!(fs::read_to_string(newest.join("source")).unwrap(), "in progress");
+    assert_eq!(
+        fs::read_to_string(newest.join("source")).unwrap(),
+        "in progress"
+    );
     assert!(newest.join(".git").is_dir());
     assert!(writers.join("link-to-newest").is_symlink());
     let removed: Vec<_> = report
@@ -117,5 +125,8 @@ fn an_idle_clone_target_goes_above_the_floor_oldest_first_and_nothing_in_use_doe
         .collect();
     assert_eq!(removed.len(), 2, "{report:?}");
     assert!(removed[0].contains("newest-idle") && removed[1].contains("middle-idle"));
-    assert!(removed.iter().all(|row| row.contains(" bytes=")), "{removed:?}");
+    assert!(
+        removed.iter().all(|row| row.contains(" bytes=")),
+        "{removed:?}"
+    );
 }
