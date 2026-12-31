@@ -305,3 +305,5 @@ exits separately.
 The same pidfd signalling ends a session that the caller itself started: the
 agent inventory's measurement sends KILL to every process of its own session,
 in whatever process group of it, before the inventory is printed.
+
+A build pressure hold on one drive refuses only a build that places its build folder, temporary folder or checkout on that drive; placement skips a held drive while another has room, and an unreadable record or an unknown drive refuses as before (see [spawner disk admission](spawner-disk-admission.md)).
