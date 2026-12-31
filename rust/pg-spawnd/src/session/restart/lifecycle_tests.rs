@@ -166,6 +166,7 @@ fn ctx(dir: &Path) -> Ctx {
         confirm_s: 30.0,
         step_s: 5.0,
         host: "box".into(),
+        ready_config: None,
     }
 }
 
@@ -968,3 +969,4 @@ fn required_live_session_alerts_once_at_31_minutes_with_pending_tool() {
 }
 
 mod more;
+mod peer_scan;

@@ -425,7 +425,7 @@ See [Fleet series history](fleet-series.md) for sampler deployment and retained 
 ### Package host readiness
 
 Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
-candidate. The registry's `self` entry sets the recorded host. The default
+candidate. The registry's `self` entry sets the recorded host. See the optional [credential isolation probe](host-readiness-credential-probe.md). The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
 temporary directory. After startup succeeds, it commits in both a linked Git

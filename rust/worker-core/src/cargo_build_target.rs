@@ -481,11 +481,20 @@ pub(crate) fn verify(
     {
         return Err("work mount is not a separate filesystem".into());
     }
-    if writable && !probe.writable(mount, true) {
+    if writable && !probe.writable(mount, true) && !own_folder_writable(mount, device, probe) {
         return Err("work mount is not writable".into());
     }
     validate_build_layout(&mount.join(PRIMARY), points, probe, device, writable)?;
     Ok((device, inode))
+}
+
+/// The top of a mount may belong to another account while our own `plangraph` folder in it
+/// is writable and on the same filesystem; that folder is all the build placement uses.
+fn own_folder_writable(mount: &Path, device: u64, probe: &impl MountProbe) -> bool {
+    let folder = mount.join("plangraph");
+    fs::symlink_metadata(&folder).is_ok_and(|meta| meta.is_dir())
+        && probe.identity(&folder).is_ok_and(|(dev, _)| dev == device)
+        && probe.writable(&folder, true)
 }
 
 /// Validate mounted Cargo directories, including the destination of relocated pool entries.

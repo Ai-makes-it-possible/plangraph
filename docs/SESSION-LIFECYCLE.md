@@ -279,8 +279,19 @@ For a session of this computer the pass:
 
 A recycle waits when the role is recorded on an unknown computer, or when a session of the role
 that is not older (higher counter, else later start, or named by the launch record) may live
-elsewhere. Any other live session of the role on this computer, older or newer, holds the
-successor back. A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
+elsewhere. Any other live local peer holds a watchdog successor back. Direct `ready` can leave
+an older local peer running after over 30 minutes of transcript inactivity and verified absence
+of attendance. At the final check the launcher looks for new transcript copies and changed
+job links. When a peer vanishes or changes processes, the original process must have exited.
+A replacement also needs a verified process identity and a start time before the ready marker.
+If a known successor fails to answer in time, the launcher can retry once. It must first stop
+the recorded job, verify that its process exited and no replacement is running, and repeat
+the admission checks. If any of those checks fails, the launcher keeps the outgoing session.
+Both launch records protect their live owners, including legacy records that
+store only a session name. Before each Claude start, the launcher uses private copies of the
+verified pair, checks peers again and publishes the restart prompt. It reports idle peers once a
+new successor is proven. A handoff is tried three times an hour, then one alert asks for a
+relaunch by hand.
 
 The pass decides only about sessions of this computer, so each computer needs its own pass. It
 does not check stalled flows or writers or forward messages, and `watch-stalled` stays a
@@ -332,13 +343,24 @@ act so that doing it twice is harmless. The card's time is the earlier of the ti
 the file's time; without a card every message is listed. A message from before the card is listed
 when no turn took it: it did not reach the input of a turn that began an answer afterwards.
 
-The predecessor is the newest numbered session of the role in the launch records that is older than
-the one asking. While it still runs on this computer (the successor step stops it once the successor
+For a ready handover, run the digest command in the startup prompt. It binds
+the outgoing session, its verified card and the launcher's transcript root
+even when the daemon has a different environment. If the digest shows a
+preview, send a brief startup response. Repeat the command until it confirms
+exit. After a delayed or manual exit the digest checks the captured process
+identity, roster and daemon mapping. Act on orders only after the reread
+includes messages that arrived while the outgoing session was still running.
+
+The launch record keeps `predecessor_session_id` and
+the matching card together, including when the same numbered writer resumes. A later
+handover cannot move the cutoff for the earlier successor.
+Without that ID, the digest starts with the newest numbered session of the role older
+than the one asking. While that session still runs on this computer (the successor step stops it once the successor
 has answered), the digest waits up to 30 seconds so that what reaches it until then is read, and
 says so when it did not stop. It does not wait when the asking session is not yet in the launch
 records, or the session list or daemon roster cannot be read; run the digest again in that case.
-When the predecessor never answered (a start that was given up), the session before it is read too,
-up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages. The
+When using session numbers, the digest looks back through up to five predecessors if
+the more recent ones never answered. Transcripts are only read. The `enqueue` rows of the transcript are the messages. The
 part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
 there are and in which file. When there is no predecessor, or its transcript is not on this
 computer, a note says so.

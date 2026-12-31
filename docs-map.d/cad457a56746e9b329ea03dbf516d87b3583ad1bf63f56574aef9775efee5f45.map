@@ -1,0 +1,1 @@
+rust/worker-core/tests/support/readiness_probe_fixture.rs -> docs/host-readiness-credential-probe.md

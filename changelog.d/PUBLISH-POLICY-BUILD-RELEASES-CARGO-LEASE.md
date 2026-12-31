@@ -1,0 +1,1 @@
+- **A managed push no longer blocks itself on the Cargo target lease**: the pre-push shim releases its shared lease of the host's Cargo target once the protected policy is staged, so the legacy hook it starts takes the exclusive lease instead of failing with "cargo lease unavailable: target busy" (docs/rust-hooks.md).
