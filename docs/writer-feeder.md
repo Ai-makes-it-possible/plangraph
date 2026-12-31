@@ -75,15 +75,21 @@ A tick without a selection withdraws the waiting pick and exposes its
 `trial_reason` on the tick and on readback.
 
 The shared booking validator binds a sealed singleton card to its exact run
-and report path and requires one matching start journal entry. The validator
-is preparatory work for hand-start dispatch.
+and report path and requires one matching start journal entry; a later
+withdrawn row for the same report path takes that start back. The card and
+brief handed to the spawner name the attempt's own report path. A pick is
+sealed only for a single-item proposal, with the reason
+`no-related-ready-item`; a proposal of several items is held with
+`pick_roster_not_single`, because a pick of one of its items would be refused
+by batch admission while the others are ready.
 
 The feeder takes its own lock before the native explicit-batch lock and drops
 the batch lock before spawning. Registration reauthorizes under that batch
 lock before recording native entry. An armed attempt can be replaced under
 the lock when there is no dispatch or claim evidence, and its original
 booking is archived. Native entry with uncertain evidence holds the attempt.
-Replay of a running owner requires the supervisor handoff acknowledgement.
+Replay of a running owner requires the supervisor handoff acknowledgement;
+that check (`released_owner`) is prepared and not wired into a caller yet.
 
 ## Activity boundaries
 

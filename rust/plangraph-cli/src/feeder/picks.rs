@@ -108,6 +108,8 @@ impl Draft<'_> {
         card["item_keys"] = json!([self.item.key]);
         card["batch_id"] = json!(id);
         card["base_ref"] = json!("refs/heads/main");
+        // Batch admission re-reads the Keeper and refuses the pick if a related item is ready.
+        card["batch_reason"] = json!("no-related-ready-item");
         card["batch_steps"] = json!({
             "base":self.spec.commit, "batch_key":id, "repo":self.repository.path,
             "origin":self.addresses.fetch[0], "origin_urls":self.addresses,
@@ -159,6 +161,14 @@ fn first_pick<'a>(tick: &Tick<'a>, decision: &'a Value) -> Result<Draft<'a>, &'s
     for proposal in decision["would_start"].as_array().into_iter().flatten() {
         if work_deadline().is_some_and(|end| Instant::now() >= end) {
             return Err("tick_budget");
+        }
+        // A related set goes out whole; a pick of its seed alone would never pass batch admission.
+        if proposal["item_keys"]
+            .as_array()
+            .is_some_and(|keys| keys.len() != 1)
+        {
+            first_hold.get_or_insert("pick_roster_not_single");
+            continue;
         }
         match select(tick, proposal, &proposal["item_key"], &decision["host"]) {
             Ok(draft) => return Ok(draft),

@@ -102,20 +102,8 @@ fn trial_stores_and_shows_the_pinned_pick() {
         "--once --dry-run --record-shadow --live-facts"
     );
     let feeder = trial_feeder();
-    for file in ["ready.json", "snapshot.json"] {
-        let mut inventory: Value =
-            serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
-        inventory["items"].as_array_mut().unwrap().push(json!({
-            "key":"plangraph:AAA-2","state":"open","priority":10,"review_tier":"high"
-        }));
-        feeder.write(file, inventory.to_string());
-    }
     let tick = response(&mut trial(&feeder));
     assert_eq!(tick["decision"], "would_spawn", "{tick}");
-    assert_eq!(
-        tick["would_start"][0]["item_keys"],
-        json!(["plangraph:AAA-1", "plangraph:AAA-2"])
-    );
     assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
     let stored: Value =
         serde_json::from_slice(&fs::read(feeder.at(STATE).join("waiting-pick")).unwrap()).unwrap();
@@ -136,8 +124,9 @@ fn trial_stores_and_shows_the_pinned_pick() {
     let card = &pick["card"];
     assert_eq!(card["run_kind"], "native-codex");
     assert_eq!(card["writer_cap"], 1);
-    assert_eq!(tick["would_start"][0]["card"]["effort"], "high");
     assert_eq!(card["effort"], "medium");
+    assert_eq!(card["item_keys"], json!(["plangraph:AAA-1"]));
+    assert_eq!(card["batch_reason"], "no-related-ready-item");
     assert_eq!(card["files"], json!(["src/one.rs"]));
     assert_eq!(
         card["batch_steps"],
@@ -168,6 +157,42 @@ fn trial_stores_and_shows_the_pinned_pick() {
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
     assert!(!feeder.at(STATE).join("starts.jsonl").exists());
+}
+
+/// A related set goes out whole: a multi-item proposal is held, and neither its seed nor a later
+/// eligible member of it is sealed alone, whether or not the seed itself is usable.
+#[test]
+fn a_multi_item_proposal_is_held_and_never_sealed_as_one_of_its_items() {
+    for lead_card_present in [true, false] {
+        let feeder = trial_feeder();
+        for file in ["ready.json", "snapshot.json"] {
+            let mut inventory: Value =
+                serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
+            inventory["items"].as_array_mut().unwrap().push(json!({
+                "key":"plangraph:AAA-2","state":"open","priority":10,"review_tier":"high"
+            }));
+            feeder.write(file, inventory.to_string());
+        }
+        feeder.write(
+            "show-plangraph%3AAAA-2",
+            r#"{"key":"plangraph:AAA-2","risk_tags":[]}"#,
+        );
+        if !lead_card_present {
+            fs::remove_file(feeder.at("show-plangraph%3AAAA-1")).unwrap();
+        }
+        let tick = response(&mut trial(&feeder));
+        assert_eq!(
+            tick["would_start"][0]["item_keys"],
+            json!(["plangraph:AAA-1", "plangraph:AAA-2"]),
+            "{tick}"
+        );
+        assert!(tick["waiting_pick"].is_null(), "{tick}");
+        assert_eq!(tick["trial_reason"], "pick_roster_not_single", "{tick}");
+        // The store records the hold, never a pick.
+        let stored = fs::read(feeder.at(STATE).join("waiting-pick")).unwrap_or_default();
+        let stored: Value = serde_json::from_slice(&stored).unwrap_or(Value::Null);
+        assert!(stored["pick"].is_null(), "{stored}");
+    }
 }
 
 /// Readback refuses to show a valid-looking selection with a changed sealed field.
@@ -339,6 +364,23 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
         (
             "remote.origin.pushurl",
             "sample@example.invalid:demo/project",
+        ),
+        // The parsed username catches what the authority text does not show.
+        (
+            "remote.origin.url",
+            "https:////sample@example.invalid/demo/project",
+        ),
+        (
+            "remote.origin.pushurl",
+            "https:////sample@example.invalid/demo/project",
+        ),
+        (
+            "remote.origin.url",
+            "https://example.invalid/demo/project?token=sample",
+        ),
+        (
+            "remote.origin.url",
+            "https://example.invalid/demo/project#sample",
         ),
     ] {
         let feeder = trial_feeder();

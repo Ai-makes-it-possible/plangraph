@@ -68,16 +68,22 @@ impl Booking {
     /// Verify that the exact booking is present in the feeder's start journal.
     pub fn check_journal(&self, state: &Path) -> Result<(), String> {
         let bytes = read_bytes(&state.join("starts.jsonl")).map_err(|_| "pick_start_unbooked")?;
-        let starts = bytes
+        let mut booked = 0usize;
+        for row in bytes
             .split(|byte| *byte == b'\n')
             .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-            .filter(|row| {
-                row["event"] == "start"
-                    && row["run_id"] == self.run
-                    && row["pick_id"] == self.pick().id
-                    && row["status_path"] == json!(self.status)
-            });
-        if starts.count() != 1 {
+            .filter(|row| row["status_path"] == json!(self.status))
+        {
+            match row["event"].as_str() {
+                Some("start") if row["run_id"] == self.run && row["pick_id"] == self.pick().id => {
+                    booked += 1;
+                }
+                // A later withdrawn row takes the start back.
+                Some("withdrawn") => booked = booked.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if booked != 1 {
             return Err("pick_start_unbooked".into());
         }
         Ok(())
@@ -87,7 +93,19 @@ impl Booking {
     pub fn card(&self) -> Value {
         let mut card = self.pick().card.clone();
         card["feeder_pick_run"] = json!(self.run);
+        // The writer reports to the attempt's own report path, which the owner result must name.
+        card["writer_status_path"] = json!(self.status);
+        card["review_dir"] = json!(self.status.parent());
         card
+    }
+
+    /// The sealed brief with the report path of this attempt in place of the selection's.
+    pub fn brief(&self) -> String {
+        let pick = self.pick();
+        match pick.card["writer_status_path"].as_str() {
+            Some(sealed) => pick.brief.replace(sealed, &self.status.to_string_lossy()),
+            None => pick.brief.clone(),
+        }
     }
 
     /// Match an owner result to this attempt, report directory and selected roster.
@@ -227,6 +245,58 @@ mod tests {
         let multiple = booked(state, &[ITEM, "demo:TWO"]);
         fs::write(&path, serde_json::to_vec(&multiple).unwrap()).unwrap();
         assert!(Booking::authorize(state, &multiple.card()).is_err());
+    }
+
+    /// A start the feeder took back no longer authorizes the booking it belonged to.
+    #[test]
+    fn a_withdrawn_start_no_longer_authorizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let booking = booked(state, &[ITEM]);
+        let card = booking.card();
+        fs::write(
+            Booking::path(state, ID).unwrap(),
+            serde_json::to_vec(&booking).unwrap(),
+        )
+        .unwrap();
+        let start = json!({"event":"start","pick_id":ID,"run_id":RUN,"status_path":booking.status});
+        let withdrawn = json!({"event":"withdrawn","status_path":booking.status});
+        fs::write(
+            state.join("starts.jsonl"),
+            format!("{start}\n{withdrawn}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            Booking::authorize(state, &card).err().as_deref(),
+            Some("pick_start_unbooked")
+        );
+        fs::write(
+            state.join("starts.jsonl"),
+            format!("{start}\n{withdrawn}\n{start}\n"),
+        )
+        .unwrap();
+        assert!(Booking::authorize(state, &card).unwrap().is_some());
+    }
+
+    /// The card and brief handed to the spawner name the attempt's own report path, which is
+    /// the path the owner's result must carry to match the booking.
+    #[test]
+    fn card_and_brief_name_the_report_path_of_the_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut booking = booked(dir.path(), &[ITEM]);
+        let sealed = "/reviews/status-run-pick/status.txt";
+        let pick = booking.sealed.pick.as_mut().unwrap();
+        pick.card["writer_status_path"] = json!(sealed);
+        pick.card["review_dir"] = json!("/reviews/status-run-pick");
+        pick.brief = format!("report to {sealed} when done");
+        let card = booking.card();
+        assert_eq!(card["writer_status_path"], json!(booking.status));
+        assert_eq!(card["review_dir"], json!(booking.status.parent()));
+        assert!(!booking.brief().contains(sealed));
+        assert!(booking.brief().contains(&*booking.status.to_string_lossy()));
+        let owner = json!({"run_id":RUN,"writer_status_path":card["writer_status_path"],
+            "feeder_pick_id":ID,"item_keys":[ITEM]});
+        assert!(booking.matches(&owner));
     }
 
     /// Put the exact dispatch identity in the start journal before native entry.

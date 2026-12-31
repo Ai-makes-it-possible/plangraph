@@ -241,7 +241,7 @@ fn launch(home: &Path, env: &Env, state: &Path, booked: &Booking) -> Result<Valu
         Path::new(repo),
         dir.path(),
         &booked.card(),
-        &pick.brief,
+        &booked.brief(),
     )
     .map_err(|error| redact(&error.to_string()))?;
     checks::controls(home, pick)?;
