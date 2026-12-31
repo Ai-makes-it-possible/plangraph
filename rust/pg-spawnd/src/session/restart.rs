@@ -6,12 +6,15 @@ pub mod lifecycle;
 mod lifecycle_tests;
 mod newer;
 mod prompt;
+pub(super) mod ready;
 pub mod retire;
 #[cfg(target_os = "linux")]
 mod revive;
 pub mod shutdown;
 mod stalled;
 pub mod successor;
+
+pub(super) use card::ready_locator;
 
 use super::{
     paths::{io_text, Paths},
@@ -28,6 +31,7 @@ pub(super) struct Restart {
     pub card: PathBuf,
     pub handoff: PathBuf,
     pub prompt: String,
+    pub ready: Option<(ready::Guard, String)>,
 }
 
 pub(super) fn prepare(
@@ -66,13 +70,14 @@ pub(super) fn prepare(
     for warning in &warnings {
         eprintln!("fleet-launch: warning: prompt text is outdated and ignored: {warning}");
     }
+    let directive = if let Some(guard) = &card.ready {
+        ready::digest::directive(&args.role, guard.predecessor(), &card.handoff, &card.path)?
+    } else {
+        prompt::directive(&args.role, &card.handoff)
+    };
     let mut prompt = format!(
         "{}\nModel: {}\nEffort: {}\nCaps: handoff {}, hard {}.\n",
-        prompt::directive(&args.role, &card.handoff),
-        args.model,
-        args.effort,
-        caps.handoff,
-        caps.hard
+        directive, args.model, args.effort, caps.handoff, caps.hard
     );
     let body = prompt::body(&supplied);
     if !warnings.is_empty() {
@@ -86,6 +91,7 @@ pub(super) fn prepare(
         card: card.path,
         handoff: card.handoff,
         prompt,
+        ready: card.ready.map(|guard| (guard, supplied)),
     }))
 }
 

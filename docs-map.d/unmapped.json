@@ -210,7 +210,6 @@
   "rust/pg-spawnd/src/native_writer.rs",
   "rust/pg-spawnd/src/native_writer_base.rs",
   "rust/pg-spawnd/src/native_writer_base_tests.rs",
-  "rust/pg-spawnd/src/native_writer_commands.rs",
   "rust/pg-spawnd/src/native_writer_context.rs",
   "rust/pg-spawnd/src/native_writer_context_tests.rs",
   "rust/pg-spawnd/src/native_writer_deferral_tests.rs",

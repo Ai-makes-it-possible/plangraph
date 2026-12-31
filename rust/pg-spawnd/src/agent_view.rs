@@ -6,7 +6,7 @@ use super::agent_view_projection::{complete, mark_stale, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 #[cfg(test)]
 use inventory::Inventory;
-use pg_worker_core::resource_history::{self, Frame};
+use pg_worker_core::resource_history::{self, harness, Frame};
 use pg_worker_core::settings_receipt::{self, Receipt, FIELD, REGISTRY, SSH_OPTION};
 use pg_worker_core::{host_projection::config_dir, hosts::HostRegistry, lockfile};
 use serde_json::{json, Value};
@@ -66,8 +66,7 @@ pub(super) fn stamp(seconds: f64) -> Result<String, String> {
 /// Publication step: the stored inventory is projected and masked again with the *current*
 /// private-word list and the secret redactor, so an older file never bypasses either.
 fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String> {
-    let stored =
-        read(&home.join(".local/state/plangraph/agents-view.json")).map_err(|e| e.to_string())?;
+    let stored = read(&home.join(harness::INVENTORY)).map_err(|e| e.to_string())?;
     if !stored["hosts"].is_array() {
         return Err("stored inventory has no hosts array".into());
     }
@@ -149,14 +148,10 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let me = Computer::read(&config, host, remote_registry);
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state, private || writing);
+    let sessions = super::agent_view_harness::start(&home, now as i64);
     let running = super::agent_view_processes::running(&home);
-    let mut hosts = vec![inventory::local(
-        &home,
-        &state,
-        &me.name,
-        now,
-        Some(running),
-    )];
+    let (own, roles) = inventory::collect(&home, &state, &me.name, now, Some(running));
+    let mut hosts = vec![own];
     let listed = std::thread::scope(|scope| {
         // Only a run that lists the configured hosts reads the configuration, once.
         let others = scope.spawn(|| {
@@ -166,6 +161,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                 writing.then(|| local_run_hosts(&config, &me))
             }
         });
+        hosts[0][harness::SOURCE] = json!(sessions(roles));
         let (numbers, drive, late) = measurement.finish();
         super::agent_view_resources::enter(&mut hosts[0], numbers, drive, late);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
@@ -180,7 +176,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         entry["collected_at"] = json!(started);
     }
     let words = scrub_words(&home);
-    let stored = home.join(".local/state/plangraph/agents-view.json");
+    let stored = home.join(harness::INVENTORY);
     let mut data = json!({"generated_at":started,"hosts":hosts});
     let received = chrono::Utc::now().timestamp();
     let current: Vec<_> = data["hosts"]
@@ -196,6 +192,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         })
         .collect();
     super::agent_view_projection::mask_words(&mut data, &words);
+    let local_page = data["hosts"][0][harness::SOURCE].clone();
     let frame = writing.then(|| Frame::capture(now as i64, &data));
     // All collectors coordinate on the sibling lock, which survives atomic replacement.
     let lock = if writing {
@@ -209,6 +206,15 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     };
     let previous = read(&stored).unwrap_or_default();
     let broken_config = keep_hosts(&mut data, &previous, missing, &me);
+    if writing {
+        let hosts = data["hosts"].as_array().expect("collected hosts");
+        if let Err(error) = harness::Inbox::record(&home.join(harness::INBOX), hosts, now as i64) {
+            eprintln!(
+                "agents-view: harness inbox could not be recorded ({})",
+                error.kind()
+            );
+        }
+    }
     if broken_config || !local {
         carry(&mut data, &previous);
     }
@@ -216,6 +222,9 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     mark_stale(&mut data, now);
     // Whatever is derived from a row or a host is derived first; the mask comes last.
     let mut projected = project_view(&data);
+    if !local_page.is_null() && private {
+        projected["hosts"][0][harness::SOURCE] = local_page;
+    }
     super::agent_view_projection::mask_words(&mut projected, &words);
     complete(&mut projected);
     if let Some(registry) = (private || writing)

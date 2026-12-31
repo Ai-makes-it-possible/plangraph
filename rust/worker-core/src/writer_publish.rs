@@ -103,6 +103,17 @@ pub const MANIFEST: &str = "rust/pg-policy/Cargo.toml";
 
 /// Build and stage the Cargo-reported executable before invoking the policy wrapper.
 fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, String> {
+    build_bin(cargo, cwd, MANIFEST, "pg-policy", "head-gate-policy-")
+}
+
+/// Build one binary of a manifest and stage a private copy of the executable Cargo reports.
+fn build_bin(
+    cargo: &mut Command,
+    cwd: &Path,
+    manifest: &str,
+    bin: &str,
+    prefix: &str,
+) -> Result<tempfile::TempPath, String> {
     crate::rust_build::configure_policy_probe(cargo);
     let output = crate::host_command::capture(
         cargo.current_dir(cwd).args([
@@ -110,14 +121,14 @@ fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, S
             "--quiet",
             "--locked",
             "--manifest-path",
-            MANIFEST,
+            manifest,
             "--bin",
-            "pg-policy",
+            bin,
             "--message-format=json",
         ]),
         Duration::from_secs(540),
     )
-    .map_err(|e| format!("build pg-policy: {e}"))?;
+    .map_err(|e| format!("build {bin}: {e}"))?;
     let messages = || {
         output
             .stdout
@@ -130,7 +141,7 @@ fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, S
             .filter_map(|row| row["message"]["rendered"].as_str().map(str::to_owned))
             .collect();
         return Err(format!(
-            "build pg-policy ({}):\n{diagnostics}{}",
+            "build {bin} ({}):\n{diagnostics}{}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
@@ -138,25 +149,25 @@ fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, S
     let executable = messages()
         .find(|row| {
             row["reason"] == "compiler-artifact"
-                && row["target"]["name"] == "pg-policy"
+                && row["target"]["name"] == bin
                 && row["target"]["kind"]
                     .as_array()
                     .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
                 && row["executable"].is_string()
         })
-        .ok_or("Cargo did not report the pg-policy executable")?;
+        .ok_or_else(|| format!("Cargo did not report the {bin} executable"))?;
     let source = Path::new(
         executable["executable"]
             .as_str()
             .expect("checked executable"),
     );
     let staged = tempfile::Builder::new()
-        .prefix("head-gate-policy-")
+        .prefix(prefix)
         .suffix(std::env::consts::EXE_SUFFIX)
         .tempfile()
-        .map_err(|e| format!("stage pg-policy: {e}"))?
+        .map_err(|e| format!("stage {bin}: {e}"))?
         .into_temp_path();
-    fs::copy(source, &staged).map_err(|e| format!("stage pg-policy: {e}"))?;
+    fs::copy(source, &staged).map_err(|e| format!("stage {bin}: {e}"))?;
     Ok(staged)
 }
 

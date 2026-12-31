@@ -19,6 +19,9 @@ Admission requires an item named in the launch card or brief. The spawning proce
 `PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a
 primary item, the first admitted key supplies it for run records.
 
+See [ordinary native receiver startup](spawner/PLACEMENT-RECEIVER-CAPACITY-GRANT-RETURN.md)
+for replay handling and corrected standalone build pins.
+
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
 host profile. The presence of `placement`, including an empty object, identifies a placement probe.
 It fixes local hardware at one writer place and supplies a
