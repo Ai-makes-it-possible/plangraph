@@ -272,8 +272,8 @@ impl Files {
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
                 if let Some(intent) = intent {
-                    let kept = fs::read(&vote_pending)
-                        .is_ok_and(|bytes| bytes.trim_ascii() != b"null");
+                    let kept =
+                        fs::read(&vote_pending).is_ok_and(|bytes| bytes.trim_ascii() != b"null");
                     settle_intent(&sink.intent_path, &intent, runner.steps(), kept)?;
                 }
                 runner

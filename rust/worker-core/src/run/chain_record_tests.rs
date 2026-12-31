@@ -213,7 +213,10 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
 #[test]
 fn old_and_compact_votes_of_one_identity_count_once() {
     let state = tempfile::tempdir().unwrap();
-    let roster = vec![Item { key: "fixture:ONE".into(), revision: "1".into() }];
+    let roster = vec![Item {
+        key: "fixture:ONE".into(),
+        revision: "1".into(),
+    }];
     let mut compact = compact_vote();
     compact.detail.summary.as_mut().unwrap().items_sha256 = VoteSummary::items_digest(&roster);
     let mut old = compact.clone();
@@ -226,14 +229,20 @@ fn old_and_compact_votes_of_one_identity_count_once() {
     // The compact form of the same vote is the next attempt of the same record.
     compact.common.attempt = 2;
     write(state.path(), &compact).unwrap();
-    assert_eq!(read::<Vote>(state.path(), &run).unwrap(), Some(compact.clone()));
+    assert_eq!(
+        read::<Vote>(state.path(), &run).unwrap(),
+        Some(compact.clone())
+    );
     // An old-form retry after that is a further attempt, never a second record.
     old.common.attempt = 3;
     write(state.path(), &old).unwrap();
     assert_eq!(read::<Vote>(state.path(), &run).unwrap(), Some(old.clone()));
     // A different roster is a different identity in either form.
     old.common.attempt = 4;
-    old.common.items = vec![Item { key: "fixture:TWO".into(), revision: "1".into() }];
+    old.common.items = vec![Item {
+        key: "fixture:TWO".into(),
+        revision: "1".into(),
+    }];
     assert!(write(state.path(), &old).is_err());
 }
 

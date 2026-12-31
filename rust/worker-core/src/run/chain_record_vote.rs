@@ -71,7 +71,8 @@ impl Step for Vote {
 /// Replace a compact vote that still says "waiting" with a refusal, once its run has ended.
 /// Any other state, or a legacy vote, is left unchanged.
 pub fn refuse_waiting(state: &std::path::Path, run: &str, reason: &str) -> std::io::Result<()> {
-    let Some(mut vote) = super::read::<Vote>(state, run)?.filter(|vote| vote.detail.summary.is_some())
+    let Some(mut vote) =
+        super::read::<Vote>(state, run)?.filter(|vote| vote.detail.summary.is_some())
     else {
         return Ok(());
     };

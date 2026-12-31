@@ -44,9 +44,13 @@ pub(super) fn review(
         kept.set(true);
         saved["run"].clone()
     } else {
-        host.review_run(head, previous, Some(&|run: &Value| {
-            let _ = keep(run);
-        }))?
+        host.review_run(
+            head,
+            previous,
+            Some(&|run: &Value| {
+                let _ = keep(run);
+            }),
+        )?
     };
     if run["status"] == "base_stale" || run["head"] != head {
         return Ok(run);
@@ -89,7 +93,9 @@ const PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 const PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Retry durable publication without spending a seat; a persistent fault is returned.
-fn retry<T, E: std::fmt::Display>(mut operation: impl FnMut() -> Result<T, E>) -> Result<T, String> {
+fn retry<T, E: std::fmt::Display>(
+    mut operation: impl FnMut() -> Result<T, E>,
+) -> Result<T, String> {
     let deadline = std::time::Instant::now() + RETRY_FOR;
     loop {
         match operation() {
@@ -196,7 +202,12 @@ fn publish(host: &Host, mut common: Common, basis: &Value, run: &Value) -> Resul
 
     durable_write(&artifact, &result).map_err(|error| error.to_string())?;
     // Decide on the upstream tip as it is now, not on a pin another fetch may not have moved.
-    host.git(&["fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])?;
+    host.git(&[
+        "fetch",
+        "--quiet",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/main",
+    ])?;
     let stale = Cell::new(false);
     let written =
         chain_record::write_vote_checked(&host.state, &Receipt { common, detail }, || {
