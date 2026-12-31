@@ -104,7 +104,11 @@ fn a_held_work_drive_is_passed_over_for_one_that_is_not_held() {
     let root_of = |mount: &Path| work_disks::worktree_root(mount);
     record(&state, 100, [(1, 4 * GB), (2, 40 * GB)].into(), limits).unwrap();
     for intent in [Intent::Take, Intent::Ask] {
-        assert_eq!(pick(intent).unwrap().unwrap().0, root_of(&second), "{intent:?}");
+        assert_eq!(
+            pick(intent).unwrap().unwrap().0,
+            root_of(&second),
+            "{intent:?}"
+        );
     }
     record(&state, 200, [(1, 40 * GB), (2, 40 * GB)].into(), limits).unwrap();
     assert_eq!(pick(Intent::Take).unwrap().unwrap().0, root_of(&first));
@@ -136,7 +140,7 @@ fn admission_of_a_start_reads_its_temp_folder_and_not_the_working_directory() {
     // Where the working directory lies on another filesystem, a hold there refuses nothing.
     let own = path_device(&std::env::current_dir().unwrap()).unwrap();
     if own != held {
-        record(&state, 200, [(own, 4 * GB)].into(), limits).unwrap();
+        record(&state, 200, [(own, 4 * GB), (held, 40 * GB)].into(), limits).unwrap();
         assert!(admit_devices_with(&lookup, &[Some(held)]).is_ok());
     }
 }
