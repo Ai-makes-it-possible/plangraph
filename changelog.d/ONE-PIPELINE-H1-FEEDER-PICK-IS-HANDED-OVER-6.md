@@ -1,0 +1,1 @@
+- Prepare exact feeder pick booking validation and keep dry trial selection moving past ineligible items.

@@ -1,8 +1,15 @@
 # Spawner admission contracts
 
+See the [feeder hand-start procedure](../spawner-feeder.md) for a stored trial pick.
+
 Freshness admission checks every worker checkout HEAD, including review/judge and pinned document runs; a fresh diff head cannot waive a stale worker checkout.
 
 Only completed implement parents can start fixer continuations; review and judge findings never create implement children. Implement continuations retain both freshness checks.
+
+A native launch records the local parent run when it can verify the caller's
+supervisor. Typed scope additions use that launch identity for run-bound claims.
+Ordinary native writers using the spawner login send their run ID when claiming,
+renewing, and returning their own Keeper epochs.
 
 Detached split-writer admission waits for every local child and preserves each refusal in the writers envelope; the CLI prints per-writer reasons and exits nonzero if any writer is refused.
 

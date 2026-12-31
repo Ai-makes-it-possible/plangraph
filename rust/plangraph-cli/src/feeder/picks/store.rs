@@ -14,7 +14,7 @@ const INVALID: &str = "pick_store_invalid";
 const LIFETIME_SECONDS: i64 = 60 * 60;
 
 /// Read the entire sealed record before using any of its fields.
-fn read(state: &Path) -> Result<Option<Sealed>, &'static str> {
+pub(in crate::feeder) fn read(state: &Path) -> Result<Option<Sealed>, &'static str> {
     let bytes = match read_bytes(&state.join(WAITING)) {
         Ok(bytes) => bytes,
         Err(ReadError::Missing) => return Ok(None),
@@ -76,7 +76,7 @@ pub(in crate::feeder) fn waiting(
 }
 
 /// Publish the latest observation under the store lock, retaining identical picks in their window.
-pub(super) fn publish(
+pub(in crate::feeder) fn publish(
     state: &Path,
     observed: DateTime<Utc>,
     clock: impl FnOnce() -> i64,

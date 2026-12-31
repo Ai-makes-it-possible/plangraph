@@ -224,6 +224,8 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
+    #[cfg(target_os = "linux")]
+    crate::native_writer_scope::bind_launch_parent(state, &mut record);
     let pin = request.get("cargo_build");
     if let Err(reason) =
         super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default, true)
@@ -354,13 +356,13 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
 }
 
 /// Take the Keeper claims of the run at `record_path`, as `lane_claim::for_run` says.
-fn claim_run(
+pub(super) fn claim_run(
     record_path: &Path,
     card: &Value,
     record: &mut Value,
 ) -> Result<pg_spawnd::lane_claim::Claims, String> {
     let directory = record_path.parent().ok_or("record directory missing")?;
-    let login = pg_spawnd::lane_keeper::login();
+    let login = pg_spawnd::lane_keeper::login(record["run_id"].as_str());
     // A scope addition was admitted because the launch parent holds the claim on its key.
     let parent = record["keeper_parent_principal"].as_str();
     let parent = parent.map_or_else(Default::default, |parent| {

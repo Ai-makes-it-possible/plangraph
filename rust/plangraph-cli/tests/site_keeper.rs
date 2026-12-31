@@ -256,7 +256,7 @@ fn profile_routes_explicit_run_bound_lease_verbs_to_native_client() {
     }
 }
 
-/// A run ID in the environment only requires native Python for lease writes.
+/// Reads retain compatibility and lease writes require the native redirect policy.
 #[cfg(unix)]
 #[test]
 fn keeper_client_preserves_compatibility_reads_with_a_run_id() {
@@ -268,7 +268,7 @@ fn keeper_client_preserves_compatibility_reads_with_a_run_id() {
     );
     for (verb, run, falls_back) in [
         ("show", Some("run-fixture"), true),
-        ("heartbeat-batch", None, true),
+        ("heartbeat-batch", None, false),
         ("heartbeat-batch", Some("run-fixture"), false),
     ] {
         let mut client = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"));

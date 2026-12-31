@@ -1,5 +1,7 @@
 # Keeper snapshot: staleness contract (KEEPER-SNAPSHOT-PG)
 
+The [feeder hand-start procedure](spawner-feeder.md) also checks the current Keeper claim before release.
+
 `plan.snapshot.json` (+ `.sig`) is derived from the database. A write is committed before its HTTP
 response. One automatic writer rebuilds the file from a separate committed read transaction. Each
 attempt starts at the later of two deadlines:
@@ -57,6 +59,9 @@ startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
 
 ## HTTP compression
+
+The feeder's trial card read distinguishes a missing Keeper card row from an
+unreadable or unavailable response.
 
 The Keeper sends gzip when `Accept-Encoding` permits it. An explicit `gzip;q=0`
 refuses gzip even when a wildcard allows other encodings. Successful snapshot

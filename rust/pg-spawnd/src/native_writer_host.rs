@@ -873,12 +873,12 @@ pub(crate) use launch_claim::{
     admit as admit_batch_launch_claim, lock_launch as lock_batch_launch,
     registered as has_registered_batch_claim,
 };
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[path = "batch_claim_watch.rs"]
 mod claim_watch;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use claim_watch::maintain_batch_claim;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(crate) use claim_watch::ClaimWatch;
 #[cfg(target_os = "linux")]
 pub(crate) use claim_watch::{abort as abort_batch_launch, abort_failed_start};

@@ -78,6 +78,20 @@ fn check(
     ))
 }
 
+/// Admit the roster size of a card. A named pick must hold its exact booking, and its roster then
+/// passes the same size and related-ready checks as every other card.
+fn admit_size(
+    card: &Value,
+    recording: bool,
+    authorize: impl FnOnce(&Value) -> Result<(), String>,
+    related: impl FnOnce(&BTreeSet<String>) -> Result<bool, String>,
+) -> Result<Option<OwnerIncident>, String> {
+    if !recording && card.get("feeder_pick_run").is_some() {
+        authorize(card)?;
+    }
+    check(card, related)
+}
+
 /// Normalize the roster once at the admission boundary.
 fn roster(card: &Value) -> Result<BTreeSet<String>, String> {
     card["item_keys"]
@@ -224,6 +238,17 @@ fn related_ready(
 
 /// Validate the spawn card before placement, or verify its incident receipt at registration.
 pub fn run(env: &Env, args: &[String]) -> i32 {
+    if let Some((flag, rest)) = args.split_first() {
+        if flag == "--check-pick" {
+            return match runtime::check_owner(env, rest) {
+                Ok(()) => 0,
+                Err(reason) => {
+                    eprintln!("{}", pg_worker_core::redact::redact(&reason));
+                    2
+                }
+            };
+        }
+    }
     let (recording, args) = match args {
         [flag, rest @ ..] if flag == "--record-owner-incident" => (true, rest),
         _ => (false, args),
@@ -244,12 +269,24 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             return Err("batch card exceeds size limit".into());
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
-        let incident = check(&card, |keys| {
-            let keeper = Keeper { env };
-            only_started(env, repo, &keeper, keys)
-                .and_then(|only| related_ready(&keeper, repo, keys, only))
-                .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
-        })?;
+        let incident = admit_size(
+            &card,
+            recording,
+            |card| {
+                use pg_worker_core::run::chain_record_pick::booking::{self, Booking};
+                let home = Path::new(env.get("HOME").ok_or("pick_booking_missing")?);
+                Booking::authorize(&booking::state(home), card)?.ok_or("pick_booking_missing")?;
+                Ok(())
+            },
+            |keys| {
+                let keeper = Keeper { env };
+                only_started(env, repo, &keeper, keys)
+                    .and_then(|only| related_ready(&keeper, repo, keys, only))
+                    .map_err(|error| {
+                        format!("batch_size: cannot verify related ready items: {error}")
+                    })
+            },
+        )?;
         if recording && incident.is_none() {
             return Err("batch_size: missing owner_incident exception".into());
         }
@@ -360,6 +397,41 @@ mod tests {
         ]}));
         let keys = BTreeSet::from(["demo:BATCH-0".to_owned()]);
         assert!(!related_ready(&keeper, repo.path(), &keys, false).unwrap());
+    }
+
+    /// A booked pick passes the same batch-size and related-ready checks as an ordinary card.
+    #[test]
+    fn a_booked_pick_still_passes_the_batch_size_checks() {
+        let pick = |reason: Option<&str>| {
+            let mut card = json!({"item_keys":["demo:BATCH-0"],"feeder_pick_run":"run-fixture"});
+            if let Some(reason) = reason {
+                card["batch_reason"] = json!(reason);
+            }
+            card
+        };
+        let booked = |_: &Value| Ok(());
+        let size = Err("batch_size: 1 items, 5 to 20 required".to_string());
+        assert_eq!(
+            admit_size(&pick(None), false, booked, |_| unreachable!("no reason")),
+            size
+        );
+        assert_eq!(
+            admit_size(&pick(Some("no-related-ready-item")), false, booked, |_| Ok(
+                true
+            )),
+            size
+        );
+        assert!(
+            admit_size(&pick(Some("no-related-ready-item")), false, booked, |_| Ok(
+                false
+            ))
+            .is_ok()
+        );
+        let unbooked = |_: &Value| Err("pick_booking_missing".to_string());
+        assert_eq!(
+            admit_size(&pick(Some("fix-round:x")), false, unbooked, |_| Ok(false)),
+            Err("pick_booking_missing".to_string())
+        );
     }
 
     /// Usage text names the owner-incident recording flag accepted by `run`.

@@ -18,6 +18,8 @@ use std::{
 const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(155);
 // Keep time for Keeper identity, request replay and release after the work cutoff.
 const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
+#[path = "native_writer_registration/pick.rs"]
+mod pick;
 #[cfg(target_os = "linux")]
 #[path = "native_writer_handoff.rs"]
 mod supervisor_handoff;
@@ -61,6 +63,12 @@ pub(super) fn register(
         end: now + remaining,
     };
     let mut request = request.clone();
+    pick::bind(
+        state,
+        &args["card"],
+        args["prompt"].as_str().ok_or("missing launch prompt")?,
+        &mut request,
+    )?;
     if request["start"] == true {
         let pid = request["starter_pid"]
             .as_u64()
@@ -146,6 +154,9 @@ fn register_before(
     let requested_run = &request["record"]["run_id"];
     // The caller holds the batch lock until publication and supervisor handoff or rollback.
     if let Some(record) = replay(state, args, requested_run, true)? {
+        if request["record"]["feeder_pick_id"].is_string() && record["run_id"] != *requested_run {
+            return Err(format!("pick already booked for {}", record["run_id"]));
+        }
         #[cfg(target_os = "linux")]
         {
             let same_run = record["run_id"] == *requested_run;
@@ -174,6 +185,7 @@ fn register_before(
     let mut launch_args = args.clone();
     launch_args.insert("registration_run_id".into(), json!(run));
     launch_args.insert("registration_starter".into(), seed.clone());
+    pick::check(state, &seed, "claim", deadline.work)?;
     let admitted = super::admit_card(state, &launch_args, deadline, admit)?;
     let card = &admitted["card"];
     let saved = (|| {
@@ -221,6 +233,8 @@ fn register_before(
         record["lane_admitted"] = card["lane_admitted"].clone();
         annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
+        #[cfg(target_os = "linux")]
+        crate::native_writer_scope::bind_launch_parent(state, &mut record);
         if request["start"] == true {
             // Main's adapter interprets exit 3 from lane-admit as a place wait.
             // Return the CPU sentence through ordinary refusal and roll back the claim below.
@@ -570,7 +584,9 @@ fn save_launch(
     mut record: Value,
 ) -> Result<Value, String> {
     crate::records::annotate_item(&mut record, card, &mut vec![]);
-    crate::records::bind_writer_paths(&mut record, card);
+    if record["feeder_pick_id"].is_null() {
+        crate::records::bind_writer_paths(&mut record, card);
+    }
     if let Some(key) = record["item_key"].as_str() {
         record["item_key"] = json!(pg_worker_core::run::record::normalize_item_key(key));
     }
@@ -600,6 +616,7 @@ fn save_launch(
         "prompt": request["prompt"],
         "record_path": path,
     });
+    pick::report(&record, &mut launch)?;
     if request["start"] == true {
         launch["start"] = json!(true);
     }

@@ -1,8 +1,31 @@
 //! The keeper and run reads of one tick, before admission is decided.
 use super::*;
+use pg_worker_core::run::chain_record_pick::Pick;
 
 /// Read the ready work and the runs, decide, and add the rows the reads held back.
 pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, String> {
+    read(home, env, o, state, None).map(|(row, _)| row)
+}
+
+/// Rebuild the stored pick from a dry decision scoped to its named item.
+pub(super) fn manual(
+    home: &Path,
+    env: &Env,
+    o: &Options,
+    state: &Path,
+    pick: &Pick,
+) -> Result<picks::checks::Rebuilt, String> {
+    read(home, env, o, state, Some(pick)).map(|(_, rebuilt)| rebuilt.expect("named read"))
+}
+
+/// Read one inventory and optionally compare a named pick against today's proposal.
+fn read(
+    home: &Path,
+    env: &Env,
+    o: &Options,
+    state: &Path,
+    named: Option<&Pick>,
+) -> Result<(Value, Option<picks::checks::Rebuilt>), String> {
     let off = feeder_off(home);
     let mut policy = load_policy(&o.policy)?;
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
@@ -24,8 +47,14 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     let computer = host.map(|host| canonical_host(host, &policy));
     if let Some(host) = host {
         if sources::non_writer_host(home, host, &policy)? {
-            return Ok(json!({"decision":"excluded","reason":"non_writer_host",
-                             "host":canonical_host(host, &policy),"refusals":[]}));
+            if named.is_some() {
+                return Err("non_writer_host".into());
+            }
+            return Ok((
+                json!({"decision":"excluded","reason":"non_writer_host",
+                             "host":canonical_host(host, &policy),"refusals":[]}),
+                None,
+            ));
         }
     }
     let sources::Inventory {
@@ -46,8 +75,20 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     let claiming = claim_env(env);
     let keeper = Logins::new(env, &claiming);
     let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
-    let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
-    let pick_policy = (o.trial_pick && !o.readback).then(|| policy.clone());
+    let (mut admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
+    if let Some(pick) = named {
+        let [item] = pick.items.as_slice() else {
+            return Err("invalid pick roster".into());
+        };
+        if let Some(skip) = no_spec.iter().find(|row| row["item_key"] == item.key) {
+            return Err(format!("spec revision: {}", skip["reason"]));
+        }
+        admitted["items"]
+            .as_array_mut()
+            .ok_or("item_revision_unavailable")?
+            .retain(|row| row["key"] == item.key);
+    }
+    let pick_policy = (named.is_some() || o.trial_pick && !o.readback).then(|| policy.clone());
     let mut row = decide(
         home,
         env,
@@ -71,23 +112,22 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         all.extend(parked);
         row["parked"] = json!(all);
     }
+    let mut rebuilt = None;
     if let Some(policy) = &pick_policy {
-        picks::observe(
-            &mut row,
-            home,
-            state,
-            o.pick_observed,
-            o.clock,
-            Some(&picks::Tick {
-                env,
-                repo: &o.repo,
-                rules: &o.rules,
-                ready: &admitted,
-                snapshot: &snapshot,
-                policy,
-                keeper: &keeper,
-            }),
-        );
+        let tick = picks::Tick {
+            env,
+            repo: &o.repo,
+            rules: &o.rules,
+            ready: &admitted,
+            snapshot: &snapshot,
+            policy,
+            keeper: &keeper,
+        };
+        if let Some(pick) = named {
+            rebuilt = Some(picks::checks::rebuild(&tick, &row, pick)?);
+        } else {
+            picks::observe(&mut row, home, state, o.pick_observed, o.clock, Some(&tick));
+        }
     }
-    Ok(row)
+    Ok((row, rebuilt))
 }

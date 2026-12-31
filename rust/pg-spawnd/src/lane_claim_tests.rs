@@ -43,7 +43,7 @@ fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
                 let row = rows.0.get_mut(key).unwrap();
                 assert_eq!(row.1, epoch, "a release names its own claim");
                 row.0 = false;
-                json!({})
+                json!({"key":key})
             }
         })
     })
@@ -226,6 +226,62 @@ fn a_parent_claim_admits_only_its_own_key_while_it_is_held_and_leased() {
     assert_eq!(claims.epochs().get("demo:K"), Some(&2));
 }
 
+/// Reuse checks the parent's run and fences saved epochs to the resuming run.
+#[test]
+fn scope_claim_reuse_checks_the_run_at_the_right_epoch() {
+    for (saved, binding, accepted) in [
+        (false, Some("run-other"), false),
+        (false, Some("run-parent"), true),
+        (true, Some("run-other"), false),
+    ] {
+        let call: Call = Arc::new(move |verb| {
+            assert!(matches!(verb, Verb::Show("demo:K")));
+            Ok(
+                json!({"state":"claimed","epoch":7,"claimed_by":"fixture-spawner",
+                "lease_until":"2099-01-01T00:00:00Z","claim_run_id":binding}),
+            )
+        });
+        let held = Held {
+            run_id: Some("run-child".into()),
+            parent_run_id: Some("run-parent".into()),
+            parent: BTreeMap::from([("demo:K".into(), "fixture-spawner".into())]),
+            own: saved.then(|| ("demo:K".into(), 7)).into_iter().collect(),
+            ..Held::default()
+        };
+        let result = take(call, &["demo:K".into()], &held, false);
+        if accepted {
+            assert!(result.unwrap().0.epochs().is_empty());
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.message.contains("claim run binding"),
+                "{}",
+                error.message
+            );
+        }
+    }
+}
+
+/// A release answered without the item key proves nothing: the claim stays held.
+#[test]
+fn a_release_without_the_item_key_keeps_the_claim_held() {
+    let rows = Arc::default();
+    let inner = host(&rows, "fixture-a");
+    let vague: Call = {
+        let inner = inner.clone();
+        Arc::new(move |verb| match verb {
+            Verb::Release(..) => inner(verb).map(|_| json!({})),
+            verb => inner(verb),
+        })
+    };
+    let (mut claims, _) = fresh(vague, &["demo:K"]).unwrap();
+    claims.release_held();
+    assert!(!claims.held.is_empty(), "the saved epoch must stay");
+    let (mut acknowledged, _) = fresh(host(&rows, "fixture-b"), &["demo:L"]).unwrap();
+    acknowledged.release_held();
+    assert!(acknowledged.held.is_empty());
+}
+
 #[test]
 fn a_started_claim_is_released_only_on_request() {
     let rows = Arc::default();
@@ -357,4 +413,35 @@ fn claim_epochs_are_positive_integers_by_item_key() {
     for invalid in [json!([1]), json!({"demo:K":0}), json!({"demo:K":"3"})] {
         assert_eq!(presented(&invalid).unwrap_err().code, "batch_input");
     }
+}
+
+/// A scope grant rests on the parent's live lease, its principal and its run binding.
+#[test]
+fn a_parent_grant_needs_a_live_lease_of_the_named_principal_and_run() {
+    let row = |until: &str, holder: &str, run: Option<&str>| {
+        let mut row = json!({"state":"claimed","claimed_by":holder,"lease_until":until});
+        if let Some(run) = run {
+            row["claim_run_id"] = json!(run);
+        }
+        row
+    };
+    let live = "2099-01-01T00:00:00Z";
+    assert_eq!(
+        parent_holds(&row(live, "parent", None), "parent", None),
+        Ok(true)
+    );
+    assert_eq!(
+        parent_holds(&row(live, "parent", Some("run-a")), "parent", Some("run-a")),
+        Ok(true)
+    );
+    assert!(parent_holds(&row(live, "parent", Some("run-a")), "parent", Some("run-b")).is_err());
+    assert_eq!(
+        parent_holds(&row(live, "other", None), "parent", None),
+        Ok(false)
+    );
+    assert_eq!(
+        parent_holds(&row("2020-01-01T00:00:00Z", "parent", None), "parent", None),
+        Ok(false),
+        "an expired parent lease admits nothing"
+    );
 }

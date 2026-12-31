@@ -35,7 +35,7 @@ impl Fixture {
             let (request, answer) = match verb {
                 Verb::Show(key) => (format!("show {key}"), shows[key].clone()),
                 Verb::Claim(key) => (format!("claim {key}"), json!({"epoch":8})),
-                Verb::Release(key, epoch) => (format!("release {key} {epoch}"), json!({})),
+                Verb::Release(key, epoch) => (format!("release {key} {epoch}"), json!({"key":key})),
             };
             log.lock().unwrap().push(request);
             Ok(answer)
@@ -176,7 +176,7 @@ fn presented_and_parent_bound_claims_stay_out_of_the_guards_epochs() {
         Some(fixture.call.clone()),
         fixture.dir.path(),
         &card,
-        &mut json!({"run_id":RUN}),
+        &mut json!({"run_id":RUN,"keeper_parent_run_id":FOREIGN}),
         BTreeMap::from([(parent.into(), "fixture-holder".into())]),
     )
     .unwrap();
@@ -225,7 +225,7 @@ fn newer_bound_parent_claim_covers_a_stale_saved_epoch() {
         Some(fixture.call.clone()),
         fixture.dir.path(),
         &card,
-        &mut json!({"run_id":RUN}),
+        &mut json!({"run_id":RUN,"keeper_parent_run_id":FOREIGN}),
         BTreeMap::from([(KEY.into(), "fixture-holder".into())]),
     )
     .unwrap();
@@ -269,6 +269,39 @@ fn parent_overlap_keeps_binding_refusals() {
         );
         fixture.assert_calls(&["show demo:SAVED"]);
         assert_eq!(fixture.saved(), saved);
+    }
+}
+
+/// Another run under the parent's login never passes for the parent, with or without a saved epoch.
+#[test]
+fn a_parent_claim_bound_to_another_run_refuses_under_the_same_login() {
+    for (saved, parent_run) in [
+        (json!({KEY:7}), None),
+        (json!({KEY:7}), Some("run-third")),
+        (json!({}), None),
+        (json!({}), Some("run-third")),
+    ] {
+        let mut row = claimed(KEY, Some(json!(FOREIGN)));
+        row["epoch"] = json!(8);
+        let fixture = Fixture::new(&saved, BTreeMap::from([(KEY, row)]));
+        let card = json!({"lane_admitted":true,"item_keys":[KEY]});
+        let mut record = json!({"run_id":RUN});
+        if let Some(run) = parent_run {
+            record["keeper_parent_run_id"] = json!(run);
+        }
+        let err = for_run(
+            Some(fixture.call.clone()),
+            fixture.dir.path(),
+            &card,
+            &mut record,
+            BTreeMap::from([(KEY.into(), "fixture-holder".into())]),
+        )
+        .unwrap_err();
+        assert!(
+            err.starts_with("keeper_claim_unknown: demo:SAVED:"),
+            "{err}"
+        );
+        fixture.assert_calls(&["show demo:SAVED"]);
     }
 }
 

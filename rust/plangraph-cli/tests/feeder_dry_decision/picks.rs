@@ -5,6 +5,11 @@ const LIVE: &str = ".config/plangraph/feeder-live.toml";
 const REVISION: &str = "2026-01-01T00:00:00Z";
 const ORIGIN: &str = "https://example.invalid/demo/project";
 
+#[path = "picks/hand_start.rs"]
+mod hand_start;
+#[path = "picks/selection.rs"]
+mod selection;
+
 /// Configure a trial with the same landed spec, ready list and provider inputs as the timer.
 fn trial_feeder() -> Feeder {
     let feeder = Feeder::new(HOST);
@@ -87,6 +92,15 @@ fn response(command: &mut Command) -> Value {
 /// The trial records the complete selection, and readback has no launch side effects.
 #[test]
 fn trial_stores_and_shows_the_pinned_pick() {
+    let service = include_str!("../../../../deploy/systemd/pg-feeder.service");
+    let invocation = service
+        .lines()
+        .find(|line| line.starts_with("ExecStart="))
+        .unwrap();
+    assert_eq!(
+        invocation.split_once(" feed ").unwrap().1,
+        "--once --dry-run --record-shadow --live-facts"
+    );
     let feeder = trial_feeder();
     for file in ["ready.json", "snapshot.json"] {
         let mut inventory: Value =
@@ -153,6 +167,7 @@ fn trial_stores_and_shows_the_pinned_pick() {
     assert_eq!(replayed, stored);
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
+    assert!(!feeder.at(STATE).join("starts.jsonl").exists());
 }
 
 /// Readback refuses to show a valid-looking selection with a changed sealed field.
@@ -309,9 +324,9 @@ fn stop_file_holds_trial_publication() {
     assert!(tick["waiting_pick"].is_null(), "{tick}");
 }
 
-/// Refuse every credential-bearing configured address and each missing provider.
+/// Refuse credential-bearing origins and admit plain Git SSH addresses.
 #[test]
-fn trial_refuses_incomplete_or_credential_bearing_configuration() {
+fn trial_origin_allows_plain_ssh_and_rejects_credentials() {
     for (key, address) in [
         (
             "remote.origin.url",
@@ -325,6 +340,10 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
             "remote.origin.pushurl",
             "sample@example.invalid:demo/project",
         ),
+        (
+            "remote.origin.url",
+            "ssh://git:sample@example.invalid/demo/project",
+        ),
     ] {
         let feeder = trial_feeder();
         if key.ends_with("pushurl") {
@@ -336,16 +355,42 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
         assert!(!tick.to_string().contains(address), "{tick}");
         assert!(tick["waiting_pick"].is_null(), "{tick}");
     }
+    let feeder = trial_feeder();
+    for origin in [
+        "git@example.invalid:demo/project",
+        "ssh://git@example.invalid/demo/project",
+    ] {
+        git(&feeder, &["remote", "set-url", "origin", origin]);
+        let tick = response(&mut trial(&feeder));
+        assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
+    }
+}
+
+/// Each of the two provider commands must be present, absolute, unredacted and executable.
+#[test]
+fn trial_selection_requires_runnable_providers() {
+    let hex = "ab".repeat(20);
     for provider in [
         "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
         "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
     ] {
-        let feeder = trial_feeder();
-        let tick = response(trial(&feeder).env_remove(provider));
-        assert_eq!(
-            tick["trial_reason"], "pick_batch_provider_unavailable",
-            "{tick}"
-        );
-        assert!(tick["waiting_pick"].is_null(), "{tick}");
+        for case in ["missing", "relative", "redacted", "not executable"] {
+            let feeder = trial_feeder();
+            std::os::unix::fs::symlink("git", feeder.at(&format!("bin/{hex}"))).unwrap();
+            feeder.write("bin/plain", "not a program");
+            let mut command = trial(&feeder);
+            match case {
+                "missing" => command.env_remove(provider),
+                "relative" => command.env(provider, "bin/ci-provider"),
+                "redacted" => command.env(provider, feeder.at(&format!("bin/{hex}"))),
+                _ => command.env(provider, feeder.at("bin/plain")),
+            };
+            let tick = response(&mut command);
+            assert_eq!(
+                tick["trial_reason"], "pick_batch_provider_unavailable",
+                "{provider} {case}: {tick}"
+            );
+            assert!(tick["waiting_pick"].is_null(), "{provider} {case}: {tick}");
+        }
     }
 }

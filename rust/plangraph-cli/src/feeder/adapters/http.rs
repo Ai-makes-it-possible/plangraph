@@ -104,6 +104,8 @@ fn safe_diagnostic_field(raw: &str, max: usize) -> String {
 }
 
 pub(super) fn http_response(raw: &[u8], route: &str) -> Result<Value, String> {
+    let pick_card =
+        route.starts_with("show?") && route.split(['?', '&']).any(|part| part == "pick_card=1");
     let raw = raw.strip_suffix(b"\n").unwrap_or(raw);
     let mut parts = raw.rsplitn(4, |byte| *byte == b'\n');
     let tail = parts.next().ok_or("keeper response missing status")?;
@@ -155,6 +157,15 @@ pub(super) fn http_response(raw: &[u8], route: &str) -> Result<Value, String> {
         let Ok(body) = serde_json::from_slice::<Value>(body) else {
             return Err(format!("keeper HTTP error: {diagnostic}"));
         };
+        if pick_card
+            && status == 404
+            && body["error"] == "not_found"
+            && body["msg"]
+                .as_str()
+                .is_some_and(|msg| msg.starts_with("no card for "))
+        {
+            return Err("item_card_missing".into());
+        }
         return http_error_body(&route, status, &body, diagnostic);
     }
     if body.is_empty() {
@@ -244,6 +255,9 @@ fn scrubbed_message(message: &str) -> String {
         .take(200)
         .collect()
 }
+
+#[cfg(test)]
+mod pick_card_tests;
 
 #[cfg(test)]
 mod http_response_tests {

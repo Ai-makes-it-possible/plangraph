@@ -107,6 +107,8 @@ pub(super) fn handoff(
             return Err("writer ownership changed before handoff".into());
         }
         check_starter(record)?;
+        super::pick::check(state, record, "release", deadline.work)?;
+        check_starter(record)?;
         release_supervisor(&mut gate, record, monotonic_nanos)?;
         Ok(owned)
     });
@@ -127,6 +129,10 @@ pub(super) fn handoff(
                 let _ = child.kill();
                 let _ = child.try_wait();
             });
+            // Give the start budget back; a pick that never reserved one has nothing to settle.
+            if let Err(cleanup) = super::pick::check(state, record, "settle", deadline.end) {
+                eprintln!("pick settlement for {}: {cleanup}", record["run_id"]);
+            }
             (failed, false)
         }
     }

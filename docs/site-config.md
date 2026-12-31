@@ -324,4 +324,4 @@ shared linked checkout lifecycle, reports cleanup failures with the command
 result, and updates the checkout row when the work-copy registry is configured.
 `work_dir` supplies the checkout location for hosts without worktree drives.
 
-When the command runs for one spawner run, `plangraph keeper` reads the run id from `PG_CLAIM_RUN_ID` and sends it with claim, renewal and return.
+When the command runs for one spawner run, `plangraph keeper` reads the run id from `PG_CLAIM_RUN_ID` and sends it with claim, renewal and return. Every claim, renewal and return of a lease, with or without a run, goes through the native client's redirect policy.

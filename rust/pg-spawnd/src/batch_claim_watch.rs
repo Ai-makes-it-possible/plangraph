@@ -1,18 +1,21 @@
-//! Maintain the placed writer's epoch lease from the serving process.
-//! Only admissions for claims acquired by the placed launcher participate.
+//! Maintain locally acquired writer epoch leases from the serving process.
+#[cfg(target_os = "linux")]
 use super::{
     batch_services::{launch_owned, Grant, Services},
     launch_claim::{self, pending},
 };
+#[cfg(target_os = "linux")]
+use pg_worker_core::run::{
+    chain_record::{self, Admission, Landing, LandingQueue, Receipt, Step},
+    record::run_dir,
+};
 use pg_worker_core::{
     lockfile,
-    run::{
-        chain_record::{self, Admission, Landing, LandingQueue, Receipt, Step},
-        record::{run_dir, valid_run_id},
-        record_io::ensure_private_dir,
-    },
+    run::{record::valid_run_id, record_io::ensure_private_dir},
 };
 use serde_json::Value;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 use std::{
     path::Path,
     sync::{
@@ -20,7 +23,7 @@ use std::{
         Arc,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub(crate) struct ClaimWatch {
@@ -29,7 +32,7 @@ pub(crate) struct ClaimWatch {
 }
 
 impl ClaimWatch {
-    /// One daemon maintains leases for admissions in this local run state.
+    /// One daemon maintains locally acquired leases in this run state.
     pub(crate) fn start(state: &Path) -> Option<Self> {
         if std::env::var_os("PG_URL").is_none() {
             eprintln!("batch claim watch unavailable: PG_URL unset");
@@ -71,6 +74,10 @@ impl ClaimWatch {
                     else {
                         continue;
                     };
+                    if let Err(error) = maintain_single_claim(run, &path) {
+                        eprintln!("single writer claim alarm for {run}: {error}");
+                    }
+                    #[cfg(target_os = "linux")]
                     if let Err(error) = maintain_batch_claim(&state, run, &path) {
                         eprintln!("batch claim alarm for {run}: {error}");
                     }
@@ -85,7 +92,41 @@ impl ClaimWatch {
     }
 }
 
+/// Renew the current bound epochs of a live ordinary writer on its owning host.
+pub(super) fn maintain_single_claim(run: &str, path: &Path) -> Result<(), String> {
+    use pg_spawnd::lane_keeper::{self, confirm_live_grant, single_epochs};
+    let record = pg_spawnd::record_file::read_json(path).map_err(|error| format!("{error:?}"))?;
+    if record["keeper_run_claims"] != true
+        || record["run_id"] != run
+        || record["status"] != "running"
+        || !record["supervisor_pid"].is_u64()
+        || pg_worker_core::run::review_signal::is_origin_copy(&record)
+        || crate::records::supervisor_gone(&record)
+    {
+        return Ok(());
+    }
+    let epochs = single_epochs(path, &record)?;
+    let tools = std::env::var_os("PATH").unwrap_or_default();
+    let mut errors = Vec::new();
+    for (key, epoch) in epochs {
+        let renewal = confirm_live_grant(&key, None, epoch, Some(run), &tools, None)
+            .and_then(|()| lane_keeper::lease_write(run, "heartbeat", &key, Some(epoch)));
+        match renewal {
+            Ok(reply)
+                if reply["key"] == key && reply["epoch"] == epoch && reply["run_id"] == run => {}
+            Ok(_) => errors.push(format!("Keeper did not renew {key} at epoch {epoch}")),
+            Err(error) => errors.push(error),
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
 /// Maintain the saved claim using Keeper under the original writer run identity.
+#[cfg(target_os = "linux")]
 pub(crate) fn maintain_batch_claim(state: &Path, run: &str, path: &Path) -> Result<(), String> {
     maintain(state, run, path, chrono::Utc::now(), |admission| {
         launch_claim::services(
@@ -121,6 +162,7 @@ impl Drop for ClaimWatch {
 }
 
 /// Compare the saved landing/queue roster with the admitted writer.
+#[cfg(target_os = "linux")]
 fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
     receipt.common.batch_id == admission.common.batch_id
         && receipt.common.writer_run_id == admission.common.writer_run_id
@@ -128,11 +170,15 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
         && receipt.common.repository == admission.common.repository
 }
 
+#[cfg(target_os = "linux")]
 const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
+#[cfg(target_os = "linux")]
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
+#[cfg(target_os = "linux")]
 pub(super) const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
 
 #[derive(Clone, Copy)]
+#[cfg(target_os = "linux")]
 enum WriterState {
     RegisteringFailed,
     Active,
@@ -142,6 +188,7 @@ enum WriterState {
 }
 
 /// Decide from durable status and the last step time whether to keep renewing this claim.
+#[cfg(target_os = "linux")]
 fn release_reason(
     writer: WriterState,
     admission: &Receipt<Admission>,
@@ -176,6 +223,7 @@ fn release_reason(
 }
 
 /// The most recent saved step or activation starts the claim's grace period.
+#[cfg(target_os = "linux")]
 fn last_saved_step(
     journal: &Value,
     record: &Value,
@@ -196,6 +244,7 @@ fn last_saved_step(
 }
 
 /// Read a decision that reached its last durable batch step before the supervisor disappeared.
+#[cfg(target_os = "linux")]
 fn saved_decision(
     path: &Path,
     journal: Value,
@@ -223,6 +272,7 @@ fn saved_decision(
 }
 
 /// Distinguish a saved terminal decision from the supervisor disappearing mid-step.
+#[cfg(target_os = "linux")]
 fn writer_state(
     path: &Path,
     row: Option<&Value>,
@@ -284,11 +334,13 @@ fn writer_state(
 }
 
 /// Before the first step, a failed start has no saved work to resume.
+#[cfg(target_os = "linux")]
 fn not_started(journal: &Value) -> bool {
     journal.is_null() || journal["rows"].as_array().is_some_and(Vec::is_empty)
 }
 
 /// Missing journals are normal before startup. An unreadable journal cannot prove that fact.
+#[cfg(target_os = "linux")]
 fn step_journal(path: &Path) -> Result<Value, String> {
     match pg_spawnd::record_file::read_json(&path.with_file_name("batch-steps.json")) {
         Ok(journal) if journal["rows"].is_array() => Ok(journal),
@@ -298,6 +350,7 @@ fn step_journal(path: &Path) -> Result<Value, String> {
 }
 
 /// Only locally authored admissions can control Keeper epochs on this machine.
+#[cfg(target_os = "linux")]
 fn local_admission(state: &Path, run: &str) -> Result<Option<Receipt<Admission>>, String> {
     let admission =
         chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?;
@@ -309,6 +362,7 @@ fn local_admission(state: &Path, run: &str) -> Result<Option<Receipt<Admission>>
 }
 
 /// Reconcile a local admission for claims acquired by its launcher.
+#[cfg(target_os = "linux")]
 pub(super) fn maintain(
     state: &Path,
     run: &str,
@@ -433,6 +487,7 @@ pub(super) fn maintain(
 }
 
 /// Fence release against a concurrent abort or maintenance pass.
+#[cfg(target_os = "linux")]
 fn maintenance_lock(state: &Path, run: &str) -> Result<Option<lockfile::LockGuard>, String> {
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     lockfile::try_lock(&directory.join("batch-claim-maintenance.lock"))
@@ -440,6 +495,7 @@ fn maintenance_lock(state: &Path, run: &str) -> Result<Option<lockfile::LockGuar
 }
 
 /// Return a registration's claim using its admission and the request that obtained it.
+#[cfg(target_os = "linux")]
 pub(crate) fn abort(
     state: &Path,
     run: &str,
@@ -465,6 +521,7 @@ pub(crate) fn abort(
 }
 
 /// A fenced start can return its exact saved grants without waiting for any local lock.
+#[cfg(target_os = "linux")]
 pub(crate) fn abort_failed_start(
     state: &Path,
     run: &str,
@@ -486,6 +543,7 @@ pub(crate) fn abort_failed_start(
 }
 
 /// Contact Keeper before recording the disposition in the local chain.
+#[cfg(target_os = "linux")]
 fn abort_admission(
     state: &Path,
     admission: Receipt<Admission>,
@@ -511,6 +569,7 @@ fn abort_admission(
     )
 }
 
+#[cfg(target_os = "linux")]
 fn admitted_grants(admission: &Receipt<Admission>) -> Result<Vec<Grant>, String> {
     let items: Vec<_> = admission
         .common
@@ -522,6 +581,7 @@ fn admitted_grants(admission: &Receipt<Admission>) -> Result<Vec<Grant>, String>
 }
 
 /// Release the recorded epochs and persist the terminal disposition before another pass.
+#[cfg(target_os = "linux")]
 pub(super) fn release(
     state: &Path,
     admission: Receipt<Admission>,
@@ -536,6 +596,7 @@ pub(super) fn release(
 }
 
 /// Retire the local admission after its grants are released.
+#[cfg(target_os = "linux")]
 fn save_release(
     state: &Path,
     mut admission: Receipt<Admission>,
@@ -555,7 +616,7 @@ fn save_release(
     .map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use serde_json::json;

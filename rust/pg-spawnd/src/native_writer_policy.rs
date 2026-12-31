@@ -145,6 +145,18 @@ pub(crate) fn decision_before(
     action: &str,
     deadline: Option<std::time::Instant>,
 ) -> Result<Value, String> {
+    if action == "capacity" {
+        return registration_capacity(request, deadline, || false);
+    }
+    decision_with_cap(request, action, deadline)
+}
+
+/// Evaluate the placement policy with its already selected cap.
+fn decision_with_cap(
+    request: &Value,
+    action: &str,
+    deadline: Option<std::time::Instant>,
+) -> Result<Value, String> {
     Ok(match action {
         "occupancy" => occupancy(request),
         "places" => json!(writer_places(
@@ -270,6 +282,25 @@ pub(crate) fn decision_before(
     })
 }
 
+/// Under native admission, cap named picks at one writer until the host proves a recent success.
+pub(crate) fn registration_capacity(
+    request: &Value,
+    deadline: Option<std::time::Instant>,
+    proven_host: impl FnOnce() -> bool,
+) -> Result<Value, String> {
+    if request["card"]["feeder_pick_run"].is_string()
+        && request["card"]["writer_cap"]
+            .as_u64()
+            .is_none_or(|cap| cap > 1)
+        && !proven_host()
+    {
+        let mut canary = request.clone();
+        canary["card"]["writer_cap"] = json!(1);
+        return decision_with_cap(&canary, "capacity", deadline);
+    }
+    decision_with_cap(request, "capacity", deadline)
+}
+
 /// JSON bridge for the Python dispatch boundary.
 pub(crate) fn execute(
     action: &[String],
@@ -291,6 +322,9 @@ pub(crate) fn execute(
         serde_json::from_slice(&bytes).map_err(|_| "invalid native writer policy JSON")?;
     writeln!(out, "{}", decision(&request, action)?).map_err(|e| e.to_string())
 }
+
+#[cfg(all(test, unix))]
+mod capacity_proof_tests;
 
 #[cfg(test)]
 mod tests {
@@ -427,6 +461,42 @@ mod tests {
         assert_eq!(ask("limit", Some(1)), json!(1));
         assert_eq!(ask("capacity", Some(2)), json!([0, 4]));
         assert_eq!(ask("capacity", None), json!([0, 4]));
+    }
+
+    /// The native lock enforces the canary slot even when the sealed card has a larger cap.
+    #[cfg(unix)]
+    #[test]
+    fn named_pick_admission_counts_a_writer_registered_after_the_dry_check() {
+        let state = tempfile::tempdir().unwrap();
+        let request = json!({"profile":{},"card":{"writer_cap":4,"feeder_pick_run":"run-fixture"},
+            "places":4,"state":state.path()});
+        let mut dry = request.clone();
+        dry["card"]
+            .as_object_mut()
+            .unwrap()
+            .remove("feeder_pick_run");
+        assert_eq!(decision(&dry, "capacity").unwrap(), json!([0, 4]));
+        let _writer = pg_spawnd::external_run::Registered::start(
+            state.path().to_owned(),
+            json!({"run_kind":"external-harness","role":"implement","host":"fixture"}),
+        )
+        .unwrap();
+        let _lock = crate::state::writer_admission_lock_for(
+            state.path(),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(decision(&request, "capacity").unwrap(), json!([1, 1]));
+        assert_eq!(
+            registration_capacity(&request, None, || true).unwrap(),
+            json!([0, 4])
+        );
+        let mut uncapped = request;
+        uncapped["card"]
+            .as_object_mut()
+            .unwrap()
+            .remove("writer_cap");
+        assert_eq!(decision(&uncapped, "capacity").unwrap(), json!([1, 1]));
     }
 
     /// Admission counts active local writers and ignores records that have no place to hold.

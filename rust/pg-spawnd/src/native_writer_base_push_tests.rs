@@ -98,6 +98,34 @@ fn writer_provenance_native_push_refuses_before_transport() {
             ]
         )
     );
+    let token = directory.path().join("lease-login");
+    fs::write(&token, "fixture-token").unwrap();
+    // This fixture runs alone in its dedicated subprocess.
+    std::env::set_var("PG_URL", "http://127.0.0.1");
+    std::env::set_var("PG_TOKEN_FILE", token);
+    let live = json!({"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder",
+        "epoch":7,"lease_until":"2099-01-01T00:00:00Z","claim_run_id":"run-replacement"});
+    pg_worker_core::executable_test_support::write_ready_executable(
+        directory.path().join("policy-tools/curl"),
+        format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{live}'\n"),
+    );
+    fs::write(
+        &host.record_path,
+        json!({"run_id":host.run_id,"keeper_run_claims":true}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        host.record_path.with_file_name(pg_spawnd::lane_claim::FILE),
+        r#"{"demo:ONE":7}"#,
+    )
+    .unwrap();
+    let target = "refs/heads/lane/reassigned";
+    let refusal = host.publish_head(&replacement, target).unwrap_err();
+    assert!(
+        refusal.contains("run differs from the recorded grant"),
+        "{refusal}"
+    );
+    assert!(git_in(&origin, &["for-each-ref", target]).is_empty());
 }
 
 /// The owning host reclaims its admitted cache before pushing the recorded head.

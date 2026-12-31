@@ -46,6 +46,7 @@ cat >/dev/null
 for arg do target=$arg; done
 case "$target" in
 */show) printf '%s' '{"work_exists":{"lanes":[]}}';;
+*/whoami*) printf '%s' '{"name":"fixture","role":"l1"}';;
 */snapshot) printf '{"items":[{"key":"%s","state":"claimed","claimed_by":"fixture","epoch":7,"lease_until":"2099-01-01T00:00:00Z","updated_at":"r1"}]}' "$FIXTURE_ITEM";;
 *) exit 99;;
 esac
@@ -783,10 +784,13 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
     };
     let code = caller_status.and_then(|status| status.code());
     assert_eq!(failed["status"], "refused", "{failed}");
-    assert!(failed["error"]
-        .as_str()
-        .unwrap()
-        .contains("exit status: 92"));
+    assert!(
+        failed["error"]
+            .as_str()
+            .unwrap()
+            .contains("exit status: 92"),
+        "{failed}"
+    );
     if wait {
         let failure = failed["exit_code"].as_i64().unwrap() as i32;
         assert_ne!(failure, 0);

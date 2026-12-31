@@ -15,14 +15,14 @@ use chrono::{DateTime, Utc};
 use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 /// The claims a run took, beside its record: its resume uses them again.
-const FILE: &str = "lane-claim.json";
+pub const FILE: &str = "lane-claim.json";
 
 /// The Keeper requests of the guard.
 pub enum Verb<'a> {
@@ -46,20 +46,17 @@ pub struct Held {
     /// Keys a scope addition admitted on the claim of the launch parent, by that principal:
     /// used while it holds them, never released here.
     pub parent: BTreeMap<String, String>,
+    /// The recorded launch parent's run, independent of the run being started.
+    pub parent_run_id: Option<String>,
 }
 
 /// Whether `show` is a claim whose lease still runs. A lease that cannot be read has lapsed.
-pub(crate) fn leased(show: &Value) -> bool {
+pub fn leased(show: &Value) -> bool {
     show["state"] == "claimed"
         && show["lease_until"]
             .as_str()
             .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
             .is_some_and(|until| until > Utc::now())
-}
-
-/// The authorized launch parent still holds the key's live lease.
-fn parent_holds(show: &Value, parent: &str) -> bool {
-    leased(show) && show["claimed_by"] == parent
 }
 
 /// An epoch alone proves ownership only for a claim with no run binding.
@@ -76,11 +73,21 @@ pub(crate) fn check_claim_binding(show: &Value, run_id: Option<&str>) -> Result<
     }
 }
 
+/// The authorized launch parent still holds the key's live lease, and the claim binding (if any) names its run.
+pub fn parent_holds(show: &Value, principal: &str, run_id: Option<&str>) -> Result<bool, String> {
+    if !leased(show) || show["claimed_by"] != principal {
+        return Ok(false);
+    }
+    check_claim_binding(show, run_id)?;
+    Ok(true)
+}
+
 /// The claims one start releases when it is dropped.
 #[derive(Default)]
 pub struct Claims {
     call: Option<Call>,
     held: BTreeMap<String, u64>,
+    bound: BTreeSet<String>,
     file: Option<PathBuf>,
     /// A writer may be running: a drop leaves the claims to their lease.
     started: bool,
@@ -123,8 +130,10 @@ impl Claims {
     }
 }
 
-impl Drop for Claims {
-    fn drop(&mut self) {
+impl Claims {
+    /// Release every held claim whose release Keeper acknowledges, and delete the saved epochs
+    /// once none is left.
+    fn release_held(&mut self) {
         let Some(call) = self.call.clone() else {
             return;
         };
@@ -133,7 +142,11 @@ impl Drop for Claims {
         }
         self.held.retain(|key, epoch| {
             let failure = match call(Verb::Release(key, *epoch)) {
-                Ok(answer) => answer.get("error").map(Value::to_string),
+                // Keeper answers a release with the item key; anything else is no proof.
+                Ok(answer) => answer.get("error").map(Value::to_string).or_else(|| {
+                    (answer["key"] != *key)
+                        .then(|| format!("Keeper did not acknowledge the release of {key}"))
+                }),
                 Err(error) => Some(error),
             };
             if let Some(error) = &failure {
@@ -144,6 +157,12 @@ impl Drop for Claims {
         if let Some(file) = self.file.as_ref().filter(|_| self.held.is_empty()) {
             let _ = fs::remove_file(file);
         }
+    }
+}
+
+impl Drop for Claims {
+    fn drop(&mut self) {
+        self.release_held();
     }
 }
 
@@ -237,6 +256,7 @@ fn take_with_receipt(
     let mut claims = Claims {
         call: Some(call.clone()),
         held: BTreeMap::new(),
+        bound: BTreeSet::new(),
         file: None,
         started: false,
     };
@@ -257,7 +277,12 @@ fn take_with_receipt(
                 && presented.is_none()
                 && show["epoch"].as_u64().is_some_and(|live| live > *epoch)
                 && show["claim_run_id"].as_str().is_some_and(valid_run_id)
-                && parent.is_some_and(|parent| parent_holds(&show, parent))
+                && parent.is_some_and(|parent| {
+                    matches!(
+                        parent_holds(&show, parent, held.parent_run_id.as_deref()),
+                        Ok(true)
+                    )
+                })
             {
                 continue;
             }
@@ -267,6 +292,9 @@ fn take_with_receipt(
             if matches_epoch && leased(&show) {
                 if own.is_some() {
                     saved.insert(key.clone(), *epoch);
+                    if show.get("claim_run_id").is_some() {
+                        claims.bound.insert(key.clone());
+                    }
                 }
                 continue;
             }
@@ -285,7 +313,9 @@ fn take_with_receipt(
         }
         if let Some(parent) = parent {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if parent_holds(&show, parent) {
+            if leased(&show)
+                && parent_holds(&show, parent, held.parent_run_id.as_deref()).map_err(unknown)?
+            {
                 continue;
             }
         }
@@ -294,6 +324,9 @@ fn take_with_receipt(
             let epoch = answer["epoch"].as_u64().filter(|epoch| *epoch > 0);
             let epoch = epoch.ok_or_else(|| unknown("claim answer has no epoch".into()))?;
             claims.held.insert(key.clone(), epoch);
+            if answer["run_id"].is_string() {
+                claims.bound.insert(key.clone());
+            }
             continue;
         };
         let message = answer["msg"].as_str().unwrap_or_default();
@@ -370,6 +403,7 @@ pub fn for_run(
             .and_then(|value| presented(&value).ok())
             .unwrap_or_default(),
         parent,
+        parent_run_id: record["keeper_parent_run_id"].as_str().map(str::to_owned),
     };
     let reason = card["lane_override_reason"]
         .as_str()
@@ -385,6 +419,10 @@ pub fn for_run(
     .map_err(|refusal| refusal.message)?;
     if let Some(reason) = reason.filter(|_| overridden) {
         record["lane_override"] = json!(reason);
+    }
+    if !claims.bound.is_empty() || record.get("keeper_run_claims").is_some() {
+        record["keeper_run_claims"] = json!(!claims.bound.is_empty());
+        record["keeper_run_claim_keys"] = json!(claims.bound);
     }
     Ok(claims)
 }

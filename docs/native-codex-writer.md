@@ -61,6 +61,7 @@ same admitted item keys at the commit hook and trailer gate, including approved 
 The native turn clears the previous turn's hook refusal before starting Codex
 on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
+An ordinary writer with run-bound claims also checks its saved run and epochs against the live leases before a Git push.
 The batch watcher reads the lease binding from the saved admission after a spawner restart. It sends the acquiring run ID for grants that Keeper tied to that run.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.
@@ -388,8 +389,8 @@ prepends queued messages to its next Codex resume and records their delivery
 times in `steer_messages`. The receipt reports queue acceptance immediately.
 
 A typed steer or resume can include `add_items` and a routing `decision`.
-Keeper must show each additional key as claimed by the principal recorded at
-launch. The worker adds verified keys to the run and its `Plan-Item` trailer
+Keeper must show the launch parent's principal and, for a run-bound claim, its run ID.
+The worker adds verified keys to the run and its `Plan-Item` trailer
 allowlist. Use `--add-item KEY --decision D-ID` on the CLI. The worker checks the
 digest of `native-request.json` at reopen and at the trailer gate.
 If an admission resolves the trailer refusal for an existing commit, the

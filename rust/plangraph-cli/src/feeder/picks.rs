@@ -20,8 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(in crate::feeder) mod checks;
 mod spec;
-mod store;
+pub(in crate::feeder) mod store;
 pub(super) use store::waiting;
 
 /// The ordinary tick, as already evaluated by Keeper, policy, and local admission.
@@ -55,7 +56,7 @@ pub(super) fn observe(
     let selection = match tick {
         _ if pg_worker_core::host_launch::feeder_off(home) => Err("kill_switch"),
         Some(tick) if decision["error"] != true && decision["decision"] == "would_spawn" => {
-            select(tick, &decision["would_start"][0], &decision["host"])
+            first_pick(tick, decision)
         }
         _ => Err(reason.as_str()),
     };
@@ -85,8 +86,7 @@ struct Draft<'a> {
     rules: String,
     repository: RepoId,
     addresses: RemoteUrls,
-    ci: &'a str,
-    landing: &'a str,
+    env: &'a Env,
 }
 
 impl Draft<'_> {
@@ -110,8 +110,14 @@ impl Draft<'_> {
         card["batch_steps"] = json!({
             "base":self.spec.commit, "batch_key":id, "repo":self.repository.path,
             "origin":self.addresses.fetch[0], "origin_urls":self.addresses,
-            "writer_cap":card["writer_cap"], "ci_class_command":self.ci, "train_join_command":self.landing,
+            "writer_cap":card["writer_cap"],
         });
+        for (field, variable) in [
+            ("ci_class_command", CI_COMMAND),
+            ("train_join_command", LANDING_COMMAND),
+        ] {
+            card["batch_steps"][field] = json!(provider(self.env, variable));
+        }
         let trailer = launch_text::native_trailer(&card);
         let rules = self.rules.replace("{{writer_trailer}}", &trailer);
         let brief = launch_text::native_batch_brief(
@@ -135,10 +141,43 @@ impl Draft<'_> {
     }
 }
 
-/// Select the seed of the first ordinary native proposal and resolve its immutable inputs.
+const CI_COMMAND: &str = "PLANGRAPH_BATCH_CI_CLASS_COMMAND";
+const LANDING_COMMAND: &str = "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND";
+
+/// A provider the native batch runner can run: absolute, executable and free of redaction.
+fn provider<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
+    env.get(name)
+        .filter(|command| {
+            let path = Path::new(command);
+            path.is_absolute()
+                && can_execute(path)
+                && pg_worker_core::redact::redact(command) == **command
+        })
+        .map(String::as_str)
+}
+
+/// Check the seed item of each admitted proposal in order without changing the ordinary decision.
+fn first_pick<'a>(tick: &Tick<'a>, decision: &'a Value) -> Result<Draft<'a>, &'static str> {
+    let mut first_hold = None;
+    for proposal in decision["would_start"].as_array().into_iter().flatten() {
+        if work_deadline().is_some_and(|end| Instant::now() >= end) {
+            return Err("tick_budget");
+        }
+        match select(tick, proposal, &proposal["item_key"], &decision["host"]) {
+            Ok(draft) => return Ok(draft),
+            Err(reason) => {
+                first_hold.get_or_insert(reason);
+            }
+        }
+    }
+    Err(first_hold.unwrap_or("trial_no_selection"))
+}
+
+/// Resolve the immutable inputs of one item in an ordinary native proposal.
 fn select<'a>(
     tick: &Tick<'a>,
     proposal: &'a Value,
+    key: &Value,
     host: &'a Value,
 ) -> Result<Draft<'a>, &'static str> {
     let card = &proposal["card"];
@@ -154,7 +193,7 @@ fn select<'a>(
         .map(Path::new)
         .and_then(Path::parent)
         .ok_or("trial_pick_ineligible")?;
-    let key = proposal["item_key"]
+    let key = key
         .as_str()
         .filter(|key| valid_item_key(key))
         .ok_or("item_changed")?;
@@ -176,20 +215,9 @@ fn select<'a>(
     {
         return Err("item_changed");
     }
-    let provider = |name| {
-        tick.env
-            .get(name)
-            .filter(|command| {
-                let path = Path::new(command);
-                path.is_absolute()
-                    && can_execute(path)
-                    && pg_worker_core::redact::redact(command) == **command
-            })
-            .map(String::as_str)
-            .ok_or("pick_batch_provider_unavailable")
-    };
-    let ci = provider("PLANGRAPH_BATCH_CI_CLASS_COMMAND")?;
-    let landing = provider("PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND")?;
+    for name in [CI_COMMAND, LANDING_COMMAND] {
+        provider(tick.env, name).ok_or("pick_batch_provider_unavailable")?;
+    }
     let cap_at = Instant::now() + Duration::from_secs(5);
     let end = work_deadline().map_or(cap_at, |end| end.min(cap_at));
     let (repository, addresses) =
@@ -208,26 +236,7 @@ fn select<'a>(
         tick.env.get("GH_HOST").map(String::as_str),
     )
     .map_err(|_| "pick_repository_ineligible")?;
-    let key_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
-    let keeper_card = tick
-        .keeper
-        .call_before(
-            &format!("show?fmt=json&pick_card=1&key={key_query}"),
-            None,
-            Some(end),
-        )
-        .map_err(|_| "item_risk_unreadable")?;
-    let risk_tags = keeper_card["risk_tags"]
-        .as_array()
-        .filter(|_| keeper_card["key"] == key)
-        .ok_or("item_risk_unreadable")?;
-    let source = Source {
-        repo: tick.repo.into(),
-        reference: "refs/remotes/origin/main".into(),
-    };
-    let commit = source.tip().map_err(|_| "spec_not_on_main")?;
-    let tree = Inventory::read(tick.repo, &commit, end).map_err(|_| "spec_not_on_main")?;
-    let spec = spec::pin(tick.repo, &tree, commit, row, &task.files, risk_tags)?;
+    let (tree, spec) = spec_for_item(tick.repo, tick.keeper, row, &task.files, end)?;
     let rules = if tick.rules.is_absolute() {
         tick.rules
             .strip_prefix(tick.repo)
@@ -255,9 +264,45 @@ fn select<'a>(
         rules,
         repository,
         addresses,
-        ci,
-        landing,
+        env: tick.env,
     })
+}
+
+/// Verify the live item risk and all three blobs of its landed spec packet.
+fn spec_for_item(
+    repo: &Path,
+    keeper: &dyn Transport,
+    row: &Value,
+    files: &[String],
+    end: Instant,
+) -> Result<(Inventory, Spec), &'static str> {
+    let key = row["key"].as_str().ok_or("item_changed")?;
+    let key_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
+    let keeper_card = keeper
+        .call_before(
+            &format!("show?fmt=json&pick_card=1&key={key_query}"),
+            None,
+            Some(end),
+        )
+        .map_err(|error| {
+            if error == "item_card_missing" {
+                "item_card_missing"
+            } else {
+                "item_risk_unreadable"
+            }
+        })?;
+    let risk_tags = keeper_card["risk_tags"]
+        .as_array()
+        .filter(|_| keeper_card["key"] == key)
+        .ok_or("item_risk_unreadable")?;
+    let source = Source {
+        repo: repo.into(),
+        reference: "refs/remotes/origin/main".into(),
+    };
+    let commit = source.tip().map_err(|_| "spec_not_on_main")?;
+    let tree = Inventory::read(repo, &commit, end).map_err(|_| "spec_not_on_main")?;
+    let spec = spec::pin(repo, &tree, commit, row, files, risk_tags)?;
+    Ok((tree, spec))
 }
 
 /// Require the authoritative open item and matching ready revision.
@@ -337,21 +382,27 @@ fn validate_origin(address: &str) -> Result<(), &'static str> {
     }
     if let Some((_, rest)) = address.split_once("://") {
         let url = url::Url::parse(address).map_err(|_| "pick_origin_address_invalid")?;
-        if rest
-            .split('/')
-            .next()
-            .is_some_and(|authority| authority.contains('@'))
-            || !url.username().is_empty()
+        let authority = rest.split('/').next().unwrap_or_default();
+        let authority = if url.scheme() == "ssh" {
+            authority.strip_prefix("git@").unwrap_or(authority)
+        } else {
+            authority
+        };
+        if authority.contains('@')
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()
         {
             return Err("touches_secrets");
         }
-    } else if address
-        .split_once(':')
-        .is_some_and(|(authority, _)| !authority.contains(['/', '\\']) && authority.contains('@'))
-    {
+    } else if address.split_once(':').is_some_and(|(authority, path)| {
+        !authority.contains(['/', '\\'])
+            && (authority
+                .strip_prefix("git@")
+                .unwrap_or(authority)
+                .contains('@')
+                || authority.starts_with("git@") && path.contains(['?', '#']))
+    }) {
         return Err("touches_secrets");
     }
     Ok(())

@@ -23,15 +23,30 @@ case "$last" in
       *"$FIXTURE_CLAIMED"*) printf '{"error":"conflict","msg":"%s already claimed"}' "$FIXTURE_CLAIMED" ;;
       *) printf '{"epoch":4}' ;;
     esac ;;
+  */v1/release*) printf '{"key":"demo:FIXTURE"}' ;;
+  */v1/whoami*) printf '{"name":"fixture","role":"l1"}' ;;
   */v1/show) printf '{"state":"claimed","epoch":9,"claimed_by":"%s","lease_until":"2030-01-01T00:00:00Z"}' "$FIXTURE_HOLDER" ;;
   *) printf '{}' ;;
 esac
 "#;
 
 /// Resume with `body` under a configured Keeper login, and return the acknowledgement.
-fn resume(fixture: &Fixture, body: &Value, claimed: &str, holder: &str) -> Value {
+fn resume(
+    fixture: &Fixture,
+    body: &Value,
+    claimed: &str,
+    holder: &str,
+    binding: Option<&str>,
+) -> Value {
     let root = fixture.root.path();
-    write_ready_script(&root.join("bin"), "curl", KEEPER);
+    let bound = |run| {
+        KEEPER.replace(
+            "\"epoch\":9,",
+            &format!("\"epoch\":9,\"claim_run_id\":\"{run}\","),
+        )
+    };
+    let keeper = binding.map_or_else(|| KEEPER.to_owned(), bound);
+    write_ready_script(&root.join("bin"), "curl", &keeper);
     write_ready_script(
         &root.join("bin"),
         "scope-adapter",
@@ -73,6 +88,7 @@ fn a_resume_whose_key_is_claimed_is_refused_and_leaves_the_run_as_it_was() {
         &fixture.request(),
         "demo:FIXTURE",
         "fixture-other",
+        None,
     );
     assert_eq!(refused["ok"], false, "{refused:#}");
     let error = refused["error"].as_str().unwrap();
@@ -88,11 +104,18 @@ fn a_resume_that_adds_items_starts_on_the_claim_of_its_launch_parent() {
     let fixture = Fixture::new();
     let mut prior = fixture.record();
     prior["keeper_parent_principal"] = json!("fixture-parent");
+    prior["keeper_parent_run_id"] = json!("run-parent");
     fs::write(fixture.directory.join("record.json"), prior.to_string()).unwrap();
     let mut body = fixture.request();
     body["add_items"] = json!(["demo:ADDED"]);
     body["decision"] = json!("D-1");
-    let ack = resume(&fixture, &body, "demo:ADDED", "fixture-parent");
+    let denied = resume(&fixture, &body, "demo:ADDED", "fixture-parent", Some(RUN));
+    assert_eq!(denied["ok"], false, "{denied:#}");
+    let error = denied["error"].as_str().unwrap();
+    assert!(error.contains("claim run binding"), "{error}");
+    assert_eq!(fixture.record(), prior);
+    assert!(!calls(&fixture).contains("/v1/claim"));
+    let ack = resume(&fixture, &body, "demo:ADDED", "fixture-parent", None);
     assert_eq!(ack["ok"], true, "{ack:#}");
     assert_eq!(
         fixture.record()["item_keys"],

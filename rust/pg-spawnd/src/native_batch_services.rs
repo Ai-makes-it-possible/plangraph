@@ -198,7 +198,7 @@ impl Services {
     /// Keep the configured login and select the native client for run-bound writes.
     fn keeper_command(&self, verb: &str, run_bound: bool) -> Command {
         let mut command = if run_bound {
-            let mut command = pg_spawnd::lane_keeper::lease_cli(&self.run_id);
+            let mut command = pg_spawnd::lane_keeper::lease_cli(Some(&self.run_id));
             command
                 .current_dir(&self.repo_dir)
                 .env("PATH", &self.tool_path)

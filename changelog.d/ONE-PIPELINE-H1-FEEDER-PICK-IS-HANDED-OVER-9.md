@@ -1,0 +1,1 @@
+- Prepare a bounded, host-bound writer success proof for named-pick native capacity.

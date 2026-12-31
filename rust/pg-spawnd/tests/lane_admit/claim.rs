@@ -26,6 +26,8 @@ fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>
         for last do :; done
         case "$last" in
           */v1/claim*) printf '%s' "$FIXTURE_CLAIM" ;;
+          */v1/release*) printf '%s' '{"key":"demo:A"}' ;;
+          */v1/whoami*) printf '%s' '{"name":"fixture","role":"l1"}' ;;
           */v1/show) printf '%s' '{"state":"claimed","epoch":9,"claimed_by":"fixture-other"}' ;;
           *) printf '{}' ;;
         esac

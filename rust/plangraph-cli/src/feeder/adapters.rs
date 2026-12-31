@@ -335,6 +335,7 @@ fn post(
 mod launching;
 #[cfg(test)]
 use launching::pin_local;
+pub(super) use launching::spawn_command;
 pub(super) use launching::Adapters;
 
 #[cfg(test)]

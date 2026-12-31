@@ -109,6 +109,11 @@ fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
 
 /// Evaluate and publish the result of one feeder invocation.
 fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
+    if let [verb, id, paths @ ..] = args {
+        if public && verb == "start-pick" {
+            return pick_command::run(home, env, id, paths);
+        }
+    }
     if args.first().is_some_and(|verb| verb == "placement-report") {
         return placement_record::report_command(home, env, &args[1..]);
     }
@@ -136,7 +141,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             return 2;
         }
     };
-    let state = home.join(".local/state/plangraph/feeder");
+    let state = pg_worker_core::run::chain_record_pick::booking::state(home);
     // The tick's lock comes first, so that every reading of the tick is taken under it.
     let held_lock = (!o.dry).then(|| {
         fs::create_dir_all(&state)
