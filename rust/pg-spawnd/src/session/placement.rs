@@ -3,6 +3,10 @@ use super::{
     process::capture,
     Request,
 };
+use pg_worker_core::admission::{
+    live::{read_local, LiveProbe},
+    Policy,
+};
 use serde_json::{json, Value};
 use std::{
     path::Path,
@@ -17,6 +21,7 @@ pub(super) struct Placement {
     hostname: String,
     hosts: Vec<Host>,
     worker: bool,
+    live: fn(&Placement, &Host) -> Option<LiveProbe>,
 }
 
 #[derive(Clone)]
@@ -104,6 +109,7 @@ impl Placement {
             hostname,
             hosts,
             worker,
+            live: Self::read_live,
         }
     }
 
@@ -237,6 +243,13 @@ impl Placement {
                     continue;
                 }
             };
+            if let Some(reason) = self.live_refusal(&host) {
+                eprintln!("skip {name}: {reason}");
+                if explicit.is_some() {
+                    return Err(format!("{name} refused: {reason} (no queue)"));
+                }
+                continue;
+            }
             let Some(memory) = self.memory(&host, compare) else {
                 eprintln!("skip {name}: memory unknown");
                 continue;
@@ -273,6 +286,27 @@ impl Placement {
             return Ok(Host(json!({"name": name, "ssh": name})));
         }
         Err(format!("refused host {name}: unknown host"))
+    }
+
+    /// The measured shortage of CPU or work drive on this host, by the chooser's own limits.
+    /// A host that cannot be measured, such as one running an older release, is not refused here.
+    fn live_refusal(&self, host: &Host) -> Option<String> {
+        (self.live)(self, host)?.refusal(&Policy::default())
+    }
+
+    /// Read CPU, memory and every work drive in one probe: in this process for the local
+    /// host, through `pg-spawnd probe --drives` on the host's login shell otherwise.
+    fn read_live(&self, host: &Host) -> Option<LiveProbe> {
+        if host.0["memory_source"] == "windows" {
+            return None;
+        }
+        let id = host.name();
+        if self.local(host) {
+            return pg_worker_core::host_probe::probe(id).ok().map(read_local);
+        }
+        let command = format!("pg-spawnd probe --json --drives --host-id {id}");
+        let output = run_probe(&mut host.bash(&command).ok()?, 8)?;
+        serde_json::from_str(output.trim()).ok()
     }
 
     fn memory(&self, host: &Host, compare: bool) -> Option<u64> {
@@ -380,4 +414,83 @@ pub(super) fn fs_hostname() -> String {
         return String::new();
     }
     String::from_utf8_lossy(name.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use pg_worker_core::{admission::live::DriveProbe, host_probe::HostProbe};
+
+    fn reading(load1: f64, free_bytes: u64) -> LiveProbe {
+        LiveProbe {
+            probe: HostProbe {
+                host_id: "here".into(),
+                os: "linux".into(),
+                mem_total_mb: 1,
+                mem_available_mb: 1,
+                swap_total_mb: 0,
+                swap_free_mb: 0,
+                cpus: 4,
+                load1: Some(load1),
+                load5: None,
+                load15: None,
+                psi_mem_avg10: None,
+                psi_cpu_avg10: None,
+                swap_in_pages: None,
+                ts_ms: 1,
+            },
+            work_drives: vec![DriveProbe {
+                mount: "/work".into(),
+                free_bytes: Some(free_bytes),
+                total_bytes: Some(free_bytes.max(1)),
+                error: None,
+            }],
+            build_guard: None,
+        }
+    }
+
+    fn placement(live: fn(&Placement, &Host) -> Option<LiveProbe>) -> Placement {
+        let policy = json!({"hosts": [{"name": "here", "memory_floor_gib": 0.001}]});
+        let mut placement = Placement::with_hostname(
+            Some(&policy),
+            Some("implement"),
+            "here".into(),
+            "here".into(),
+        );
+        placement.live = live;
+        placement
+    }
+
+    #[test]
+    fn a_busy_cpu_or_full_work_drive_closes_the_host_and_a_measured_one_opens_it() {
+        let ok = placement(|_, _| {
+            Some(reading(
+                0.5,
+                Policy::default().work_floor_bytes + (50 << 30),
+            ))
+        });
+        assert_eq!(ok.select(None).unwrap().name(), "here");
+        let busy = placement(|_, _| {
+            Some(reading(
+                12.0,
+                Policy::default().work_floor_bytes + (50 << 30),
+            ))
+        });
+        assert_eq!(
+            busy.select(None).err().unwrap(),
+            "no host above memory floor (no queue)"
+        );
+        let full = placement(|_, _| Some(reading(0.5, 1 << 30)));
+        assert_eq!(
+            full.select(None).err().unwrap(),
+            "no host above memory floor (no queue)"
+        );
+        let named = full.select(Some("here")).err().unwrap();
+        assert!(
+            named.starts_with("here refused: disk_low:") && named.ends_with("(no queue)"),
+            "{named}"
+        );
+        let unmeasured = placement(|_, _| None);
+        assert_eq!(unmeasured.select(None).unwrap().name(), "here");
+    }
 }

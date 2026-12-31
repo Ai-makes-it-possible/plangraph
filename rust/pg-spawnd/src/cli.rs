@@ -24,11 +24,13 @@ fn parse_probe(
     reader: impl FnOnce(&str) -> Result<HostProbe, HostProbeError>,
 ) -> Result<(), String> {
     let mut json = false;
+    let mut drives = false;
     let mut host_id = None;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
+            "--drives" if !drives => drives = true,
             "--host-id" if host_id.is_none() => {
                 let value = args.next().ok_or("missing or invalid --host-id")?;
                 if value.starts_with('-') {
@@ -51,12 +53,12 @@ fn parse_probe(
         return Err("missing --json".into());
     }
     let result = reader(&id).map_err(|e| e.to_string())?;
-    writeln!(
-        out,
-        "{}",
-        serde_json::to_string(&result).map_err(|e| e.to_string())?
-    )
-    .map_err(|e| e.to_string())?;
+    let line = if drives {
+        serde_json::to_string(&pg_worker_core::admission::live::read_local(result))
+    } else {
+        serde_json::to_string(&result)
+    };
+    writeln!(out, "{}", line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -178,6 +180,9 @@ pub(crate) fn execute(
         return Ok(());
     }
     if verb.as_deref() == Some("place") {
+        if rest.first().map(String::as_str) == Some("--live") {
+            return crate::place_live::execute(&rest, out);
+        }
         return crate::place::execute(&rest, out);
     }
     #[cfg(target_os = "linux")]
@@ -503,6 +508,24 @@ mod tests {
         assert!(value.is_object());
         assert_eq!(value["host_id"], "code");
         assert_eq!(value["os"], "fixture");
+    }
+
+    #[test]
+    fn probe_with_drives_adds_the_drive_list_to_the_same_object() {
+        let (result, out) = call(&["probe", "--json", "--drives", "--host-id", "code"]);
+        assert_eq!(result, Ok(()));
+        let value: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+        assert_eq!(value["host_id"], "code");
+        assert!(value["work_drives"].is_array());
+        let (result, _) = call(&[
+            "probe",
+            "--json",
+            "--drives",
+            "--drives",
+            "--host-id",
+            "code",
+        ]);
+        assert_eq!(result, Err("unknown or duplicate flag".into()));
     }
 
     #[test]

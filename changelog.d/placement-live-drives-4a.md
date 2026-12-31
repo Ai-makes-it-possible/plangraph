@@ -1,0 +1,2 @@
+Placement now reads each computer's CPU load, memory and every work drive live: `pg-spawnd probe --json --drives` adds the drive list and the build-guard state, and session placement refuses a host that is CPU-busy, below the work-drive floor or held by the build guard, naming the reason.
+Placement can rank computers live: `pg-spawnd place --live --hosts a,b` reads load and every work drive of each, in parallel, and prints the open host with the most room.
