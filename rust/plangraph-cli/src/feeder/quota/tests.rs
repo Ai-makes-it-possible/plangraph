@@ -394,3 +394,61 @@ fn a_weekly_floor_outside_zero_to_below_100_is_refused_by_the_policy() {
         );
     }
 }
+
+#[test]
+fn a_reset_is_taken_only_from_an_account_whose_windows_are_all_fresh() {
+    let mut old = window_row("b", "5h", 90, Some(NOW + 50));
+    old["created_at"] = json!(NOW - 100_000);
+    let rows = json!([
+        window_row("a", "weekly", 40, Some(NOW + 700)),
+        // `b` is exhausted too, but one of its windows is old: its reset says nothing.
+        window_row("b", "weekly", 40, Some(NOW + 100)),
+        old,
+    ]);
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, Some(45.0), NOW, 900),
+        Some(NOW + 700)
+    );
+}
+
+#[test]
+fn the_weekly_floor_never_sits_below_the_ordinary_floor_when_dating_a_reset() {
+    let rows = json!([window_row("a", "weekly", 8, Some(NOW + 300))]);
+    // Eight percent is at or below the ordinary floor of 10 even when the weekly floor says 5.
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, Some(5.0), NOW, 900),
+        Some(NOW + 300)
+    );
+}
+
+#[test]
+fn an_old_week_is_reported_as_stale_not_as_unknown() {
+    use super::super::writer_order::{budget_quota, Quota};
+    let mut old_week = window_row("a", "weekly", 90, None);
+    old_week["created_at"] = json!(NOW - 100_000);
+    let mut broken = window_row("b", "5h", 90, None);
+    broken.as_object_mut().unwrap().remove("created_at");
+    let rows = json!([
+        window_row("a", "5h", 90, None),
+        old_week,
+        window_row("b", "weekly", 90, None),
+        broken,
+    ]);
+    let quota = budget_quota(&sonnet_budget(), Some(&rows), NOW, 900);
+    assert!(matches!(quota, Quota::Stale), "{quota:?}");
+}
+
+#[test]
+fn an_account_the_headroom_calls_incomplete_is_left_out_of_the_reset_date_too() {
+    let mut undated = window_row("b", "5h", 90, None);
+    undated.as_object_mut().unwrap().remove("created_at");
+    let rows = json!([
+        window_row("a", "weekly", 40, Some(NOW + 700)),
+        window_row("b", "weekly", 40, Some(NOW + 100)),
+        undated,
+    ]);
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, Some(45.0), NOW, 900),
+        Some(NOW + 700)
+    );
+}

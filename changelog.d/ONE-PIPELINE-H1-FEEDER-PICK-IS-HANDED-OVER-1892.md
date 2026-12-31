@@ -1,1 +1,1 @@
-- The shipped feeder writer order adds Claude Sonnet 5.6 after Sol while less than 45 percent of the Claude week is used, and the stop at both ceilings names the real reset time in `provider_limit_until`.
+- The feeder can serve a second writer model whose one account must meet both its ordinary and its weekly floor, and `provider_limit_until` names the earliest reset of an account with fresh windows; the shipped policy still names only Sol.

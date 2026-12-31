@@ -94,7 +94,7 @@ pub(super) fn headroom<'a>(accounts: impl Iterator<Item = &'a quota::AccountQuot
     let fresh = accounts
         .filter_map(|account| {
             stale |= account.stale;
-            account.fresh.filter(|_| !account.incomplete)
+            account.usable()
         })
         .reduce(f64::max);
     match fresh {
@@ -124,9 +124,7 @@ pub(super) fn budget_quota(
     let weeks = quota::account_quota(&weekly_rows, &budget.quota_provider, now, max_age);
     let weekly = headroom(weeks.values());
     // One account must meet both floors: its lowest window and its own fresh week.
-    let fresh = |account: Option<&quota::AccountQuota>| {
-        account.and_then(|a| a.fresh.filter(|_| !a.incomplete))
-    };
+    let fresh = |account: Option<&quota::AccountQuota>| account.and_then(|a| a.usable());
     let mut best: Option<f64> = None;
     let mut ceiling = false;
     for (name, account) in &accounts {
@@ -139,9 +137,11 @@ pub(super) fn budget_quota(
             best = Some(best.map_or(left, |b| b.max(left)));
         }
     }
+    let stale = accounts.values().chain(weeks.values()).any(|a| a.stale);
     match (best, ceiling, all, weekly) {
         (Some(percent), ..) => Quota::Fresh(percent),
         (None, true, ..) => Quota::Ceiling,
+        (None, false, Quota::Fresh(_), Quota::Fresh(_)) if stale => Quota::Stale,
         (None, false, Quota::Fresh(_), Quota::Fresh(_)) => Quota::Unknown,
         (None, false, Quota::Fresh(_), other) => other,
         (None, false, other, _) => other,

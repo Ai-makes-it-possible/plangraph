@@ -28,16 +28,6 @@ model = "gpt-6.2-sol"
 quota_provider = "codex"
 remaining_floor_percent = 10.0
 
-# While Sol is at its floor, Sonnet writes until 45 percent of the Claude week is used (D-7786):
-# strictly more than 55 percent of the week must remain. The 5-hour window keeps the ordinary
-# floor, so Sonnet does not stop for hours in an allowed week. A missing or old weekly reading
-# closes the pick.
-[[writer_models]]
-model = "claude-sonnet-5-6"
-quota_provider = "claude"
-remaining_floor_percent = 10.0
-weekly_floor_percent = 55.0
-
 # The names are the ids of the host registry. Former names are read as these ids.
 [max_writers]
 coding-vm = 3

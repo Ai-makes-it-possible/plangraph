@@ -1,4 +1,5 @@
-//! The shipped writer order: Sol first, Sonnet while the Claude week is below 45 percent used.
+//! A writer order with Sonnet as second writer, built from fixtures: Sol first, Sonnet while the
+//! Claude week is below 45 percent used. The shipped policy names only Sol.
 use super::*;
 
 const SONNET: &str = "claude-sonnet-5-6";
@@ -21,11 +22,18 @@ fn five_hour(remaining: i64) -> Value {
         "created_at":TICK,"next_reset_at":FIVE_HOUR_RESET})
 }
 
-/// The deployed policy with the Sonnet route and an independent reviewer installed.
+const SONNET_BLOCK: &str = r#"
+[[writer_models]]
+model = "claude-sonnet-5-6"
+quota_provider = "claude"
+remaining_floor_percent = 10.0
+weekly_floor_percent = 55.0
+"#;
+
+/// The deployed policy plus a fixture Sonnet block, the Sonnet route and an independent reviewer.
 fn shipped() -> Live {
-    let mut table: toml::Table = include_str!("../../../../../../../deploy/feeder/policy.toml")
-        .parse()
-        .unwrap();
+    let text = include_str!("../../../../../../../deploy/feeder/policy.toml");
+    let mut table: toml::Table = format!("{text}{SONNET_BLOCK}").parse().unwrap();
     // Keep this fixture focused on the deployed model order and quota floors.
     table.remove("landing_backlog_max");
     table.remove("open_pr_bound");
@@ -44,6 +52,18 @@ fn shipped() -> Live {
     live.options.open_pulls = |_, _| Ok(0);
     live.options.landing_backlog = |_, _, _| Default::default();
     live
+}
+
+#[test]
+fn the_shipped_policy_still_names_only_sol() {
+    let text = include_str!("../../../../../../../deploy/feeder/policy.toml");
+    let policy = crate::feeder::policy::Policy::parse(text).unwrap();
+    let models: Vec<_> = policy
+        .writer_models
+        .iter()
+        .map(|m| m.model.as_str())
+        .collect();
+    assert_eq!(models, ["gpt-6.2-sol"]);
 }
 
 #[test]
