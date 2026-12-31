@@ -209,6 +209,34 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
     }
 }
 
+/// The controller reads both vote forms; one identity counts once whichever form arrives first.
+#[test]
+fn old_and_compact_votes_of_one_identity_count_once() {
+    let state = tempfile::tempdir().unwrap();
+    let roster = vec![Item { key: "fixture:ONE".into(), revision: "1".into() }];
+    let mut compact = compact_vote();
+    compact.detail.summary.as_mut().unwrap().items_sha256 = VoteSummary::items_digest(&roster);
+    let mut old = compact.clone();
+    old.detail.summary = None;
+    old.common.items = roster;
+    let run = old.common.writer_run_id.clone();
+    // The sender's current form reaches the controller on its own.
+    write(state.path(), &old).unwrap();
+    assert_eq!(read::<Vote>(state.path(), &run).unwrap(), Some(old.clone()));
+    // The compact form of the same vote is the next attempt of the same record.
+    compact.common.attempt = 2;
+    write(state.path(), &compact).unwrap();
+    assert_eq!(read::<Vote>(state.path(), &run).unwrap(), Some(compact.clone()));
+    // An old-form retry after that is a further attempt, never a second record.
+    old.common.attempt = 3;
+    write(state.path(), &old).unwrap();
+    assert_eq!(read::<Vote>(state.path(), &run).unwrap(), Some(old.clone()));
+    // A different roster is a different identity in either form.
+    old.common.attempt = 4;
+    old.common.items = vec![Item { key: "fixture:TWO".into(), revision: "1".into() }];
+    assert!(write(state.path(), &old).is_err());
+}
+
 /// An ended run turns a compact waiting vote into one refusal and repeats without a new attempt.
 #[test]
 fn ended_run_refuses_a_waiting_compact_vote_once() {
