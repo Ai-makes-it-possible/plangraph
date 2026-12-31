@@ -85,7 +85,8 @@ struct Draft<'a> {
     rules: String,
     repository: RepoId,
     addresses: RemoteUrls,
-    env: &'a Env,
+    ci_class_command: String,
+    train_join_command: String,
 }
 
 impl Draft<'_> {
@@ -111,12 +112,8 @@ impl Draft<'_> {
             "origin":self.addresses.fetch[0], "origin_urls":self.addresses,
             "writer_cap":card["writer_cap"],
         });
-        for (field, variable) in [
-            ("ci_class_command", CI_COMMAND),
-            ("train_join_command", LANDING_COMMAND),
-        ] {
-            card["batch_steps"][field] = json!(provider(self.env, variable));
-        }
+        card["batch_steps"]["ci_class_command"] = json!(self.ci_class_command);
+        card["batch_steps"]["train_join_command"] = json!(self.train_join_command);
         let trailer = launch_text::native_trailer(&card);
         let rules = self.rules.replace("{{writer_trailer}}", &trailer);
         let brief = launch_text::native_batch_brief(
@@ -214,9 +211,12 @@ fn select<'a>(
     {
         return Err("item_changed");
     }
-    for name in [CI_COMMAND, LANDING_COMMAND] {
-        provider(tick.env, name).ok_or("pick_batch_provider_unavailable")?;
-    }
+    let [ci_class_command, train_join_command] = [CI_COMMAND, LANDING_COMMAND].map(|name| {
+        provider(tick.env, name)
+            .map(str::to_owned)
+            .ok_or("pick_batch_provider_unavailable")
+    });
+    let (ci_class_command, train_join_command) = (ci_class_command?, train_join_command?);
     let cap_at = Instant::now() + Duration::from_secs(5);
     let end = work_deadline().map_or(cap_at, |end| end.min(cap_at));
     let (repository, addresses) =
@@ -263,7 +263,8 @@ fn select<'a>(
         rules,
         repository,
         addresses,
-        env: tick.env,
+        ci_class_command,
+        train_join_command,
     })
 }
 
@@ -381,27 +382,21 @@ fn validate_origin(address: &str) -> Result<(), &'static str> {
     }
     if let Some((_, rest)) = address.split_once("://") {
         let url = url::Url::parse(address).map_err(|_| "pick_origin_address_invalid")?;
-        let authority = rest.split('/').next().unwrap_or_default();
-        let authority = if url.scheme() == "ssh" {
-            authority.strip_prefix("git@").unwrap_or(authority)
-        } else {
-            authority
-        };
-        if authority.contains('@')
+        if rest
+            .split('/')
+            .next()
+            .is_some_and(|authority| authority.contains('@'))
+            || !url.username().is_empty()
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()
         {
             return Err("touches_secrets");
         }
-    } else if address.split_once(':').is_some_and(|(authority, path)| {
-        !authority.contains(['/', '\\'])
-            && (authority
-                .strip_prefix("git@")
-                .unwrap_or(authority)
-                .contains('@')
-                || authority.starts_with("git@") && path.contains(['?', '#']))
-    }) {
+    } else if address
+        .split_once(':')
+        .is_some_and(|(authority, _)| !authority.contains(['/', '\\']) && authority.contains('@'))
+    {
         return Err("touches_secrets");
     }
     Ok(())
