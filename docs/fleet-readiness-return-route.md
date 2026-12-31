@@ -10,7 +10,10 @@ report from one trusted controller.
 On the collecting worker's `self` entry in the existing version 1 host registry,
 set `env.PG_FLEET_READY_CONTROLLER` to a registered canonical ID or alias to opt
 in explicitly. An unset key retains discovery through a unique `keeper`
-deployment role. A configured value must resolve unambiguously. The selected
+deployment role. A configured value must resolve unambiguously. The selected account needs current
+reports in its own `~/.local/state/plangraph/host-ready/`: the deploy manifest installs the
+sweep timer only for the Keeper role, so install and verify it on any other controller as
+described for `host-ready.timer` in [host tools](host-tools.md). The selected
 entry must identify a distinct host and supply an existing POSIX SSH or WSL guest
 route. A controller with local transport needs an explicit usable SSH target.
 When the controller is unavailable the collector reports the reason and leaves
@@ -32,8 +35,9 @@ ID. The report must name that exact ID, carry the sweep's original timestamp,
 and contain a valid readiness verdict. Registry aliases select routes. The
 collector keeps both the observation identity and the report identity intact.
 
-The controller SSH call has a five-second limit. The Linux destination runs
-the report read under a four-second timeout, including inside a WSL guest.
+The controller SSH call and each peer snapshot read have a five-second limit. The Linux destination runs
+the read under a four-second timeout, including inside a WSL guest. A read that the
+destination timeout ended is reported as `command timed out`, not as a missing report.
 Two WSL routes on a shared Windows endpoint can name distinct distributions
 or explicit Windows accounts. A same-distribution route with an implicit
 account is ambiguous. The collector compares numeric addresses in canonical
@@ -45,7 +49,9 @@ a trailing dot or WSL guest identity.
 
 The collector checks readiness after the history writes and again before the
 private placement request is atomically replaced. If evidence expires while the
-request is staged, it restages without the expired readiness and disk values.
+request is staged, it restages without the expired readiness and disk values. A host reading
+that is older than the reading age limit at that moment is restaged as an old snapshot: no
+measurements or capabilities, with the age as its observation error.
 Physical observations and writer occupancy keep their original meaning.
 
 In the request, `capabilities.checked_at` remains the original sweep's Unix

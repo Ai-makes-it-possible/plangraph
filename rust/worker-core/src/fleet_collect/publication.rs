@@ -1,5 +1,7 @@
 //! Publish the shared placement request after the fleet histories have settled.
-use crate::admission::{host_ready_age, shadow::write_writer_checked, Demand, HostReading};
+use crate::admission::{
+    host_ready_age, reading_age, shadow::write_writer_checked, Demand, HostReading,
+};
 use serde_json::{json, Value};
 use std::{cell::Cell, io, path::Path, time::Duration};
 
@@ -27,8 +29,38 @@ impl CollectedHost {
         host_ready_age(seconds, 0)
     }
 
+    /// A collected reading may serve placement only while it is within the shared age limit.
+    fn snapshot_age(&self, now: Duration) -> Result<(), String> {
+        if self.reading.observation_error.is_some() {
+            return Ok(());
+        }
+        reading_age(now.as_secs(), self.reading.ts)
+    }
+
+    /// Replace a reading that expired during staging by the same shape an old snapshot gets at
+    /// collection: no measurements, no capabilities, and the age as the observation error.
+    fn refuse_old_snapshot(&mut self, now: Duration) {
+        if let Err(reason) = self.snapshot_age(now) {
+            let old = std::mem::take(&mut self.reading);
+            self.checked_at = None;
+            self.reading = HostReading {
+                host: old.host,
+                host_class: old.host_class,
+                ts: old.ts,
+                reachable: true,
+                placement_open: old.placement_open,
+                controller: old.controller,
+                placement_fallback: old.placement_fallback,
+                mem_floor_mb: old.mem_floor_mb,
+                observation_error: Some(reason),
+                ..HostReading::default()
+            };
+        }
+    }
+
     /// Keep physical observations while withholding disk and capabilities on a refusal.
     fn refuse_expired(&mut self, now: Duration) {
+        self.refuse_old_snapshot(now);
         if let Err(reason) = self.readiness_age(now) {
             self.checked_at = None;
             self.reading.capabilities = None;
@@ -85,9 +117,12 @@ pub(super) fn write(
         let expired_at = Cell::new(None);
         let result = write_writer_checked(state, now.as_secs(), demand, &rows, &|| {
             let at = clock();
-            if hosts.iter().any(|host| host.readiness_age(at).is_err()) {
+            if hosts
+                .iter()
+                .any(|host| host.readiness_age(at).is_err() || host.snapshot_age(at).is_err())
+            {
                 expired_at.set(Some(at));
-                return Err(io::Error::other("readiness expired before publication"));
+                return Err(io::Error::other("evidence expired before publication"));
             }
             Ok(())
         });

@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SNAPSHOT_LIMIT: Duration = Duration::from_secs(6);
+const SNAPSHOT_LIMIT: Duration = Duration::from_secs(5);
 const CONTROLLER_LIMIT: Duration = Duration::from_secs(5);
 const REMOTE_TIMEOUT: &str = "exec /usr/bin/timeout --signal=KILL 4s";
 const CONTROLLER: &str = "PG_FLEET_READY_CONTROLLER";
@@ -230,11 +230,18 @@ fn remote_file(host: &HostEntry, path: &Path) -> io::Result<Vec<u8>> {
         {
             return Err(io::Error::other("invalid WSL snapshot path"));
         }
-        read_ssh(host, &["cat", "--", word], SNAPSHOT_LIMIT)
+        read_ssh(
+            host,
+            &["/usr/bin/timeout", "--signal=KILL", "4s", "cat", "--", word],
+            SNAPSHOT_LIMIT,
+        )
     } else {
         read_ssh(
             host,
-            &[&format!("cat -- '{}'", word.replace('\'', "'\\''"))],
+            &[&format!(
+                "{REMOTE_TIMEOUT} cat -- '{}'",
+                word.replace('\'', "'\\''")
+            )],
             SNAPSHOT_LIMIT,
         )
     }

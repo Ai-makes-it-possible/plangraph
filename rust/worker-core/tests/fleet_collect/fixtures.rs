@@ -10,19 +10,22 @@ case "$6" in
     heather)
         report='exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json'
         snapshot="$HOME/peer-state/fleet/local.json"
+        bound="exec /usr/bin/timeout --signal=KILL 4s cat --"
         case "$FIXTURE_TRANSPORT" in
             wsl)
-                [ "$#" = 13 ] || exit 9
+                [ "$#" = 13 ] || [ "$#" = 16 ] || exit 9
                 [ "$7 $8 $9 ${10}" = "wsl.exe --distribution Fixture --exec" ] || exit 9
-                if [ "${11} ${12}" = 'cat --' ] && [ "${13}" = "$snapshot" ]; then
-                    exec /bin/cat -- "$snapshot"
+                if [ "$#" = 16 ] && [ "${11} ${12} ${13} ${14} ${15}" = '/usr/bin/timeout --signal=KILL 4s cat --' ] && [ "${16}" = "$snapshot" ]; then
+                    exec /usr/bin/timeout --signal=KILL 4s /bin/cat -- "$snapshot"
                 fi
                 [ "${11} ${12}" = 'sh -c' ] && [ "${13}" = "\"$report\"" ] || exit 9
                 request=${13#\"}; request=${request%\"}
                 ;;
             posix)
                 [ "$#" = 7 ] || exit 9
-                if [ "$7" = "cat -- '$snapshot'" ]; then exec /bin/cat -- "$snapshot"; fi
+                if [ "$7" = "$bound '$snapshot'" ]; then
+                    exec /usr/bin/timeout --signal=KILL 4s /bin/cat -- "$snapshot"
+                fi
                 [ "$7" = "$report" ] || exit 9
                 request=$7
                 ;;
@@ -60,9 +63,46 @@ pub(super) fn assert_controller_destination_timeout(
     assert_eq!(peer["collected"], true, "{peer}");
     assert_eq!(
         peer["readiness_refusal"],
-        "local: host-ready identity mismatch; controller: command failed"
+        "local: host-ready identity mismatch; controller: command timed out"
     );
     fs::remove_file(report).unwrap();
+}
+
+/// Block a real peer snapshot read: it ends at the destination timeout with a timeout reason.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_blocked_peer_snapshot(
+    snapshot: &std::path::Path,
+    sample: &impl Fn(&str) -> std::process::Output,
+) {
+    use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+    fs::remove_file(snapshot).unwrap();
+    let path = CString::new(snapshot.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the C string lives through mkfifo and names a disposable fixture path.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let start = std::time::Instant::now();
+    let reply = sample("posix");
+    let took = start.elapsed();
+    assert!(
+        took >= std::time::Duration::from_secs(4),
+        "{took:?} {reply:?}"
+    );
+    let output = String::from_utf8(reply.stdout).unwrap();
+    let peer: serde_json::Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(peer["collected"], false, "{peer}");
+    assert_eq!(peer["reason"], "command timed out", "{peer}");
+    fs::remove_file(snapshot).unwrap();
+}
+
+/// The healthy controller report carries every capability the chooser requires: it picks the peer.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_chooser_selects_peer(state: &std::path::Path) {
+    let request: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(state.join("placement-shadow/implement.json")).unwrap(),
+    )
+    .unwrap();
+    let choice =
+        pg_worker_core::admission::decide(&serde_json::from_value(request).unwrap()).unwrap();
+    assert_eq!(choice.host.as_deref(), Some("heather"), "{choice:?}");
 }
 
 /// Keep the original sweep time and the timer's physical readings in placement evidence.

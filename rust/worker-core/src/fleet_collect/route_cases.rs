@@ -387,6 +387,53 @@ fn publication_retains_precision_and_refuses_expiry_during_writes() {
     }
 }
 
+/// A snapshot that is fresh when collected but older than the limit by publication is withheld.
+#[test]
+fn publication_refuses_a_snapshot_that_expires_during_writes() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let history = state.join("fleet/fern.ndjson");
+    let request = state.join("placement-shadow/implement.json");
+    let registry = registry(&[entry(state, "fern", "local")]);
+    let crossed = Cell::new(false);
+    let clock = || {
+        if history.is_file() {
+            crossed.set(true);
+        }
+        Duration::new(if crossed.get() { 1722 } else { 1600 }, 0)
+    };
+    let checked = DateTime::from_timestamp(1500, 0).unwrap();
+    let parsed_at = DateTime::from_timestamp(1600, 0).unwrap();
+    let snapshot = json!({"probe":{"host_id":"fern","os":"linux","mem_total_mb":10,
+        "mem_available_mb":8,"swap_total_mb":0,"swap_free_mb":0,"cpus":1,"ts_ms":1600000},
+        "runs":1,"ready":0,"running_writers":1,"sessions":[],"top_rss":[],
+        "state_disk_free_bytes":100});
+    publish_checked(
+        state,
+        &registry,
+        clock,
+        |_| Ok(serde_json::from_value::<Snapshot>(snapshot.clone()).unwrap()),
+        |host| {
+            parse_ready(&report("fern", checked), host, parsed_at).map_err(|err| err.to_string())
+        },
+    )
+    .unwrap();
+    assert!(crossed.get());
+    let persisted = read_json(&request).unwrap();
+    let row = &persisted["hosts"][0];
+    assert_eq!(row["ts"], 1600);
+    assert_eq!(row["observation_error"], "unknown: reading 122 s old");
+    for field in [
+        "mem_available_mb",
+        "running_writers",
+        "capabilities",
+        "state_disk_free_bytes",
+        "work_free_bytes",
+    ] {
+        assert!(row[field].is_null(), "{field}: {row}");
+    }
+}
+
 /// Keep the diagnostic on the disk field when a valid JSON number exceeds its range.
 #[test]
 fn out_of_range_disk_is_a_schema_error() {

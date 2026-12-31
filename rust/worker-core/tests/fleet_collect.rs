@@ -214,7 +214,8 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     let checked_at = chrono::DateTime::from_timestamp(at as i64 - 130, 123_000_000).unwrap();
     let report = |host, ok, failures| {
         json!({"host":host,"ok":ok,"checked_at":checked_at.to_rfc3339(),"reachable":true,
-            "failures":failures,"sandbox_ok":true,"tools_ok":true,"disk_free_gb":300,
+            "failures":failures,"sandbox_ok":true,"tools_ok":true,"tokens_ok":true,
+            "trust_ok":true,"keeper_ok":true,"run_root_ok":true,"disk_free_gb":300,
             "cargo_build":{"free_bytes":200_u64 << 30}})
     };
     fs::write(
@@ -373,11 +374,14 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     };
     let healthy = peer_reading();
     fixtures::assert_controller_projection(&healthy, checked_at);
+    fixtures::assert_chooser_selects_peer(&state);
     fs::write(&peer_path, legacy_peer.to_string()).unwrap();
     let legacy = peer_reading();
     assert!(legacy["state_disk_free_bytes"].is_null());
     assert_eq!(legacy["work_free_bytes"], healthy["work_free_bytes"]);
     assert_eq!(legacy["mem_available_mb"], healthy["mem_available_mb"]);
+    fixtures::assert_blocked_peer_snapshot(&peer_path, &sample);
+    fs::write(&peer_path, legacy_peer.to_string()).unwrap();
     fixtures::assert_stale_snapshot(&peer_path, at, &peer_reading);
     fixtures::assert_peer_diagnostics(&peer_path, &legacy_peer, peer_reading);
     // A local publication failure still writes the outage and is visible to systemd.
