@@ -514,6 +514,6 @@ mod tests {
         booking.abort_registration(state, state).unwrap();
         let (_, phase) = Booking::read_attempt(state, ID).unwrap().unwrap();
         assert_eq!(phase, Some(Dispatch::Armed));
-        assert_eq!(booking.retry_epoch(state, phase, |_| false), Ok(10));
+        assert_eq!(booking.retry_advances(state, phase, |_| false), Ok(false));
     }
 }

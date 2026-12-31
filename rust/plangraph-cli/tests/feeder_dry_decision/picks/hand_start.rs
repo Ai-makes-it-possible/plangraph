@@ -148,7 +148,10 @@ fn hand_start_a_second_time_names_the_booked_run() {
     let feeder = trial_feeder();
     let tick = response(&mut trial(&feeder));
     let id = tick["waiting_pick"]["id"].as_str().unwrap();
-    let output = start_pick(&feeder, id).output().unwrap();
+    let output = start_pick(&feeder, id)
+        .env("FIXTURE_RECEIPT", "answer cut off")
+        .output()
+        .unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let starts = fs::read_to_string(feeder.at(STATE).join("starts.jsonl")).unwrap();
     let booked: Value = serde_json::from_str(starts.lines().next().unwrap()).unwrap();
