@@ -252,6 +252,12 @@ fn apply_for_host_with(
         let drift = profile.drift(&crate::site::host_profile::free_gb(home));
         return Ok(Some(drift.iter().map(ToString::to_string).collect()));
     }
+    if pg_worker_core::host_profile::propose::write_new(&path, host)? {
+        eprintln!(
+            "host profile {} proposed from the measured drives; review it, it applies at the next rollout",
+            path.display()
+        );
+    }
     Ok(None)
 }
 
@@ -398,4 +404,20 @@ fn profile_report_does_not_propagate_a_broken_inbox() {
     assert!(crate::oversight::host_profile_observation(home, "fixture", findings.clone()).is_err());
     report(home, "fixture", Ok(Some(findings)));
     assert_eq!(fs::read_to_string(inbox).unwrap(), "{");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_computer_without_a_profile_gets_a_proposed_one() {
+        let (repo, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let path = HostProfile::path_in(repo.path(), "fixture");
+        assert_eq!(
+            apply_for_host(repo.path(), home.path(), "fixture").unwrap(),
+            None
+        );
+        assert!(HostProfile::load(&path).is_ok(), "proposal written");
+    }
 }

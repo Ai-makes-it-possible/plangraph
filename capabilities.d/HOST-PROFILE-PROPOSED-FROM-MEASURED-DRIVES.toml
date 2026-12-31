@@ -1,0 +1,5 @@
+["plangraph host-profile propose"]
+documentation = "docs/host-tools.md"
+
+["host.drives"]
+documentation = "docs/operations/oversight-inbox.md"

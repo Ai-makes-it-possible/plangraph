@@ -268,6 +268,15 @@ dedup = "host.fleet_share:<host>:<subject>"
 to = ["overseer"]
 
 [[check]]
+id = "host.drives"
+signal = "the computer has no host profile, or a work drive with more than twice the free space of the used one is not in it"
+algorithm = "threshold"
+period = 3600
+hosts = ["all"]
+dedup = "host.drives:<host>:<subject>"
+to = ["overseer"]
+
+[[check]]
 id = "item.review"
 signal = "an item in review for 30 minutes without a review run for its head; it starts one review per head and returns the item to open"
 algorithm = "threshold"

@@ -6,7 +6,7 @@ use super::config::{expand, SiteConfig};
 use pg_worker_core::host_profile::{Drive, HostProfile};
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: plangraph host-profile (check|env|drift) PROFILE_FILE_OR_HOST";
+const USAGE: &str = "usage: plangraph host-profile (check|env|drift) PROFILE_FILE_OR_HOST | host-profile propose HOST [--write]";
 
 /// The profile of `host` in the product checkout, when it has one.
 pub fn load_for_host(
@@ -31,6 +31,9 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
     let [action, target, rest @ ..] = args else {
         return Err(USAGE.into());
     };
+    if action == "propose" {
+        return propose_cli(home, cfg, target, rest);
+    }
     let path = if Path::new(target).is_file() {
         PathBuf::from(target)
     } else {
@@ -65,4 +68,33 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// Print the profile proposed from the measured drives of this computer; with `--write` create
+/// it in the checkout, and never replace a profile that exists.
+fn propose_cli(home: &Path, cfg: &SiteConfig, host: &str, rest: &[String]) -> Result<i32, String> {
+    use pg_worker_core::host_profile::propose::{measure_local, propose};
+    let write = match rest {
+        [] => false,
+        [flag] if flag == "--write" => true,
+        _ => return Err(USAGE.into()),
+    };
+    let path = HostProfile::path_in(&expand(home, &cfg.paths.checkout), host);
+    if path.exists() {
+        println!("KEEP {} exists; not proposed", path.display());
+        return Ok(0);
+    }
+    let text = propose(host, &measure_local())?;
+    if !write {
+        print!("{text}");
+        return Ok(0);
+    }
+    if !pg_worker_core::host_profile::propose::write_new(&path, host)
+        .map_err(|e| format!("profile {}: {}", path.display(), e.kind()))?
+    {
+        println!("KEEP {} exists; not replaced", path.display());
+        return Ok(0);
+    }
+    println!("WROTE {}", path.display());
+    Ok(0)
 }

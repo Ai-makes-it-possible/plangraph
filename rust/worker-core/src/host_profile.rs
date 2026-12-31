@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod drive_drift;
+pub mod propose;
 pub use drive_drift::{Drift, WslDisk};
 
 /// What a drive is used for.

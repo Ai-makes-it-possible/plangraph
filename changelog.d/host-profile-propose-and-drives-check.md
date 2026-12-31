@@ -1,0 +1,1 @@
+Propose a host profile from the measured work drives with plangraph host-profile propose HOST [--write], which never replaces an existing profile, and warn in the oversight inbox when a computer has no profile or its profile omits a much roomier work drive.

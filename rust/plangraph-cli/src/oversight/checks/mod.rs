@@ -36,6 +36,7 @@ pub(super) mod feeder_shadow;
 mod feeder_tests;
 mod fleet_projection;
 pub(super) mod friction;
+mod host_drives;
 mod host_fleet_share;
 mod host_load;
 mod install_current;
@@ -117,6 +118,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     cargo_cache::ID,
     memory::ID,
     host_load::ID,
+    host_drives::ID,
     host_fleet_share::ID,
     wsl_interop::ID,
     ci_variables::ID,
@@ -184,6 +186,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         cargo_cache::ID => cargo_cache::evaluate(ctx),
         memory::ID => memory::evaluate(ctx),
         host_load::ID => host_load::evaluate(ctx),
+        host_drives::ID => host_drives::evaluate(ctx),
         host_fleet_share::ID => host_fleet_share::evaluate(ctx),
         wsl_interop::ID => wsl_interop::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),

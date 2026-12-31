@@ -53,3 +53,25 @@ fn home_prefixes_expand_for_the_local_host() {
         );
     }
 }
+
+#[test]
+fn propose_writes_a_missing_profile_and_never_replaces_one() {
+    let drive = tempfile::tempdir().unwrap();
+    let (home, cfg, host) = setup(drive.path());
+    let existing = home.path().join("product/configuration/hosts/box.toml");
+    let before = fs::read_to_string(&existing).unwrap();
+    let write = ["propose".into(), host, "--write".into()];
+    assert_eq!(run(home.path(), &cfg, &write).unwrap(), 0);
+    assert_eq!(fs::read_to_string(&existing).unwrap(), before);
+
+    let fresh = home.path().join("product/configuration/hosts/fresh.toml");
+    let args = ["propose".into(), "fresh".into()];
+    assert_eq!(run(home.path(), &cfg, &args).unwrap(), 0);
+    assert!(!fresh.exists(), "printing alone writes nothing");
+    let write = ["propose".into(), "fresh".into(), "--write".into()];
+    assert_eq!(run(home.path(), &cfg, &write).unwrap(), 0);
+    assert!(HostProfile::load(&fresh).is_ok());
+    fs::write(&fresh, "host = \"fresh\"\n# mine\n").unwrap();
+    assert_eq!(run(home.path(), &cfg, &write).unwrap(), 0);
+    assert!(fs::read_to_string(&fresh).unwrap().contains("# mine"));
+}

@@ -127,6 +127,11 @@ host unavailable.
 `plangraph oversight run --check host.load` is a diagnostic. It compares a fresh reading with the
 scheduled baseline, prints a `HOST-LOAD` line and changes no stored reading, schedule or finding.
 
+The check `host.drives` warns once per problem when the computer has no host profile, or when a work
+drive with more than twice the free space of the roomiest listed drive is not in its profile. It
+measures the mounts and changes nothing; `plangraph host-profile propose HOST --write` creates a
+missing profile and never replaces one.
+
 The view holds, for each host, the tasks started per second, the processors each group kept
 busy, the units that restarted and how often, and the number of restarting units.
 `unattributed` is CPU time that no listed process accounts for, mostly work that started and

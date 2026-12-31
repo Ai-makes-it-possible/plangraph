@@ -145,7 +145,7 @@ build and worktree drive the profile's selection rule picks from the free space 
 (`most-free`, `round-robin` rotates across runs, `ordered`, `pinned`); no drive with room is a
 refusal. `host-profile check` validates a profile (a file or a host id), `env` prints the unit
 environment file with `$HOME` substituted, and `drift` lists drives that are missing or below
-`min_free_gb` (exit 1).
+`min_free_gb` (exit 1). `propose HOST [--write]` prints a profile built from the measured work mounts, or creates it when none exists; see docs/host-classes.md.
 On Linux, `env` and `drift` verify that build, worktree, and WSL drives are mounted before
 using their free-space readings. An unmounted drive appears as missing.
 Host-run reserves a round-robin cursor under the shared drive cursor lock and reports
