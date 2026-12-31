@@ -123,6 +123,13 @@ pub(crate) fn home_from<T>(get: impl Fn(&'static str) -> Option<T>) -> Option<T>
     get("HOME").or_else(|| get("USERPROFILE"))
 }
 
+/// The process environment without the names or values that are not Unicode.
+pub fn process_unicode() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
 /// Load configured values without built-in defaults or unrelated non-Unicode values.
 pub fn configured_process() -> Result<BTreeMap<String, String>, String> {
     configured(

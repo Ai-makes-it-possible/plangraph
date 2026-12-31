@@ -69,7 +69,13 @@ pub fn run_selected(
     mode: Mode,
     component: Option<&str>,
 ) -> (i32, Vec<String>) {
-    run_selected_with_env(home, manifest, mode, component, &std::env::vars().collect())
+    run_selected_with_env(
+        home,
+        manifest,
+        mode,
+        component,
+        &crate::env::process_unicode(),
+    )
 }
 
 /// Dispatch setup using the same merged settings as the CLI's other commands.
