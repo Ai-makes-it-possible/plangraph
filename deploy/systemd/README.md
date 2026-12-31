@@ -243,7 +243,9 @@ The dry run shows unit operations from the candidate revision. The
 `keeper` host role includes the Keeper backup binary, and `with_keeper_backup`
 adds it to another host; see [Keeper backup](../../docs/keeper-backup.md#install-keeper-host-after-the-merge).
 Set PATH and the
-pinned Cargo target in `host-sync.env` for the local build fallback.
+pinned Cargo target in `host-sync.env` for the local build fallback. On a host with
+several build drives the build runs in the target of the drive the placement chose, also
+when the pinned target names another listed drive; a target on no listed drive is refused.
 
 If a configured build mount is below the disk floor, a local release build
 runs one cache-only reaper pass and then samples the mounts again. The pass
