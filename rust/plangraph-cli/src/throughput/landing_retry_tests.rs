@@ -49,7 +49,7 @@ fn telemetry_queue_query_carries_branch_to_receipt() {
         }}});
         write_executable(
             &gh,
-            &format!(
+            format!(
                 "#!/bin/sh\n[ \"$*\" = 'api graphql --input -' ] || exit 1\nbody=$(cat)\ncase \"$body\" in\n  *'headRefName headRepository {{ nameWithOwner }}'*) ;;\n  *) exit 1 ;;\nesac\nprintf '%s\\n' '{response}'\n"
             ),
         );

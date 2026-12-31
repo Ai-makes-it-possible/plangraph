@@ -181,6 +181,14 @@ fn telemetry_move_preserves_producer_usage_days_after_an_accepted_part_collision
     let new = "fixture/after";
     let cutoff = 2 * DAY + 3600;
     let id = session_tag("fixture-rename-session");
+    // Telemetry exports only shipped model names.
+    let shipped = |side: &str| {
+        if side == "review" {
+            "claude-sonnet-5-5"
+        } else {
+            "gpt-6.2-sol"
+        }
+    };
     let store = |repo, day, observed, side: &str, role: &str, total| {
         let mut inputs = Inputs::load(&Env::new()).unwrap();
         inputs.sessions = Some(Sessions {
@@ -195,7 +203,7 @@ fn telemetry_move_preserves_producer_usage_days_after_an_accepted_part_collision
                     ended: Some(day + 60),
                     role: Some(role.into()),
                     item: Some(format!("{side}-project:ITEM")),
-                    model: Some(format!("{side}-model")),
+                    model: Some(shipped(side).into()),
                     tokens: Some(Tokens {
                         total,
                         ..Tokens::default()
@@ -246,14 +254,14 @@ fn telemetry_move_preserves_producer_usage_days_after_an_accepted_part_collision
     };
     let filtered = |chart: &page::Chart, side: &str| {
         let project = format!("{side}-project");
-        let model = format!("{side}-model");
+        let model = shipped(side);
         let computer = format!("{side}-computer");
         chart
             .series
             .iter()
             .filter(|series| {
                 series.dimensions.project.as_deref() == Some(project.as_str())
-                    && series.dimensions.model.as_deref() == Some(model.as_str())
+                    && series.dimensions.model.as_deref() == Some(model)
                     && series.dimensions.computer.as_deref() == Some(computer.as_str())
             })
             .flat_map(|series| &series.values)

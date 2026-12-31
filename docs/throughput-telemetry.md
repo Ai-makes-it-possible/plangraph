@@ -319,3 +319,5 @@ collector is unknown. Quiet and unknown coverage withhold new merge-chart
 findings. A fresh chart record clears its open finding on the next check.
 
 Session telemetry exports only model names from the shipped catalog; any other observed name is exported as unknown, and active or resumed usage stays visible while no native acceptance exists.
+
+The repository-move and landing-retry tests use shipped model names, because the exporter drops any other name.

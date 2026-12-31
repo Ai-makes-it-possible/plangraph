@@ -52,3 +52,5 @@ New host probes or synthetic readings. Legacy numbers carried for the current ca
 At four computers and four disks each the projected file is under 300 KB. CPU, memory and disk tracks visibly break at missing slots and statistics use observed values. UI-FLOW-SCALE holds.
 
 Resource history never answers for admission; a missing reading stays missing.
+
+The harness inbox tests pass their host slice by reference.

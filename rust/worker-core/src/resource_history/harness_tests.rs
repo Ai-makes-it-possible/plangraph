@@ -323,7 +323,7 @@ fn resource_history_harness_recovers_an_invalid_inbox() {
     let host = json!({"host":"fixture","readable":true,(SOURCE):{"complete":true,"records":[{
         "id":session_tag("fixture"), "role":"plan-order", "last":20
     }]}});
-    Inbox::record(&path, &[host.clone()], 30).unwrap();
+    Inbox::record(&path, std::slice::from_ref(&host), 30).unwrap();
     let recovered = Inbox::load(&path).unwrap();
     assert_eq!(
         recovered.hosts["fixture"].reason.as_deref(),
