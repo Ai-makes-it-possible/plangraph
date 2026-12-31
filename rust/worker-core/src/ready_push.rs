@@ -37,6 +37,34 @@ fn reports(dir: &Path, registry: &HostRegistry) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+/// The set plus, for a host the sweep names by its id but that knows itself by an alias, its own
+/// report again under that alias: the reader needs the file name and the `host` field to carry
+/// the worker's own name. The time of measurement is untouched.
+fn with_alias_copies(set: &[(String, Vec<u8>)], host: &HostEntry) -> Vec<(String, Vec<u8>)> {
+    let mut all = set.to_vec();
+    let own = set
+        .iter()
+        .find(|(name, _)| *name == format!("{}.json", host.id));
+    for alias in &host.aliases {
+        let valid = !alias.is_empty()
+            && alias
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
+        let name = format!("{alias}.json");
+        if !valid || all.iter().any(|(taken, _)| *taken == name) {
+            continue;
+        }
+        let renamed = own
+            .and_then(|(_, bytes)| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+            .map(|mut row| {
+                row["host"] = alias.as_str().into();
+                row.to_string().into_bytes()
+            });
+        all.extend(renamed.map(|bytes| (name, bytes)));
+    }
+    all
+}
+
 /// Give every worker but this one the whole set. A failing host never stops the others.
 pub fn push(
     dir: &Path,
@@ -48,6 +76,7 @@ pub fn push(
     workers(registry)
         .filter(|host| host.id != local)
         .map(|host| {
+            let set = with_alias_copies(&set, host);
             let result = if set.is_empty() {
                 Err(io::Error::other("no readiness report to hand over"))
             } else {
@@ -57,9 +86,10 @@ pub fn push(
                 } else {
                     set.len()
                 };
+                let count = set.len();
                 set.chunks(size)
                     .try_for_each(|part| put(host, part))
-                    .map(|()| set.len())
+                    .map(|()| count)
             };
             (host.id.clone(), result)
         })

@@ -1,7 +1,5 @@
 //! Collect and publish the minute readings for the registry of writer hosts.
-use pg_worker_core::{
-    fleet_collect, host_projection::config_dir, hosts::HostRegistry, ready_push,
-};
+use pg_worker_core::{fleet_collect, host_projection::config_dir, hosts::HostRegistry, ready_push};
 use std::{env, io, path::PathBuf, process::ExitCode};
 
 /// Report the version before resolving any host state, or collect a sample for the local identity.
@@ -25,8 +23,12 @@ fn run() -> io::Result<()> {
         let dir = home.join(".local/state/plangraph/host-ready");
         for (host, result) in ready_push::push(&dir, &registry, ready_push::ssh_put) {
             match result {
-                Ok(count) => println!("pg-fleet-series: {host}: {count} readiness reports handed over"),
-                Err(error) => eprintln!("pg-fleet-series: {host}: readiness hand-over failed: {error}"),
+                Ok(count) => {
+                    println!("pg-fleet-series: {host}: {count} readiness reports handed over")
+                }
+                Err(error) => {
+                    eprintln!("pg-fleet-series: {host}: readiness hand-over failed: {error}")
+                }
             }
         }
         return Ok(());

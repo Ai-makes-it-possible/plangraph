@@ -421,6 +421,9 @@ An old HEAD with no missing upstream commits is current. Gate changes in a topic
 branch take effect in the shared hook checkout after they merge into main and that checkout syncs.
 
 See [Fleet series history](fleet-series.md) for sampler deployment and retained readings.
+The keeper computer hands each fresh readiness report to every worker with
+`pg-fleet-series push-ready`, also under a worker's own alias; see
+[Readiness hand-over](fleet-series.md#readiness-hand-over).
 
 ### Package host readiness
 

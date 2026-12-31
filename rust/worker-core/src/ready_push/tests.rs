@@ -40,7 +40,10 @@ fn local_put(home: PathBuf) -> impl Fn(&HostEntry, &[(String, Vec<u8>)]) -> io::
             .arg(remote_script(part))
             .env("HOME", &home)
             .status()?;
-        status.success().then_some(()).ok_or_else(|| io::Error::other("sh failed"))
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| io::Error::other("sh failed"))
     }
 }
 
@@ -58,7 +61,11 @@ fn worker_without_or_with_an_old_reading_gets_the_fresh_one_unchanged() {
     let alpha = tempfile::tempdir().unwrap();
     let old = now - chrono::TimeDelta::seconds(217_900);
     fs::create_dir_all(ready_dir(alpha.path())).unwrap();
-    fs::write(ready_dir(alpha.path()).join("alpha.json"), report("alpha", old)).unwrap();
+    fs::write(
+        ready_dir(alpha.path()).join("alpha.json"),
+        report("alpha", old),
+    )
+    .unwrap();
     let alpha_host = registry.resolve("alpha").unwrap();
     assert!(
         readiness(alpha.path(), &registry, alpha_host).is_err(),
@@ -72,7 +79,10 @@ fn worker_without_or_with_an_old_reading_gets_the_fresh_one_unchanged() {
         _ => local_put(beta.path().into())(host, part),
     });
     assert_eq!(
-        outcomes.iter().map(|(h, r)| (h.as_str(), r.as_ref().ok().copied())).collect::<Vec<_>>(),
+        outcomes
+            .iter()
+            .map(|(h, r)| (h.as_str(), r.as_ref().ok().copied()))
+            .collect::<Vec<_>>(),
         [("alpha", Some(3)), ("beta", Some(3))]
     );
     for (home, id) in [(alpha.path(), "alpha"), (beta.path(), "beta")] {
@@ -82,7 +92,10 @@ fn worker_without_or_with_an_old_reading_gets_the_fresh_one_unchanged() {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
-        assert!(names.iter().all(|name| !name.ends_with(".tmp")), "{names:?}");
+        assert!(
+            names.iter().all(|name| !name.ends_with(".tmp")),
+            "{names:?}"
+        );
         assert_eq!(names.len(), 3, "{names:?}");
     }
 }
@@ -103,7 +116,10 @@ fn an_unreachable_host_does_not_stop_the_others() {
         }
     });
     assert_eq!(outcomes[0].0, "alpha");
-    assert_eq!(outcomes[0].1.as_ref().unwrap_err().to_string(), "connection refused");
+    assert_eq!(
+        outcomes[0].1.as_ref().unwrap_err().to_string(),
+        "connection refused"
+    );
     assert_eq!(outcomes[1].1.as_ref().ok(), Some(&1));
     assert!(ready_dir(beta.path()).join("alpha.json").exists());
 }
@@ -120,4 +136,35 @@ fn the_remote_step_has_no_double_quote_for_a_wsl_command_line() {
     let script = remote_script(&[("alpha.json".into(), b"{\"a\":\"it's\"}".to_vec())]);
     assert!(!script.contains('"') && !script.contains('\''), "{script}");
     assert!(script.contains("mv -f $d/.alpha.json.tmp $d/alpha.json"));
+}
+
+#[test]
+fn a_worker_that_knows_itself_by_an_alias_gets_its_report_under_that_name() {
+    let mut aliased = entry("alpha", "worker");
+    aliased["aliases"] = json!(["al"]);
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"keep","hosts":[
+            entry("keep", "keeper,worker"),
+            aliased
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let keeper = tempfile::tempdir().unwrap();
+    let dir = ready_dir(keeper.path());
+    fs::create_dir_all(&dir).unwrap();
+    let fresh = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() - 30, 0).unwrap();
+    for id in ["keep", "alpha"] {
+        fs::write(dir.join(format!("{id}.json")), report(id, fresh)).unwrap();
+    }
+    // The worker's own registry lists only itself, under the alias.
+    let own = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"al","hosts":[entry("al", "worker")]}).to_string(),
+    )
+    .unwrap();
+    let worker = tempfile::tempdir().unwrap();
+    let outcomes = push(&dir, &registry, local_put(worker.path().into()));
+    assert_eq!(outcomes[0].1.as_ref().ok(), Some(&3));
+    let ready = readiness(worker.path(), &own, own.resolve("al").unwrap()).unwrap();
+    assert_eq!(ready.capabilities.checked_at, fresh.timestamp() as u64);
 }
