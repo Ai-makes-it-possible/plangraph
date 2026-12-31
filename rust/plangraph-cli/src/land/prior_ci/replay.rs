@@ -14,6 +14,8 @@ mod named_failures;
 use named_failures::named;
 #[path = "replay_guard.rs"]
 mod guard_step;
+#[path = "replay_probe.rs"]
+mod probe;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) enum Check {
@@ -371,9 +373,16 @@ fn execute(
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let reported = reported(&check, &stdout, &stderr);
-        super::super::join_check::check_output(output)?;
-        if !reported {
-            return Err(format!("prior CI: {check:?} did not report a passing test"));
+        let result = super::super::join_check::check_output(output).and_then(|()| match reported {
+            true => Ok(()),
+            false => Err(format!("prior CI: {check:?} did not report a passing test")),
+        });
+        if let Err(error) = result {
+            let rust = matches!(check, Check::Rust(_) | Check::Target(_));
+            return Err(match rust {
+                true => format!("{error}\n{}", probe::facts(&command)),
+                false => error,
+            });
         }
         println!("prior CI replay passed: {check:?}");
     }

@@ -303,6 +303,42 @@ fn guard_command_builds_the_program_checkout_and_runs_in_the_head_checkout() {
     assert_eq!(command.get_current_dir(), Some(Path::new("/h")));
 }
 
+/// A replay that finds no passing test keeps its argv, directory, environment names and test list.
+#[test]
+fn rust_replay_facts_list_the_launch_without_environment_values() {
+    let mut run = nextest_command("p/Cargo.toml", "p", "p::t", "binary_id(=p::t)");
+    run.current_dir("/work/train/rust")
+        .env("PLANGRAPH_PROBE_NAME", "secret-value")
+        .env_remove("HOME");
+    let text = probe::launch(&run);
+    assert!(text.contains("argv:\n  nextest\n  run\n"), "{text}");
+    assert!(text.contains("  binary_id(=p::t)\n"), "{text}");
+    assert!(text.contains("cwd: /work/train/rust\n"), "{text}");
+    assert!(text.contains("  PLANGRAPH_PROBE_NAME\n"), "{text}");
+    assert!(
+        !text.contains("secret-value") && !text.contains("  HOME\n"),
+        "{text}"
+    );
+    let list = probe::list_command(&run);
+    let args: Vec<_> = list
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args.iter().filter(|a| *a == "list").count(), 1);
+    assert!(
+        args.join(" ").ends_with("--message-format oneline"),
+        "{args:?}"
+    );
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.starts_with("--no-tests") || a == "run"),
+        "{args:?}"
+    );
+    assert!(args.contains(&"binary_id(=p::t)".to_owned()));
+    assert_eq!(list.get_current_dir(), run.get_current_dir());
+}
+
 /// The replay names the package and builds only the replayed binary, not the workspace.
 #[test]
 fn rust_replay_builds_only_the_package_and_binary_of_the_failed_test() {
