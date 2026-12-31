@@ -16,6 +16,7 @@ use pg_worker_core::{
 };
 use std::process::Stdio;
 
+mod given;
 #[cfg(test)]
 mod tests;
 
@@ -91,6 +92,9 @@ fn start(
     if previous.is_none() && Booking::has_history(state, id)? {
         return Err("pick_booking_missing".into());
     }
+    let died = previous
+        .as_ref()
+        .is_some_and(|(_, phase)| matches!(phase, Some(Dispatch::Prepared | Dispatch::Armed)));
     let retry = previous
         .as_ref()
         .map(|(row, phase)| row.retry_epoch(spawner, *phase, receipts::proven_end))
@@ -101,6 +105,9 @@ fn start(
     let original = match previous {
         Some((previous, _)) => {
             previous.archive(state)?;
+            if died {
+                given::withdraw(spawner, &previous, given::DIED);
+            }
             Some(previous.sealed)
         }
         None => store::read(state)?,
@@ -144,6 +151,7 @@ fn start(
     Booking::mark_history(state, id)?;
     start_record::append(state, journal(&booked, "start"))?;
     booked.save_dispatch(state, Dispatch::Prepared)?;
+    given::publish(spawner, &booked)?;
     booked.save_dispatch(state, Dispatch::Armed)?;
     drop(batch);
     let row = match runner(&booked) {
@@ -173,13 +181,13 @@ fn start(
                 .unwrap_or("pick_start_refused"),
         );
         // A refusal never ran the writer; only a proven end of a started run charges the budget.
+        let refused = row["status"] == "refused";
+        if refused {
+            given::withdraw(spawner, &booked, &reason);
+        }
         settle(
             &booked,
-            if row["status"] == "refused" {
-                "capacity"
-            } else {
-                "failure"
-            },
+            if refused { "capacity" } else { "failure" },
             &reason,
         );
         return Err(reason);

@@ -484,3 +484,5 @@ for the quota producers.
 
 The owner page's [project standstill findings](owner-web.md#project-standstills-on-now)
 use the feeder's recorded model decision when reporting why a project is idle.
+
+The start of a named pick writes the run's `chain/pick.json` receipt (state `picked`) before the spawner is asked, so the queue and the page show which pick a run belongs to. A start that died before native registration, or a launch the spawner refused, takes that receipt back (state `withdrawn`, with the reason) and the pick can be started again.

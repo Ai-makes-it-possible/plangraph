@@ -1,6 +1,8 @@
 use super::*;
 use pg_worker_core::run::{
-    chain_record::LandingQueue, chain_record_pick::Spec, record::run_dir,
+    chain_record::{LandingQueue, Pick as Given},
+    chain_record_pick::{content_digest, Spec},
+    record::run_dir,
     record_io::atomic_write_private,
 };
 
@@ -13,7 +15,7 @@ fn item(epoch: u64, revision: &str) -> Item {
 }
 
 fn card(id: &str) -> Value {
-    json!({"batch_id":id,"item_keys":["demo:ONE"],"batch_steps":{"base":"1".repeat(40)}})
+    json!({"batch_id":id,"item_keys":["demo:ONE"],"batch_steps":{"base":"1".repeat(40),"repo":"demo/project"}})
 }
 
 fn live(epoch: u64, revision: &str) -> Result<checks::Rebuilt, String> {
@@ -144,6 +146,124 @@ fn a_refused_launch_settles_the_budget_and_allows_a_retry() {
     )
     .unwrap_err();
     assert!(second.starts_with("never sent"), "{second}");
+}
+
+/// The run's pick receipt is on disk before the spawner is asked, and says what was handed over.
+#[test]
+fn the_start_records_its_pick_before_the_spawner_is_asked() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let id = stored_pick(home);
+    let state = booking::state(home);
+    let spawner = state.parent().unwrap();
+    let seen = std::cell::RefCell::new(None);
+    let _ = start(
+        home,
+        &state,
+        spawner,
+        &id,
+        |_| live(10, "original"),
+        |booked| {
+            *seen.borrow_mut() = chain_record::read::<Given>(spawner, &booked.run).unwrap();
+            Err("stop here".into())
+        },
+        |_, _, _| (),
+    );
+    let (booked, _) = Booking::read_attempt(&state, &id).unwrap().unwrap();
+    let receipt = seen.take().expect("receipt written before the runner");
+    assert_eq!(receipt.common.state, "picked");
+    assert_eq!(receipt.common.batch_id, id);
+    assert_eq!(receipt.common.writer_run_id, booked.run);
+    assert_eq!(receipt.common.repository, "demo/project");
+    assert_eq!(receipt.common.attempt, 1);
+    assert_eq!(receipt.common.items.len(), 1);
+    assert_eq!(receipt.common.items[0].key, "demo:ONE");
+    assert_eq!(receipt.common.items[0].revision, "original");
+    assert_eq!(receipt.detail.wish, json!("demo:WISH-ONE"));
+    assert_eq!(receipt.detail.card_digest, content_digest(card(&id)));
+    assert_eq!(
+        receipt.detail.brief_digest,
+        content_digest(json!("sealed brief"))
+    );
+    assert_eq!(
+        receipt.detail.expires.timestamp(),
+        booked.pick().valid_until
+    );
+    assert_eq!(receipt.detail.created.timestamp(), booked.pick().made);
+}
+
+/// A start that died after its booking and before native registration frees the pick again.
+#[test]
+fn a_start_that_died_before_registration_frees_its_pick() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let id = stored_pick(home);
+    let state = booking::state(home);
+    let spawner = state.parent().unwrap();
+    let _ = start(
+        home,
+        &state,
+        spawner,
+        &id,
+        |_| live(10, "original"),
+        |_| Err("process died".into()),
+        |_, _, _| (),
+    );
+    let (dead, phase) = Booking::read_attempt(&state, &id).unwrap().unwrap();
+    assert_eq!(phase, Some(booking::Dispatch::Armed));
+    let second = start(
+        home,
+        &state,
+        spawner,
+        &id,
+        |_| live(10, "original"),
+        |booked| Err(format!("second {}", booked.run)),
+        |_, _, _| (),
+    )
+    .unwrap_err();
+    let (next, _) = Booking::read_attempt(&state, &id).unwrap().unwrap();
+    assert!(second.contains(&next.run), "{second}");
+    assert_ne!(next.run, dead.run);
+    let freed = chain_record::read::<Given>(spawner, &dead.run)
+        .unwrap()
+        .unwrap();
+    assert_eq!(freed.common.state, "withdrawn");
+    assert_eq!(freed.common.attempt, 2);
+    assert!(freed.common.reason.is_some_and(|reason| !reason.is_empty()));
+    let live = chain_record::read::<Given>(spawner, &next.run)
+        .unwrap()
+        .unwrap();
+    assert_eq!(live.common.state, "picked");
+}
+
+/// A refused launch never ran the writer, so its pick receipt is taken back at once.
+#[test]
+fn a_refused_launch_withdraws_its_pick_receipt() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let id = stored_pick(home);
+    let state = booking::state(home);
+    let spawner = state.parent().unwrap();
+    let _ = start(
+        home,
+        &state,
+        spawner,
+        &id,
+        |_| live(10, "original"),
+        |booked| {
+            Ok(
+                json!({"run_id":booked.run,"status":"refused","reason":"no place",
+                "writer_status_path":booked.status,"feeder_pick_id":id,"item_keys":["demo:ONE"]}),
+            )
+        },
+        |_, _, _| (),
+    );
+    let (booked, _) = Booking::read_attempt(&state, &id).unwrap().unwrap();
+    let receipt = chain_record::read::<Given>(spawner, &booked.run)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.common.state, "withdrawn");
+    assert_eq!(receipt.common.reason.as_deref(), Some("no place"));
 }
 
 /// Store a sealed trial pick, book before the runner sees it and settle only that receipt.
