@@ -1,6 +1,12 @@
 //! Exercise the existing, frozen automatic close primitive through the named-only adapter.
 use super::*;
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use crate::keeper_policy::refresh_preview::{
+    daemon::test_support::interpreter_for,
+    release::closing::{
+        tests::{index, receipt},
+        FIXTURE,
+    },
+};
 
 /// A verified merge with no live proof closes only when the named adapter is active.
 #[test]
@@ -128,12 +134,45 @@ fn named_adapter_replaces_preview_deployment_guards() {
     assert!(close_with(&no)["deployment_pending"].is_object());
     land.method("assert_not_called", &[]).unwrap();
     store.set(POLICY, &py.text("demo:ITEM").unwrap()).unwrap();
+    // The item's landing was installed and watched to its end: the close keeps that proof.
+    FIXTURE.with(|rows| {
+        *rows.borrow_mut() = Some(index(&[receipt(
+            "run-a",
+            "demo:ITEM",
+            "installed",
+            0,
+            true,
+        )]))
+    });
     let preview = close_with(&no);
+    assert_eq!(preview["install_proof"]["run"], "run-a");
     assert_eq!(preview["deployment"]["disposition"], "unknown");
     assert_eq!(preview["pinned_main"], tip);
     land.method("assert_not_called", &[]).unwrap();
     let applied = close_with(&yes);
     assert_eq!(applied["state"], "done");
     assert_eq!(applied["deployment"]["disposition"], "unknown");
+    assert_eq!(applied["install_proof"]["run"], "run-a");
+    assert_eq!(applied["install_proof"]["state"], "installed");
     land.method("assert_called_once", &[]).unwrap();
+    // The close stores its proof beside the item: the statement, then the proof text and key.
+    let stored = py
+        .arguments(&[
+            &py.text(&applied["install_proof"].to_string()).unwrap(),
+            &py.text("demo:ITEM").unwrap(),
+        ])
+        .unwrap();
+    conn.attr("execute")
+        .unwrap()
+        .method(
+            "assert_any_call",
+            &[
+                &py.text(crate::keeper_install_fault::PROOF).unwrap(),
+                &stored,
+            ],
+        )
+        .unwrap();
+    // An item no landing names closes without a proof.
+    FIXTURE.with(|rows| *rows.borrow_mut() = Some(index(&[])));
+    assert!(close_with(&yes).get("install_proof").is_none());
 }

@@ -6,13 +6,11 @@ use super::{
     scheduled_close::{self, Rules},
     Object, Python, Raw, Result,
 };
-use crate::keeper_policy::refresh_preview::{
-    deployment::{Classification, HostScope},
-    release::closing::{self, Verdict},
-};
+use crate::keeper_policy::refresh_preview::deployment::{Classification, HostScope};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
+mod faults;
 mod read;
 mod record;
 mod retry;
@@ -171,11 +169,11 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let selected = store.attr_or_none(POLICY)?;
         let item = args.tuple_at(2)?;
-        match scheduled_close::rules(py, &store, &selected, &item)? {
+        let proof = match scheduled_close::rules(py, &store, &selected, &item)? {
             Rules::Ordinary => return original.forward_preserving_error(&args, || Ok(())),
             Rules::Refuse(code, reason) => return refused(py, code, &reason),
-            Rules::MergeOnly => {}
-        }
+            Rules::MergeOnly(proof) => proof,
+        };
         let fields = store.attr("__dict__")?;
         let none = py.module("builtins")?.attr("None")?;
         let classification = classify(py, &store, &item)
@@ -224,8 +222,17 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
                 fields.remove("retry");
             }
             put(py, row, "deployment", &py.json(&deployment)?)?;
-            if let Verdict::Close(proof) = closing::current(&py.decode(&get(py, &item, "key")?)?) {
+            if let Some(proof) = proof {
                 put(py, row, "install_proof", &py.json(&proof)?)?;
+                // The proof stays with the close it justified, for the pass that watches for faults.
+                if installed(py, &store)? {
+                    query(
+                        py,
+                        &store,
+                        crate::keeper_install_fault::PROOF,
+                        &[&py.text(&proof.to_string())?, &get(py, &item, "key")?],
+                    )?;
+                }
             }
             put(py, row, "pinned_main", &pin)?;
             scheduled_close::closed(py, &selected, &item)?;

@@ -19,7 +19,8 @@ pub(in crate::keeper_policy::refresh_preview) const HELD: &str =
 /// Which gates the automatic close applies to one row.
 pub(super) enum Rules {
     Ordinary,
-    MergeOnly,
+    /// Close on the merge; the value is the install proof the same read of the watch gave.
+    MergeOnly(Option<serde_json::Value>),
     Refuse(&'static str, String),
 }
 
@@ -86,12 +87,15 @@ pub(super) fn rules<'py>(
             return Ok(Rules::Refuse("evidence_unverified", reason));
         }
         // An item of a watched landing closes on the proof of its watch, never on the merge alone.
-        if let Verdict::Wait(reason) = closing::current(&py.decode(&get(py, item, "key")?)?) {
-            return Ok(Rules::Refuse("evidence_unverified", reason));
-        }
+        // The one read of the watch gives both the gate and the proof the close keeps.
+        let proof = match closing::current(&py.decode(&get(py, item, "key")?)?) {
+            Verdict::Wait(reason) => return Ok(Rules::Refuse("evidence_unverified", reason)),
+            Verdict::Close(proof) => Some(proof),
+            Verdict::Unwatched => None,
+        };
         // Without the duty tables the ordinary gates stay: a close would lose its duty.
         return Ok(if matches!(installed(py, store), Ok(true)) {
-            Rules::MergeOnly
+            Rules::MergeOnly(proof)
         } else {
             Rules::Ordinary
         });
@@ -107,7 +111,12 @@ pub(super) fn rules<'py>(
         let reason = "deployment schema migration required".to_owned();
         return Ok(Rules::Refuse("unavailable", reason));
     }
-    Ok(Rules::MergeOnly)
+    // A named close keeps the proof too, but a waiting watch never refuses it.
+    let proof = match closing::current(&py.decode(selected)?) {
+        Verdict::Close(proof) => Some(proof),
+        _ => None,
+    };
+    Ok(Rules::MergeOnly(proof))
 }
 
 /// The first dependency that is neither done nor closed earlier in this pass.
@@ -201,7 +210,10 @@ mod tests {
             choose("plangraph:PENDING"),
             Rules::Refuse("evidence_unverified", reason) if reason.starts_with("install_watch:")
         ));
-        assert!(matches!(choose("plangraph:DONE"), Rules::MergeOnly));
-        assert!(matches!(choose("plangraph:PLAIN"), Rules::MergeOnly));
+        assert!(matches!(
+            choose("plangraph:DONE"),
+            Rules::MergeOnly(Some(proof)) if proof["run"] == "run-b"
+        ));
+        assert!(matches!(choose("plangraph:PLAIN"), Rules::MergeOnly(None)));
     }
 }

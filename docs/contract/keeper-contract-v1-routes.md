@@ -529,6 +529,11 @@ A close whose deployment scope cannot be read keeps the duty as `unresolved` wit
 the inputs of its classification. A later scheduled close pass classifies it again
 and replaces the row once the scope reads; until then the duty stays owed.
 
+A close made on an install proof whose watch later fails gets one `install_fault` audit
+row from a scheduled close pass. The pass report lists the faults no open regression
+item answers as `install_faults`. The Keeper files no incident itself; its own
+identity holds no right to, so a session with the `l1` or `router` profile does.
+
 The native daemon implements `GET /v1/undeployed`. The contract lists it
 in `native_routes`, and the Rust contract suite checks its authentication,
 method and result. It accepts optional `project`, `host` and `unit` filters.

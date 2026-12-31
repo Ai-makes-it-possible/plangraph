@@ -36,7 +36,31 @@ the last good read stay held with the reason
 other items close as before. The keys of the last good read are saved in
 `install-watch-keys` under the Keeper's `STATE_DIRECTORY`, so a restart keeps
 them. Without a saved read every scheduled close is held, with the same reason
-and the words `no earlier read is saved`.
+and the words `no earlier read is saved`. A run entry, install receipt or landing
+receipt that cannot be read, and a receipt folder that vanished after items were
+known, count as unreadable. The proof read for the close is the one stored. A
+close whose landing named no merge commit is matched to a later failure by run.
+
+### A watch that fails after the close
+
+The close keeps its `install_proof` (with repository and merge commit) as an
+`install_proof` row of `keeper_deployment_audit`. In each scheduled apply the
+Keeper reads the closes with such a row and no `install_fault` row. When the
+newest receipt of the item, for the same repository and the same merge commit, is
+`failed`, it writes one `install_fault` row (item, repository, merge commit,
+receipt and a reason) in one statement that skips an existing row, so a repeat or
+a crash leaves one. The pass report lists the faults under `install_faults` until
+an open regression item (`corrects` the closed item) answers them.
+
+The Keeper files no incident itself: its identity `system` holds no right to.
+`incident` needs role `l1` or `router` (`src/plangraph/keeper/store_cards.py:37`),
+and creating the regression item needs `_may_manage`
+(`src/plangraph/keeper/store.py:340-347`, called at
+`src/plangraph/keeper/store_create.py:181`). A session with the l1 or router
+profile files the incident on the done item; the hook opens the
+`<ID>-REGRESSION-<n>` item and the report ends. Items closed by hand or without a
+proof are never read. The item itself stays `done`: the true reopen is open work
+of `KEEPER-REVERT-FALSE-CLOSE`.
 
 ## Scheduled close during a refresh
 
