@@ -5,6 +5,7 @@ use std::path::Path;
 
 pub(super) mod booked;
 mod center;
+pub(super) mod claude_usage;
 pub(super) mod native_merge;
 pub(super) mod native_observation;
 pub(super) use center::{native_reads_local, rows_for_host, StaleQuota};

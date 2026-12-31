@@ -416,3 +416,65 @@ fn quota_export_gives_up_on_a_store_adapter_that_hangs() {
         streams(&out)
     );
 }
+
+/// A stand-in `claude` that prints one usage report and records that it was asked.
+#[cfg(unix)]
+fn fake_claude(dir: &Path, result: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("claude-fake");
+    let body = serde_json::json!({"is_error":false,"result":result}).to_string();
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho x >> \"$0.calls\"\ncat <<'EOF'\n{body}\nEOF\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+#[cfg(unix)]
+#[test]
+fn native_quota_claude_reads_only_the_current_lines_and_asks_at_most_every_ten_minutes() {
+    let home = tempfile::tempdir().unwrap();
+    let report = "SECRET-SESSIONS 48 sessions\nCurrent week (all models): 8% used \u{b7} resets Jan 7, 2999, 11am (UTC)\nSECRET-TAIL";
+    let script = fake_claude(home.path(), report);
+    let artifact = home.path().join("claude-rows.json");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("PLANGRAPH_ENV_FILE", home.path().join("none.env"))
+            .env("PLANGRAPH_NATIVE_QUOTA_WRITE", "1")
+            .env("PLANGRAPH_CLAUDE_BIN", &script)
+            .args([
+                "quota",
+                "native-observe",
+                "--provider",
+                "claude",
+                "--account",
+                "seat-a",
+                "--out",
+            ])
+            .arg(&artifact)
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert!(first.status.success(), "{}", streams(&first));
+    let row = &rows(&first)[0];
+    assert_eq!(row["provider"], "claude");
+    assert_eq!(row["window_key"], "weekly");
+    assert_eq!(row["remaining_percentage"], 92.0);
+    assert!(!streams(&first).contains("SECRET"), "{}", streams(&first));
+    assert!(!std::fs::read_to_string(&artifact)
+        .unwrap()
+        .contains("SECRET"));
+    let second = run();
+    assert!(second.status.success(), "{}", streams(&second));
+    let calls = std::fs::read_to_string(home.path().join("claude-fake.calls")).unwrap();
+    assert_eq!(
+        calls.lines().count(),
+        1,
+        "the second pass must reuse the artifact"
+    );
+}

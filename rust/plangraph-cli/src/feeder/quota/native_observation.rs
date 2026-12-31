@@ -239,19 +239,27 @@ pub(super) fn valid_account(account: &str) -> bool {
 
 /// `plangraph quota native-observe [--account ALIAS] [--out FILE]`.
 pub(super) fn run(env: &Env, args: &[String]) -> i32 {
-    let (mut account, mut out) = (None, None);
+    let (mut account, mut out, mut claude) = (None, None, false);
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
-        match (flag.as_str(), rest.next()) {
-            ("--account", Some(value)) if valid_account(value) => account = Some(value.as_str()),
+        match (flag.as_str(), rest.next().map(String::as_str)) {
+            ("--provider", Some("codex")) => claude = false,
+            ("--provider", Some("claude")) => claude = true,
+            ("--account", Some(value)) if valid_account(value) => account = Some(value),
             ("--out", Some(value)) if !value.is_empty() => out = Some(PathBuf::from(value)),
             _ => {
-                eprintln!("usage: plangraph quota native-observe [--account ALIAS] [--out FILE]");
+                eprintln!("usage: plangraph quota native-observe [--provider codex|claude] [--account ALIAS] [--out FILE]");
                 return 2;
             }
         }
     }
     let write = env.get(WRITE_SWITCH).is_some_and(|v| v == "1");
+    if claude {
+        if out.is_some() && !write {
+            eprintln!("native quota: report only, {WRITE_SWITCH} is not 1");
+        }
+        return super::claude_usage::run(env, account, out, write);
+    }
     let home = env.get("HOME").or_else(|| env.get("USERPROFILE"));
     let found = home
         .ok_or("no_session_source")

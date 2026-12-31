@@ -1,0 +1,1 @@
+- `plangraph quota native-observe --provider claude` reads the real weekly and five-hour usage of the Claude subscription from `claude -p /usage`, so the feeder can count Sonnet; `native-merge` carries those rows beside the Codex rows.

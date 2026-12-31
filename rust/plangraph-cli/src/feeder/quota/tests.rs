@@ -298,3 +298,38 @@ fn native_quota_x3_round_trips_center_reader() {
         .collect();
     assert_eq!(windows, ["5h", "weekly"]);
 }
+
+#[test]
+fn claude_rows_merge_beside_codex_rows_of_the_same_account() {
+    use super::native_merge::compose;
+    let now = 1_800_000_000_i64;
+    let iso = chrono::DateTime::from_timestamp(now - 60, 0)
+        .unwrap()
+        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    let row = |provider: &str, left: f64| {
+        json!({"provider":provider,"connection_id":"a","window_key":"weekly",
+            "remaining_percentage":left,"next_reset_at":now + 3600,"created_at":iso})
+    };
+    let natives = vec![
+        ("a".to_owned(), json!({"rows":[row("claude", 92.0)]})),
+        ("a".to_owned(), json!({"rows":[row("codex", 40.0)]})),
+    ];
+    let merged = compose(
+        &json!({"observed_at":now - 30,"rows":[]}),
+        &natives,
+        Some((600, 21_600)),
+        now,
+    )
+    .unwrap();
+    let providers: Vec<_> = merged
+        .added
+        .iter()
+        .map(|r| r["provider"].as_str().unwrap())
+        .collect();
+    assert_eq!(providers, ["claude", "codex"]);
+    assert!(merged.problems.is_empty(), "{:?}", merged.problems);
+    // A provider the reader does not know is refused.
+    let foreign = vec![("a".to_owned(), json!({"rows":[row("other", 1.0)]}))];
+    let merged = compose(&json!({"observed_at":now,"rows":[]}), &foreign, None, now).unwrap();
+    assert!(merged.added.is_empty());
+}

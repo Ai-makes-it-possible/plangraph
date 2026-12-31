@@ -34,6 +34,19 @@ one; native rows are never dropped. Without it they stay, and the reader refuses
 remove its `--native` input. Copying the files from the writer hosts to the center is not part of
 these commands.
 
+## Native Claude quota observations
+
+`plangraph quota native-observe --provider claude [--account ALIAS] [--out FILE]` runs
+`claude -p "/usage" --output-format json` (no model call, no cost; `PLANGRAPH_CLAUDE_BIN` names another
+command) and prints the rows of the lines `Current session: N% used · resets WHEN (UTC)` (window `5h`)
+and `Current week (all models): N% used · resets WHEN (UTC)` (window `weekly`). Model weeks and the rest
+of the report are never read, stored or logged. `WHEN` is `Jan 7, 2027, 11am`, `Jan 7, 11am` or `11am`
+(a time already passed means the next such time); any other zone than UTC, a missing, repeated or
+malformed line, or a reset in the past gives no row for that window: unknown, never 0 percent. The command
+may run for 60 seconds. With `PLANGRAPH_NATIVE_QUOTA_WRITE=1`, `--account` and `--out`, the file is written
+like the Codex file, and a file younger than 10 minutes is kept without asking Claude Code again.
+`native-merge` and `--native ALIAS=FILE` take the `claude` rows beside the `codex` rows of the account.
+
 ## Publishing the quota snapshot
 
 `plangraph quota --export PATH` writes the center's envelope and `plangraph quota --push

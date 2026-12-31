@@ -38,7 +38,7 @@ fn contributed(row: &Value, account: &str, now: i64) -> Option<Value> {
     let created = row["created_at"].as_str()?;
     let at = chrono::DateTime::parse_from_rfc3339(created).ok()?;
     let left = row["remaining_percentage"].as_f64()?;
-    (row["provider"] == "codex"
+    (matches!(row["provider"].as_str(), Some("codex" | "claude"))
         && row["connection_id"] == account
         && (numbered || key == "daily" || key == "weekly")
         && (0.0..=100.0).contains(&left)
@@ -52,8 +52,8 @@ fn winners(
     natives: &[(String, Value)],
     now: i64,
     problems: &mut Vec<String>,
-) -> BTreeMap<(String, String), Value> {
-    let mut latest: BTreeMap<(String, String), (i128, Option<Value>)> = BTreeMap::new();
+) -> BTreeMap<(String, String, String), Value> {
+    let mut latest: BTreeMap<(String, String, String), (i128, Option<Value>)> = BTreeMap::new();
     for (account, artifact) in natives {
         let rows = artifact["rows"].as_array().and_then(|rows| {
             rows.iter()
@@ -71,7 +71,8 @@ fn winners(
             let (Some(key), Some(at)) = (window(&row), observed(&row).and_then(stamp_ns)) else {
                 continue;
             };
-            let key = (account.clone(), key.to_owned());
+            let provider = row["provider"].as_str().unwrap_or_default().to_owned();
+            let key = (provider, account.clone(), key.to_owned());
             match latest.get_mut(&key) {
                 Some((newest, _)) if at < *newest => {}
                 Some((newest, held)) if at == *newest => {
@@ -87,18 +88,18 @@ fn winners(
     }
     latest
         .into_iter()
-        .filter_map(|((account, key), (_, row))| {
+        .filter_map(|((provider, account, key), (_, row))| {
             if row.is_none() {
                 problems.push(format!("contribution of {account}: conflicting {key} rows"));
             }
-            Some(((account, key), row?))
+            Some(((provider, account, key), row?))
         })
         .collect()
 }
 
-/// Whether a stored row belongs to this account and, when named, this window.
-fn is_codex_of(row: &Value, account: &str) -> bool {
-    identity(row) == Some(("codex", account))
+/// Whether a stored row belongs to this provider and account.
+fn is_native_of(row: &Value, provider: &str, account: &str) -> bool {
+    identity(row) == Some((provider, account))
 }
 
 /// Merge the contributions into the DB envelope. `limits` are the smallest and largest
@@ -123,9 +124,10 @@ pub(in crate::feeder) fn compose(
     let mut problems = Vec::new();
     let mut rows = base.clone();
     let mut added = Vec::new();
-    let mut fresh: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for ((account, key), row) in winners(natives, now, &mut problems) {
-        let same = |held: &Value| is_codex_of(held, &account) && window(held) == Some(&key);
+    let mut fresh: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for ((provider, account, key), row) in winners(natives, now, &mut problems) {
+        let same =
+            |held: &Value| is_native_of(held, &provider, &account) && window(held) == Some(&key);
         let at = observed(&row).and_then(stamp_ns);
         let newest = rows
             .iter()
@@ -145,7 +147,7 @@ pub(in crate::feeder) fn compose(
         rows.retain(|held| !same(held) || observed(held).and_then(stamp_ns).is_none());
         let age = observed(&row).and_then(stamp).map(|at| now - at);
         if limits.is_some_and(|(smallest, _)| age.is_some_and(|age| age <= smallest)) {
-            fresh.entry(account).or_default().push(key);
+            fresh.entry((provider, account)).or_default().push(key);
         }
         rows.push(row.clone());
         added.push(row);
@@ -153,8 +155,8 @@ pub(in crate::feeder) fn compose(
     if let Some((_, largest)) = limits {
         rows.retain(|held| {
             added.contains(held)
-                || !fresh.iter().any(|(account, keys)| {
-                    is_codex_of(held, account)
+                || !fresh.iter().any(|((provider, account), keys)| {
+                    is_native_of(held, provider, account)
                         && window(held).is_some_and(|key| !keys.iter().any(|k| k == key))
                         && observed(held)
                             .and_then(stamp)
