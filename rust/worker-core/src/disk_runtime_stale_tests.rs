@@ -309,10 +309,11 @@ fn a_scan_error_is_noted_and_does_not_fail_the_trim() {
     unit(&cache, "debug/incremental/crate-old", 10);
     let sealed = unit(&cache, "release/incremental/crate-sealed", 10);
     let parent = cache.join("release/incremental");
+    let original = fs::metadata(&parent).unwrap().permissions();
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o000)).unwrap();
     let mut report = Report::default();
     let result = trim_checked(&cache, false, &mut |_| {}, &mut report);
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&parent, original).unwrap();
     assert!(result.is_ok(), "{result:?}");
     assert!(report.alarm, "{report:?}");
     assert!(sealed.exists());
