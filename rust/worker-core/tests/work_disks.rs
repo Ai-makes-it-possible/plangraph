@@ -25,7 +25,8 @@ mod builds {
 
         fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
             let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
-            let mounted = ["build-a", "build-b", "read-only", "unlisted", "plangraph"].contains(&name);
+            let mounted =
+                ["build-a", "build-b", "read-only", "unlisted", "plangraph"].contains(&name);
             Ok((u64::from(mounted), self.inode.get()))
         }
 
