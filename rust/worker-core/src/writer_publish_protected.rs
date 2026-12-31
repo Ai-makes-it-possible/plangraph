@@ -1,5 +1,5 @@
 //! Bind publication policy to a private protected-base checkout and the outgoing commit.
-use super::{build_policy, policy_lease, CheckRunner, Checks, Lease, Policy, MANIFEST};
+use super::{build_bin, build_policy, policy_lease, CheckRunner, Checks, Lease, Policy, MANIFEST};
 use crate::{host_command, run::record_io, work_copies::Disposable};
 use serde::{Deserialize, Serialize};
 #[path = "writer_publish_environment.rs"]
@@ -27,6 +27,12 @@ const LEGACY_HOOK: &str = "tools/hooks/pre-push";
 const SCRUB_RULES: [&str; 2] = ["tools/split/manifest.toml", "tools/split/scrub_ci.toml"];
 const MAIN: &str = "refs/remotes/origin/main";
 const BUDGET: Duration = Duration::from_secs(105);
+/// Time the protected checkout's status scan may take before the check is repeated instead of refused.
+const STATUS_LIMIT: Duration = Duration::from_secs(20);
+/// Refusal that tells the caller to repeat: the checkout was not found changed, only not read in time.
+const UNCHECKED: &str =
+    "protected policy could not be checked in time (timed out); retry with the managed pre-push hook";
+const CI_MANIFEST: &str = "rust/plangraph-cli/Cargo.toml";
 
 /// Run Git against its real objects and outside any Git environment inherited by a hook.
 pub fn publication_git(repository: &Path) -> Command {
@@ -89,6 +95,7 @@ struct Record {
 pub struct Preparation {
     record: PathBuf,
     _policy: tempfile::TempPath,
+    ci_cli: Option<tempfile::TempPath>,
     _checkout: Disposable,
     _lease: Lease,
 }
@@ -97,6 +104,11 @@ impl Preparation {
     /// Supply the private preparation record to the legacy hook's bounded child.
     pub fn record(&self) -> &Path {
         &self.record
+    }
+
+    /// The CI CLI built beside the policy, for the legacy hook's preflight to use as it is.
+    pub fn ci_cli(&self) -> Option<&Path> {
+        self.ci_cli.as_deref()
     }
 
     /// Locate the protected copy of the unchanged legacy hook beside its imports.
@@ -111,7 +123,7 @@ pub fn prepare_publication(
     base: &str,
     cargo: Command,
 ) -> Result<Preparation, String> {
-    prepare_with(repository, base, cargo, policy_lease)
+    prepare_with(repository, base, cargo, policy_lease, true)
 }
 
 /// Prepare with the build lease of the caller's choice for the protected checkout.
@@ -120,6 +132,7 @@ fn prepare_with(
     base: &str,
     mut cargo: Command,
     lease: impl FnOnce(&Path, &mut Command) -> Result<Lease, String>,
+    with_ci_cli: bool,
 ) -> Result<Preparation, String> {
     let checkout = detached(repository, base)?;
     let root = checkout.path();
@@ -153,8 +166,20 @@ fn prepare_with(
     cargo
         .env_remove("PG_POLICY_BIN")
         .env("GIT_NO_REPLACE_OBJECTS", "1");
+    // The legacy hook's preflight builds the CI CLI in its own temporary tree when
+    // none is named; build it here, where the build lease is held and no clock runs.
+    let mut ci_builder =
+        (with_ci_cli && root.join(CI_MANIFEST).is_file()).then(|| duplicate(&cargo));
     let executable = build_policy(&mut cargo, root)
         .map_err(|error| format!("writer publication: {}", crate::redact::redact(&error)))?;
+    let ci_cli = match ci_builder.as_mut() {
+        Some(builder) => Some(
+            build_bin(builder, root, CI_MANIFEST, "plangraph", "ci-cli-").map_err(|error| {
+                format!("writer publication: {}", crate::redact::redact(&error))
+            })?,
+        ),
+        None => None,
+    };
     let record = Record {
         repository: git_identity(repository)?,
         checkout: root.to_owned(),
@@ -171,6 +196,7 @@ fn prepare_with(
     Ok(Preparation {
         record: record_path,
         _policy: executable,
+        ci_cli,
         _checkout: checkout,
         _lease: lease,
     })
@@ -197,7 +223,7 @@ pub fn check_with(
     lease: impl FnOnce(&Path, &mut Command) -> Result<Lease, String>,
 ) -> Result<Checks, String> {
     let base = resolve_protected_base(repository)?;
-    let preparation = prepare_with(repository, &base, cargo, lease)?;
+    let preparation = prepare_with(repository, &base, cargo, lease, false)?;
     check_prepared(
         repository,
         &base,
@@ -299,6 +325,16 @@ pub fn check_prepared(
 
 /// Check the record against this repository, the pinned base and the staged executable.
 fn verify_preparation(repository: &Path, base: &str, path: &Path) -> Result<Record, String> {
+    verify_preparation_within(repository, base, path, STATUS_LIMIT)
+}
+
+/// `verify_preparation` with the time its one status scan may take.
+fn verify_preparation_within(
+    repository: &Path,
+    base: &str,
+    path: &Path,
+    limit: Duration,
+) -> Result<Record, String> {
     let refusal = "missing or stale protected policy; retry with the managed pre-push hook";
     let bytes = fs::read(path).map_err(|_| refusal)?;
     let record: Record = serde_json::from_slice(&bytes).map_err(|_| refusal)?;
@@ -309,16 +345,42 @@ fn verify_preparation(repository: &Path, base: &str, path: &Path) -> Result<Reco
             .ok()
             .as_deref()
             != Some(base)
-        || !git_text(
-            &record.checkout,
-            &["status", "--porcelain", "--untracked-files=no"],
-        )
-        .is_ok_and(|output| output.is_empty())
+    {
+        return Err(refusal.into());
+    }
+    if !checkout_unchanged(&record.checkout, limit)?
         || digest(&record.executable).ok().as_ref() != Some(&record.digest)
     {
         return Err(refusal.into());
     }
     Ok(record)
+}
+
+/// Report whether tracked files match the pinned commit; a scan that ran out of time is not an answer.
+fn checkout_unchanged(checkout: &Path, limit: Duration) -> Result<bool, String> {
+    let mut status = publication_git(checkout);
+    status.args(["status", "--porcelain", "--untracked-files=no"]);
+    match host_command::capture_with_environment(&mut status, limit) {
+        Ok(output) => Ok(output.status.success() && output.stdout.is_empty()),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Err(UNCHECKED.into()),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Copy a command's program, environment and directory before arguments are added to it.
+fn duplicate(command: &Command) -> Command {
+    let mut copy = Command::new(command.get_program());
+    copy.args(command.get_args());
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => copy.env(key, value),
+            None => copy.env_remove(key),
+        };
+    }
+    if let Some(directory) = command.get_current_dir() {
+        copy.current_dir(directory);
+    }
+    copy
 }
 
 /// Use shared object storage without registering another linked worktree or running checkout hooks.
@@ -343,7 +405,7 @@ fn detached(repository: &Path, revision: &str) -> Result<Disposable, String> {
         for args in [
             vec!["update-ref", "--no-deref", "HEAD", revision],
             vec!["read-tree", revision],
-            vec!["checkout-index", "--all"],
+            vec!["checkout-index", "-u", "--all"],
         ] {
             run_git(publication_git(target).args(args))?;
         }

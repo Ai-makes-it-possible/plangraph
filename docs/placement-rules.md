@@ -19,6 +19,9 @@ Admission requires an item named in the launch card or brief. The spawning proce
 `PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a
 primary item, the first admitted key supplies it for run records.
 
+See [ordinary native receiver startup](spawner/PLACEMENT-RECEIVER-CAPACITY-GRANT-RETURN.md)
+for replay handling and corrected standalone build pins.
+
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
 host profile. The presence of `placement`, including an empty object, identifies a placement probe.
 It fixes local hardware at one writer place and supplies a
@@ -103,6 +106,10 @@ reports flag live occupancy above the last recorded capacity.
 If a competing launch takes the final place, the queued writer returns to
 placement. A Linux batch that acquires its own epochs returns them when
 registration refuses the launch.
+
+For a named pick, the native capacity check counts writers under the writer
+admission lock and caps the host at one place pending recent local success
+evidence from the registration caller. It also respects a lower sealed cap.
 
 Review seat admission refuses a saved route plan whose limit evidence is older than six hours
 (`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).

@@ -3,11 +3,14 @@
 use super::{Pick, Sealed};
 use crate::run::{
     record::{run_dir, valid_run_id},
-    record_file::{read_bytes, ReadError},
+    record_file::read_bytes,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+mod dispatch;
+pub use dispatch::{lock_batch, Dispatch};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -34,22 +37,7 @@ impl Booking {
 
     /// Read the exact named booking, including its original sealed selection.
     pub fn read(state: &Path, id: &str) -> Result<Option<Self>, String> {
-        let file = match read_bytes(&Self::path(state, id)?) {
-            Ok(bytes) => bytes,
-            Err(ReadError::Missing) => return Ok(None),
-            Err(ReadError::Invalid) => return Err("pick_booking_unreadable".into()),
-        };
-        let mut row: Self = serde_json::from_slice(&file).map_err(|_| "pick_booking_invalid")?;
-        row.sealed = row.sealed.open()?;
-        if row.sealed.pick.as_ref().is_none_or(|pick| pick.id != id)
-            || !valid_run_id(&row.run)
-            || !row
-                .status
-                .ends_with(format!("status-pick-{}/status.txt", row.run))
-        {
-            return Err("pick_booking_invalid".into());
-        }
-        Ok(Some(row))
+        Ok(Self::read_attempt(state, id)?.map(|(row, _)| row))
     }
 
     /// Return the selection already verified by the store or booking reader.
@@ -239,5 +227,73 @@ mod tests {
         let multiple = booked(state, &[ITEM, "demo:TWO"]);
         fs::write(&path, serde_json::to_vec(&multiple).unwrap()).unwrap();
         assert!(Booking::authorize(state, &multiple.card()).is_err());
+    }
+
+    /// Put the exact dispatch identity in the start journal before native entry.
+    #[cfg(target_os = "linux")]
+    fn journal(state: &Path, booking: &Booking) {
+        let event = json!({"event":"start","pick_id":ID,"run_id":booking.run,
+            "status_path":booking.status});
+        fs::write(state.join("starts.jsonl"), format!("{event}\n")).unwrap();
+    }
+
+    /// A pre-bound old card loses authorization when retry wins the native batch lock.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dispatch_recovery_fences_an_already_bound_card() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let mut original = booked(state, &[ITEM]);
+        let batch = lock_batch(state, ID).unwrap();
+        journal(state, &original);
+        Booking::mark_history(state, ID).unwrap();
+        original.save_dispatch(state, Dispatch::Armed).unwrap();
+        let old_card = original.card();
+        assert!(Booking::authorize(state, &old_card).unwrap().is_some());
+        assert!(lock_batch(state, ID).is_err());
+        assert_eq!(
+            original.retry_epoch(state, Some(Dispatch::Armed), |_| false),
+            Ok(10)
+        );
+        original.archive(state).unwrap();
+        let mut next = booked(state, &[ITEM]);
+        next.run = "run-replacement".into();
+        next.status = status_path(state, &next.run).unwrap();
+        journal(state, &next);
+        next.save_dispatch(state, Dispatch::Armed).unwrap();
+        drop(batch);
+
+        let _native = lock_batch(state, ID).unwrap();
+        assert!(Booking::enter_registration(state, &old_card).is_err());
+        Booking::enter_registration(state, &next.card()).unwrap();
+        assert!(Booking::enter_registration(state, &next.card()).is_err());
+        assert!(Booking::has_history(state, ID).unwrap());
+    }
+
+    /// Native entry without release evidence holds the original attempt.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn entered_dispatch_replays_only_the_acknowledged_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let mut booking = booked(state, &[ITEM]);
+        let _native = lock_batch(state, ID).unwrap();
+        journal(state, &booking);
+        booking.save_dispatch(state, Dispatch::Armed).unwrap();
+        Booking::enter_registration(state, &booking.card()).unwrap();
+        let (_, phase) = Booking::read_attempt(state, ID).unwrap().unwrap();
+        assert_eq!(phase, Some(Dispatch::Entered));
+        assert!(booking
+            .retry_epoch(state, phase, |_| false)
+            .unwrap_err()
+            .contains("unknown"));
+        let dir = run_dir(state, RUN).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let owner = json!({"run_id":RUN,"writer_status_path":booking.status,"feeder_pick_id":ID,
+            "item_keys":[ITEM],"status":"running","batch_steps_file":"fixture"});
+        fs::write(dir.join("record.json"), owner.to_string()).unwrap();
+        assert_eq!(booking.released_owner(state).unwrap(), None);
+        fs::write(dir.join("batch-handoff.json"), b"true").unwrap();
+        assert_eq!(booking.released_owner(state).unwrap(), Some(owner));
     }
 }

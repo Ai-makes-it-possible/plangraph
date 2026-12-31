@@ -1,0 +1,1 @@
+- Prepare the named-pick dispatch envelope, shared Keeper start budget, and native canary capacity check.
