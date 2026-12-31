@@ -62,6 +62,23 @@ fn a_roster_that_cannot_be_read_or_parsed_stays_unknown() {
     assert!(matches!(judge(&roster, &proc), Daemon::Workers(_)));
 }
 
+#[test]
+fn a_roster_symlink_to_a_regular_file_is_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = dir.path().join("roster.json");
+    let target = dir.path().join("workers.json");
+    fs::write(&target, r#"{"workers":{"job":{"pid":17}}}"#).unwrap();
+    std::os::unix::fs::symlink(&target, &roster).unwrap();
+    assert!(
+        matches!(judge(&roster, dir.path()), Daemon::Workers(workers)
+        if workers["job"]["pid"] == 17)
+    );
+    fs::remove_file(&target).unwrap();
+    assert!(matches!(judge(&roster, dir.path()), Daemon::Broken(_)));
+    fs::create_dir(&target).unwrap();
+    assert!(matches!(judge(&roster, dir.path()), Daemon::Broken(_)));
+}
+
 /// What another computer's answer says, with its daemon probe.
 fn view(rows: Value, probe: &str) -> HostView {
     answer(format!("{rows}\n@@plangraph-daemon\n{probe}").as_bytes())
