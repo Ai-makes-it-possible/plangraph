@@ -1,0 +1,1 @@
+Two spawner test fixtures no longer depend on the machine that runs them: the claim-watch test uses its own process as the recorded owner, and the writer-host request fixture hands its child an idle processor reading.

@@ -643,3 +643,5 @@ so headings in the brief body cannot add work to the batch.
 The lane publication helper validates a green stamp for the exact head and
 prepares the destination ref and designated receipt ref for an atomic push.
 The caller supplies the remote endpoint and owns the publication attempt.
+
+The request tests hand the isolated writer child an idle processor reading, so the CPU admission result does not depend on the load of the machine that runs them.

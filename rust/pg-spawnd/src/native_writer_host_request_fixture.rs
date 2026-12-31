@@ -1,5 +1,6 @@
 //! Native request tests that need an isolated Cargo build mount.
 
+use super::launch_claim::regression_tests::writer_proc;
 use crate::build_host;
 use serde_json::{json, Value};
 use std::{
@@ -74,6 +75,8 @@ fn execute(request: &Path) {
         "writer-fixture",
         Some(&host.join("mount")),
     );
+    // The child sees an idle processor, whatever the load of the machine that runs the test.
+    writer_proc::idle(&mut command);
     let output = command
         .env(REQUEST, request)
         .args([
