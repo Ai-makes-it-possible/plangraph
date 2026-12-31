@@ -28,11 +28,7 @@ fn private_directory_builder() -> fs::DirBuilder {
 }
 
 /// Atomically create an owner-only temporary directory beneath an existing root.
-pub(crate) fn private_temp_dir(
-    root: &Path,
-    prefix: &str,
-    suffix: &str,
-) -> io::Result<tempfile::TempDir> {
+pub fn private_temp_dir(root: &Path, prefix: &str, suffix: &str) -> io::Result<tempfile::TempDir> {
     let mut directory = tempfile::Builder::new();
     directory.prefix(prefix).suffix(suffix);
     #[cfg(unix)]
