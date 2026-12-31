@@ -70,7 +70,11 @@ absent.
 (`PLANGRAPH_RELEASE_ARTIFACT_RECEIPT=1`). Each manager call has a deadline of
 three seconds. The record only grows: it keeps `state` and `on`, and a host
 that reports only those gives unknown health for its units, keeps a `failed`
-unit failed and still proves binaries. A unit's reading holds three separate facts:
+unit failed and still proves binaries. Installation watches use
+`activation_proven` and `activation_failed` for runs tied to the installed
+binary inodes and current unit definition. A rollout can start these runs
+before it saves the release stamp. Long-running services report their current
+invocation identity and start. The legacy gate continues to use these facts:
 
 - `failed`: the unit is failed or its last result was not success.
 - `current`: the loaded definition equals the release's file and no daemon

@@ -16,8 +16,12 @@ const ROOT: &str = "PG_LEASE_FIXTURE_ROOT";
 const EXE: &str = "PG_LEASE_FIXTURE_EXE";
 const OTHER_RUN: &str = "run-second";
 const ITEM: &str = "demo:ONE";
+const SURVIVOR: &str = "demo:TWO";
 
-/// A fresh l1 registration can use its working pg client in either Keeper mode.
+#[path = "batch_claim_maintenance_tests.rs"]
+mod maintenance;
+
+/// An l1 batch uses its legacy client throughout the lease lifecycle in either Keeper mode.
 #[test]
 fn l1_batch_claim_uses_legacy_client_with_either_keeper_setting() {
     for enabled in [false, true] {
@@ -47,6 +51,13 @@ fn l1_batch_claim_uses_legacy_client_with_either_keeper_setting() {
             .unwrap();
         assert_eq!(receipt.detail.epochs[ITEM], 7);
         assert!(!receipt.detail.run_bound);
+        for phase in ["renew", "release"] {
+            run_phase(path, &environment, "http://127.0.0.1", phase);
+        }
+        assert_eq!(
+            fs::read_to_string(tools.join("lease-calls")).unwrap(),
+            "claim-batch \nheartbeat-batch \nrelease \n"
+        );
     }
 }
 
@@ -118,9 +129,15 @@ fn batch_lease_requests_keep_the_run_after_restart() {
     );
 }
 
-/// Verify the same spawner's client against the enabled native PostgreSQL Keeper.
+/// Verify single and mixed-roster maintenance against the native PostgreSQL Keeper.
 #[test]
 fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
+    exercise_postgres_watcher(false);
+    exercise_postgres_watcher(true);
+}
+
+/// Run single and mixed-roster maintenance against the disposable Keeper service.
+fn exercise_postgres_watcher(paired: bool) {
     let Some(database) = keeper_postgres::command() else {
         return;
     };
@@ -210,8 +227,8 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
         .build()
         .into();
     let authorization = format!("Bearer {router}");
-    let show = |url: &str| {
-        let path = format!("/v1/show?key={ITEM}&fmt=json");
+    let show = |url: &str, key: &str| {
+        let path = format!("/v1/show?key={key}&fmt=json");
         let response = agent
             .get(format!("{url}{path}"))
             .header("Authorization", &authorization)
@@ -219,7 +236,7 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
         KeeperReply::read(path, response)
     };
     // Keeper validates reachability to a goal when it creates the lane.
-    let definition = json!({"items":[{
+    let mut definition = json!({"items":[{
         "project":"demo","id":"ONE","kind":"lane","title":"Fixture batch lane",
         "review_tier":"standard","description":"Why: exercise a batch lease.\nHow: run the batch across a restart.",
         "done_criteria":"The original lease was returned."
@@ -228,6 +245,14 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
         "description":"Why: verify lease maintenance.\nHow: complete the fixture lane.",
         "depends_on":[ITEM]
     }]});
+    let mut created_keys = vec![ITEM, "demo:GOAL"];
+    if paired {
+        definition["items"][1]["depends_on"] = json!([ITEM, SURVIVOR]);
+        let mut survivor = definition["items"][0].clone();
+        survivor["id"] = json!("TWO");
+        definition["items"].as_array_mut().unwrap().push(survivor);
+        created_keys.push(SURVIVOR);
+    }
     let create = "/v1/create_items?fmt=json";
     let response = agent
         .post(format!("{url}{create}"))
@@ -237,15 +262,18 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
     let created = KeeperReply::read(create.into(), response);
     assert_eq!(
         created.expect_json(200)["created"],
-        json!([ITEM, "demo:GOAL"]),
+        json!(created_keys),
         "{created}"
     );
     let repo = seed_batch(root.path());
     let run = |url: &str, phase| {
         run_phase_recording(root.path(), &runtime, &listener, &agent, url, phase);
     };
-    run(&url, "claim");
+    run(&url, if paired { "claim-pair" } else { "claim" });
     run(&url, "competing");
+    if paired {
+        run(&url, "maintain-live");
+    }
     daemon.stop().unwrap();
     fs::remove_file(&ready).unwrap();
     let mut disabled = settings;
@@ -296,18 +324,52 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
             .and_then(|lease| chrono::DateTime::parse_from_rfc3339(lease).ok())
             .unwrap_or_else(|| panic!("missing or invalid lease_until: {reply}"))
     };
-    let before = show(&url);
+    let before = show(&url, ITEM);
     let before_lease = lease(&before);
     // Keeper records leases at whole-second resolution.
     std::thread::sleep(Duration::from_secs(1));
     run(&url, "renew");
-    let renewed = show(&url);
+    let renewed = show(&url, ITEM);
     assert!(lease(&renewed) > before_lease, "{before} -> {renewed}");
-    run(&url, "release");
+    if paired {
+        let path = "/v1/park?fmt=json";
+        let response = agent
+            .post(format!("{url}{path}"))
+            .header("Authorization", &authorization)
+            .header("Content-Type", "application/json")
+            .send(json!({"card":ITEM,"epoch":epoch,"exit_class":"check_fail"}).to_string());
+        let parked = KeeperReply::read(path.into(), response);
+        assert_eq!(parked.status, 204, "{parked}");
+        assert_parked(&show(&url, ITEM), epoch);
+        let survivor = show(&url, SURVIVOR);
+        assert_eq!(survivor.expect_json(200)["claim_run_id"], RUN, "{survivor}");
+        run(&url, "maintain-released");
+        run_phase(root.path(), &runtime, &url, "maintain-released");
+        assert_parked(&show(&url, ITEM), epoch);
+        let released = show(&url, SURVIVOR);
+        assert_eq!(released.expect_json(200)["state"], "open", "{released}");
+        assert_eq!(
+            released.expect_json(200)["epoch"],
+            admission.detail.epochs[SURVIVOR],
+            "{released}"
+        );
+    } else {
+        run(&url, "release");
+        let released = show(&url, ITEM);
+        assert_eq!(released.expect_json(200)["state"], "open", "{released}");
+    }
     drop(repo);
-    let released = show(&url);
-    assert_eq!(released.expect_json(200)["state"], "open", "{released}");
     daemon.stop().unwrap();
+}
+
+/// A parked item still has its original epoch and has no current claim binding.
+fn assert_parked(reply: &KeeperReply, epoch: u64) {
+    let item = reply.expect_json(200);
+    assert_eq!(item["state"], "parked", "{reply}");
+    assert_eq!(item["epoch"], epoch, "{reply}");
+    assert_eq!(item.get("claimed_by"), Some(&Value::Null), "{reply}");
+    assert_eq!(item.get("lease_until"), Some(&Value::Null), "{reply}");
+    assert!(item.get("claim_run_id").is_none(), "{reply}");
 }
 
 /// Use the linked production Keeper entry or perform one spawner lifecycle phase.
@@ -326,11 +388,40 @@ fn lease_fixture_child() {
     let root = PathBuf::from(std::env::var_os(ROOT).unwrap());
     let state = root.join("state");
     let path = run_dir(&state, RUN).unwrap().join("record.json");
+    if let Some(expected) = phase.strip_prefix("maintain-") {
+        maintenance::run_pass(&state, &path, expected);
+        return;
+    }
     let saved_card: Value =
         serde_json::from_slice(&fs::read(root.join("card.json")).unwrap()).unwrap();
     match phase.as_str() {
         "claim" => {
             register(&state, &saved_card, PROMPT, RUN).unwrap();
+        }
+        "claim-pair" => {
+            // Launch registration admits one item. Seed a mixed admission from real Keeper grants.
+            let base = saved_card["batch_steps"]["base"].as_str().unwrap();
+            fs::create_dir_all(&state).unwrap();
+            let service = services(
+                "example/repo".into(),
+                "fixture",
+                base.into(),
+                RUN,
+                state.clone(),
+            );
+            let items = [ITEM.into(), SURVIVOR.into()];
+            let answer = service
+                .request_claim(&items, &Services::new_claim_request(true), None)
+                .unwrap();
+            assert!(answer.refusal.is_none(), "{answer:?}");
+            assert_eq!(answer.grants.len(), items.len());
+            assert!(answer.grants.iter().all(|grant| grant.run_bound));
+            let roster: Vec<_> = answer
+                .grants
+                .iter()
+                .map(|grant| (grant.key.as_str(), grant.epoch))
+                .collect();
+            maintenance::seed_admission(&state, &roster, base);
         }
         "refused-claim" => {
             let error = register(&state, &saved_card, PROMPT, RUN).unwrap_err();
@@ -507,30 +598,10 @@ fn run_phase_recording(
     keeper: &str,
     phase: &str,
 ) {
-    listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let command = phase_command(root, environment, &endpoint, phase);
-    let (output, replies) = std::thread::scope(|scope| {
-        let (running, stop) = mpsc::channel::<()>();
-        let relay = scope.spawn(move || {
-            let mut replies = Vec::new();
-            loop {
-                match listener.accept() {
-                    Ok((stream, _)) => replies.push(forward_request(stream, agent, keeper)),
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        if stop.recv_timeout(Duration::from_millis(10))
-                            != Err(mpsc::RecvTimeoutError::Timeout)
-                        {
-                            return replies;
-                        }
-                    }
-                    Err(error) => panic!("accept Keeper request: {error}"),
-                }
-            }
-        });
-        let output = capture(&command);
-        drop(running);
-        (output, relay.join().unwrap())
+    let (output, replies) = record_requests(listener, &command, |stream| {
+        forward_request(stream, agent, keeper)
     });
     let transcript = replies
         .iter()
@@ -548,6 +619,37 @@ fn run_phase_recording(
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Serve an isolated watcher child and retain all requests, including on failure.
+fn record_requests<T: Send>(
+    listener: &TcpListener,
+    command: &Command,
+    mut respond: impl FnMut(TcpStream) -> T + Send,
+) -> (std::io::Result<std::process::Output>, Vec<T>) {
+    listener.set_nonblocking(true).unwrap();
+    std::thread::scope(|scope| {
+        let (running, stop) = mpsc::channel::<()>();
+        let relay = scope.spawn(move || {
+            let mut replies = Vec::new();
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => replies.push(respond(stream)),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if stop.recv_timeout(Duration::from_millis(10))
+                            != Err(mpsc::RecvTimeoutError::Timeout)
+                        {
+                            return replies;
+                        }
+                    }
+                    Err(error) => panic!("accept Keeper request: {error}"),
+                }
+            }
+        });
+        let output = capture(command);
+        drop(running);
+        (output, relay.join().unwrap())
+    })
 }
 
 /// Forward the actual JSON requests, including login and retry headers, to Keeper.

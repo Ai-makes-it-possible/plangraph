@@ -81,6 +81,8 @@ impl Host {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
         fs::create_dir_all(repo.join("deploy/systemd")).unwrap();
+        fs::create_dir(repo.join("rust")).unwrap();
+        fs::write(repo.join("rust/lib.rs"), "").unwrap();
         fs::write(repo.join("deploy/manifest.toml"), MANIFEST).unwrap();
         for name in [
             "job.service",
@@ -135,7 +137,7 @@ impl Host {
 
     fn health(&self, unit: &str) -> UnitHealth {
         let repo = self.root.path().join("repo");
-        observe(&repo, &self.head, &|argv| Some(self.answer(argv)))
+        observe(&repo, &self.head, None, &|argv| Some(self.answer(argv)))
             .remove(unit)
             .unwrap()
     }
@@ -243,4 +245,125 @@ fn a_manager_that_does_not_answer_is_left_at_the_deadline() {
     let started = Instant::now();
     assert!(manager(&["sleep", "30"], Duration::from_millis(200)).is_none());
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// Artifact readback uses the boot it reads and the invocation that ran the published binaries.
+#[cfg(target_os = "linux")]
+#[test]
+fn artifact_readback_binds_success_and_failure_to_binary_publication() {
+    use super::super::{
+        binary_dir, publish, readback, stamp_path, state_path, ReleaseReceipt, ReleaseStamp,
+    };
+    use crate::deploy_manifest::stamp::ArtifactRecord;
+
+    const FIXTURE: &str = "PG_WATCH_ARTIFACT_HOME";
+    if let Some(home) = std::env::var_os(FIXTURE) {
+        let home = Path::new(&home);
+        let repo = home.join("repo");
+        let release = ReleaseStamp::from_repo(&repo).unwrap();
+        let state = state_path(home);
+        fs::create_dir_all(&state).unwrap();
+        let stamp = stamp_path(&state, false);
+        fs::write(state.join("release-install.lock"), "").unwrap();
+        fs::write(&stamp, &release.rust_tree).unwrap();
+        let bin = binary_dir(home);
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("plangraph");
+        let artifact = home.join("artifact");
+        fs::write(&artifact, "fixture").unwrap();
+        let binaries = ["plangraph", "pg-spawnd"]
+            .into_iter()
+            .map(|name| {
+                (
+                    name.into(),
+                    ArtifactRecord {
+                        sha256: publish(&artifact, &bin.join(name), None).unwrap(),
+                        release_stamp: release.digest.clone(),
+                    },
+                )
+            })
+            .collect();
+        ReleaseReceipt {
+            schema: 2,
+            build_head: release.head.clone(),
+            activated_head: None,
+            rust_tree: release.rust_tree,
+            binaries,
+            units: BTreeMap::new(),
+        }
+        .save(&stamp)
+        .unwrap();
+        date(&home.join("job.service"), 1_000_000);
+        let publication = [program.clone(), bin.join("pg-spawnd")]
+            .iter()
+            .map(|path| published(path).unwrap())
+            .max()
+            .unwrap();
+        date(&stamp, (publication + 120_000_000).try_into().unwrap());
+        let read = || {
+            readback::readback_local(
+                &repo,
+                &release.head,
+                home,
+                false,
+                readback::Readback::Artifacts,
+            )
+            .unwrap()
+        };
+        let manager = |offset, result, state| {
+            let start = chrono::DateTime::from_timestamp_micros(publication + offset)
+                .unwrap()
+                .format("%a %Y-%m-%d %H:%M:%S%.6f UTC")
+                .to_string();
+            let service = run(&start, result, state);
+            fs::write(home.join("manager"), format!(
+                "Id=job.service\nLoadState=loaded\nNeedDaemonReload=no\nFragmentPath={}\nExecStart={{ path={} ; argv[]=fixture ; }}\n{service}\nId=job.timer\nLoadState=loaded\nActiveState=active\n",
+                home.join("job.service").display(), program.display(),
+            )).unwrap();
+        };
+        manager(-60_000_000, "success", "inactive");
+        let older = read();
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        assert_eq!(older["activation_boot"], boot.trim());
+        assert_eq!(older["unit_health"]["job.service"]["run"], "proven");
+        assert_ne!(
+            older["unit_health"]["job.service"]["activation_proven"],
+            true
+        );
+        manager(60_000_000, "success", "inactive");
+        assert_eq!(
+            read()["unit_health"]["job.service"]["activation_proven"],
+            true
+        );
+        manager(60_000_000, "exit-code", "failed");
+        assert_eq!(
+            read()["unit_health"]["job.service"]["activation_failed"],
+            true
+        );
+        return;
+    }
+    let mut host = Host::new();
+    host.show("job.service", "");
+    let tools = host.root.path().join("tools");
+    fs::create_dir(&tools).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        tools.join("systemctl"),
+        b"#!/bin/sh\nexec /bin/cat \"$PG_WATCH_ARTIFACT_HOME/manager\"\n",
+    );
+    let path = std::env::join_paths(
+        std::iter::once(tools).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(FIXTURE, host.root.path())
+        .env("HOME", host.root.path())
+        .env_remove("XDG_STATE_HOME")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
 }

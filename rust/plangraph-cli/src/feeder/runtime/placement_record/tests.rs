@@ -1,4 +1,11 @@
 use super::*;
+use std::cell::Cell;
+
+mod expiry;
+
+thread_local! {
+    pub(super) static CLOCK: Cell<Option<DateTime<Utc>>> = const { Cell::new(None) };
+}
 
 fn host(name: &str, load: f64, free: u64) -> Value {
     json!({"host":name,"ts":1000,"reachable":true,"placement_open":true,
@@ -36,7 +43,10 @@ fn feeder_reader_expires_disk_headroom_with_readiness() {
         &[serde_json::from_value(sample).unwrap()],
     )
     .unwrap();
-    let read_at = |now| read(home.path(), &Env::new(), now, None, &Policy::default());
+    let read_at = |now| {
+        CLOCK.set(Some(DateTime::from_timestamp(now, 0).unwrap()));
+        read(home.path(), &Env::new(), now, None, &Policy::default())
+    };
     let fresh = read_at(1600);
     let row = &fresh["candidates"]["fern"];
     assert_eq!(row["state_disk_free_bytes"], 77_u64 << 30, "{fresh}");
@@ -155,7 +165,7 @@ fn readings_stored_under_a_former_name_are_read_for_the_computer() {
         let at = chrono::DateTime::from_timestamp(at, 0)
             .unwrap()
             .to_rfc3339();
-        let row = json!({"host":name,"checked_at":at,"mem_available_mb":memory,
+        let row = json!({"host":name,"checked_at":at,"ok":true,"mem_available_mb":memory,
             "cargo_build":{"free_bytes":77}});
         write(
             &format!(".local/state/plangraph/host-ready/{name}.json"),
@@ -169,6 +179,7 @@ fn readings_stored_under_a_former_name_are_read_for_the_computer() {
         format!("{sample}\n"),
     );
     let policy = super::super::Policy::default();
+    CLOCK.set(Some(DateTime::from_timestamp(now, 0).unwrap()));
     let record = read(home.path(), &Env::new(), now, None, &policy);
     let row = &record["candidates"][id];
     assert_eq!(row["free_memory_mb"], 4321, "{record}");

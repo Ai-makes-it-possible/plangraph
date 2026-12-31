@@ -625,8 +625,11 @@ for the restarted invocation. Verify that record before comparing scan counts.
 For landing-train job list reuse, see the [GitHub answer store](land-queue.md#state).
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
-Its apply waits out a refresh of the merge index, see
-[scheduled close during a refresh](keeper/merged-close.md#scheduled-close-during-a-refresh).
+Its apply waits out [a merge index refresh](keeper/merged-close.md#scheduled-close-during-a-refresh)
+and records [installation watch](keeper/merged-close.md#installation-watches)
+evidence on the controller. The watch stays pending until the authoritative
+Stage 2d landing result, revision-pinned deployment scope and controller-owned
+receipt transport are available.
 After a history rewrite, see
 [commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
 It warms the range, selects candidates and prepares their Git evidence on a

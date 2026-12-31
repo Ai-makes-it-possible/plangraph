@@ -291,6 +291,65 @@ mod tests {
         }
     }
 
+    /// The routed Keeper fixture needs a checkout binary even when the Cargo target is empty.
+    #[test]
+    fn affected_keeper_events_plan_builds_its_spawner_binary() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = "rust/plangraph-cli";
+        let test_root = root.path().join(owner).join("tests");
+        std::fs::create_dir_all(&test_root).unwrap();
+        for target in ["keeper_events", "keeper_priority_range"] {
+            std::fs::write(test_root.join(format!("{target}.rs")), "").unwrap();
+        }
+        let package = super::super::Package {
+            manifest: format!("{owner}/Cargo.toml"),
+            name: "plangraph-cli".into(),
+            standalone: false,
+            lint: false,
+        };
+        for (changed, target) in [
+            (
+                "keeper_events/part_credit_fixture_route.rs",
+                "keeper_events",
+            ),
+            ("keeper_priority_range.rs", "keeper_priority_range"),
+        ] {
+            let steps = super::super::affected_cargo_steps(
+                root.path(),
+                &[format!("{owner}/tests/{changed}")],
+                &BTreeSet::new(),
+                std::slice::from_ref(&package),
+            );
+            let mut expected = Vec::new();
+            if cfg!(unix) && target == "keeper_events" {
+                expected.push(vec![
+                    "cargo",
+                    "build",
+                    "--locked",
+                    "--manifest-path",
+                    "rust/Cargo.toml",
+                    "-p",
+                    "pg-spawnd",
+                    "--bin",
+                    "pg-spawnd",
+                ]);
+            }
+            expected.push(vec![
+                "cargo",
+                "test",
+                "--manifest-path",
+                "rust/Cargo.toml",
+                "-p",
+                "plangraph-cli",
+                "--no-fail-fast",
+                "--test",
+                target,
+            ]);
+            let commands: Vec<_> = steps.into_iter().map(|step| step.args).collect();
+            assert_eq!(commands, expected, "{target}");
+        }
+    }
+
     /// A train-sized diff must find references from both ends of the path list.
     #[test]
     fn train_sized_diff_finds_references_across_batches() {

@@ -4,6 +4,17 @@ The [Keeper batch graph](keeper-operations.md#batch-graph-reads) validates
 delivery changes against PostgreSQL rows before committing a batch.
 Native daemon startup installs the graph hooks before the first HTTP request can arrive.
 
+For [question references](keeper/question-parts.md#batch-rehomes), Keeper
+collects Git evidence for possible destination projects before the batch runs.
+After a move, validation uses the project of the resolved question key. A
+refused create can leave its proposed key available while Keeper validates a
+later move. The refusal still rolls back the batch.
+
+Keeper tracks descriptions and choices separately so a refused edit can
+leave earlier references in place. Git lookups share eight seconds across
+the possible projects. Retry a request that times out. If Keeper says it
+reached the planning limit, split the batch into smaller requests.
+
 ## Merge hints
 
 Keeper shows `trailer only SHA` when the item's `Plan-Item` commit has an empty

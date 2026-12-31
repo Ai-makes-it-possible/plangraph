@@ -333,7 +333,7 @@ pub(in crate::feeder) fn judge(
     if let Some(reason) = &backlog.refusal {
         reasons.push(reason.clone());
     }
-    let placement = placement_record::read(home, env, now, Some(runs), policy);
+    let placement = placement_record::read_current(home, env, Some(runs), policy);
     match placement["winner"].as_str() {
         Some(winner) if !same_host(winner, &facts.host, policy) => {
             reasons.push("another_host_ranked_first".into());
