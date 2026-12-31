@@ -39,3 +39,11 @@ The launch receipt records each item's `updated_at` from the live Keeper snapsho
 The write and fix steps use the managed staged gates and save outstanding edits with one `Plan-Item:` trailer for the admitted item. A clean older multi-item checkpoint can finish. A multi-item checkpoint with pending edits keeps those edits in the tree and reports a refusal. The managed hook and head gate use the main branch's trailer rules until the trailer-reader change lands separately. The fast-check step checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.
+
+## Batch review vote
+
+Install compact vote readers on every controller before setting `publish_review_vote = true` in a launcher-admitted Linux writer card's `batch_steps` object. Publication is off by default and the runner uses the existing review path.
+
+When enabled, the review step writes `chain/vote.json` before reporting its result. The 4 KiB wire payload carries the decision, checked head and basis, writer families, seat and finding totals by reader family, and the roster digest. The SHA-256 and, when a seat ran, its run ID identify the private result.
+
+A later decision replaces a waiting vote. If the batch ends first, the runner publishes a refusal with the terminal reason. The runner saves the evaluated result before consuming late review evidence. An interrupted `vote_write` retries within the same review attempt and resumes from the saved result for the same head and basis. If the basis moves before publication, the existing `base_stale` retry runs.

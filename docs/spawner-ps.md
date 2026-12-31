@@ -90,6 +90,8 @@ The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
+The controller reads compact votes with a roster digest and original votes with
+an explicit roster. The 4 KiB compact wire limit excludes imported provenance.
 
 Keeper checks origin-owned runs in the configured repository during apply.
 Under the chain lock, `chain/install.json` checks the full selected local queue

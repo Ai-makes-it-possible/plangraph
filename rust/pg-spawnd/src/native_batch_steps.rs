@@ -616,7 +616,8 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         ci: args.ci_class_command.clone(),
         train: args.train_join_command.clone(),
     };
-    let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
+    let actions = Actions::new(host, record, services, args, format!("lane/{branch}"))
+        .with_vote_publisher(pins);
     Ok((
         Admitted {
             repo_slug: repo,

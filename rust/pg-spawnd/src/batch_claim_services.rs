@@ -97,7 +97,7 @@ impl Services {
     }
 
     /// Resolve the chain admission for a launch-backed batch.
-    pub(super) fn read_admission(&self) -> Result<Option<Receipt<Admission>>, String> {
+    pub(in super::super) fn read_admission(&self) -> Result<Option<Receipt<Admission>>, String> {
         if !self.uses_launcher_admission() {
             return Ok(None);
         }

@@ -13,7 +13,11 @@ pub fn owned(state: &Path, run: &str, controller: bool) -> serde_json::Map<Strin
             .filter(|value| value.get("fetched_from").is_none())
         {
             if let Ok(row) = serde_json::from_value::<Receipt<T>>(value.clone()) {
-                if validate(&row, run).is_ok() {
+                if validate(&row, run).is_ok()
+                    && (row.detail.items_digest().is_none()
+                        || serde_json::to_vec(&value)
+                            .is_ok_and(|bytes| bytes.len() as u64 <= size_limit(&row.detail)))
+                {
                     rows.insert(T::FILE.into(), value);
                 }
             }
@@ -52,6 +56,10 @@ pub fn import(
     fn store<T: Step>(state: &Path, run: &str, owner: &str, value: &Value) -> io::Result<()> {
         let row: Receipt<T> = serde_json::from_value(value.clone())?;
         validate(&row, run)?;
+        let compact = row.detail.items_digest().is_some();
+        if compact && serde_json::to_vec(value)?.len() as u64 > size_limit(&row.detail) {
+            return Err(io::Error::other("chain record exceeds size limit"));
+        }
         let dir = directory(state, run)?;
         record_io::ensure_private_dir(&dir)?;
         let _lock = crate::lockfile::lock_for(&dir.join("lock"), Duration::from_secs(3))
@@ -63,7 +71,7 @@ pub fn import(
                 let last: Receipt<T> = serde_json::from_value(prior)?;
                 validate(&last, run)?;
                 if last.common.batch_id != row.common.batch_id
-                    || last.common.items != row.common.items
+                    || !same_items(&last, &row)
                     || last.common.repository != row.common.repository
                 {
                     return Err(io::Error::other("fetched chain identity changed"));

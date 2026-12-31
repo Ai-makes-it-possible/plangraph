@@ -73,8 +73,10 @@ disk, a pinned one reads only the first, else all are read. With none eligible, 
 ## Parked work
 
 A tick lists blocked prerequisites under `parked` with the Keeper item key,
-owner, and missing input identifier. A dependency with missing authority
-uses a null owner. The readiness check acquires no claim for these items.
+owner, and missing input identifier. A predecessor that is still open
+without an owner is parked as `dependency_open`; only a predecessor the
+snapshot does not carry at all is `prerequisite_authority_missing`, with a
+null owner. The readiness check acquires no claim for these items.
 For owner-data decisions, Keeper must publish the reviewed prerequisite
 contract in ready and snapshot responses at the same item revision.
 The feeder's discovery reads may take a snapshot up to 60 seconds old; claims and

@@ -206,11 +206,26 @@ pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Resul
             let id = value["run_id"].as_str().ok_or("missing run id")?;
             let path = record::run_dir(&state, id).map_err(|error| error.to_string())?;
             let path = path.join("record.json");
-            if options.is_empty() {
+            let published = if options.is_empty() {
                 lifecycle::publish(&state, &path, &value)
             } else {
                 lifecycle::publish_cancellation_projection(&path, &value)
+            };
+            // An ended run leaves no review waiting on the controller.
+            if published.is_ok()
+                && value["ended"].is_number()
+                && !matches!(
+                    value["status"].as_str(),
+                    None | Some("running" | "queued" | "queue_claimed" | "dry_run")
+                )
+            {
+                let _ = pg_worker_core::run::chain_record::refuse_waiting(
+                    &state,
+                    id,
+                    "run ended before the review settled",
+                );
             }
+            published
         }
         _ => return Err(LIFECYCLE_USAGE.into()),
     };
