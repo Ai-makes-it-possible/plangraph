@@ -58,10 +58,13 @@ Each entry requires `host`, `checkout_head`, `origin_main_head`, `behind_commits
 
 - Keyed `disks`: an array of `{device, used_percent, consumers}`. `device` names the filesystem
   (on Unix the decimal `st_dev` of the sampled path, on Windows a volume id the collector picks),
-  `consumers` is an optional array of `{path, bytes}` measured on that filesystem. Samples with
-  the same `device` are one filesystem. When `disks` is present it is the whole disk observation
-  of the row: the legacy fields beside it are ignored, and a device that is not listed is unknown,
-  not recovered.
+  and must be nonempty with no surrounding whitespace or control characters. `used_percent` must
+  be finite and in the inclusive range 0–100. `consumers` is an optional array of `{path, bytes}`
+  measured on that filesystem. Samples with the same `device` are one filesystem. A keyed list
+  supplies the entire disk observation for the row and takes precedence over any legacy fields.
+  An empty list explicitly covers zero devices. A device missing from the list stays unknown.
+  An invalid keyed sample makes the snapshot unusable. The watchdog reports `invalid snapshot`
+  and retains existing host alert keys until it receives usable observations.
 - Legacy: `tmp_used_percent` and `root_used_percent` (both required) and an optional
   `work_used_percent` array of anonymous percentages.
 

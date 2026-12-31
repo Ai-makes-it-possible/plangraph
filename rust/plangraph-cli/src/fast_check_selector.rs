@@ -11,10 +11,29 @@ use std::path::Path;
 mod affected_rust;
 
 const GUARD_TEST: &str = "tests/test_spawner_import_guard.py";
+const SPAWNER_HELPER: &str = "fleet-spawnd";
 const SPAWNER_TEST_INPUTS: &[&str] = &[
     "tests/test_fleet_snapshot.py",
     "tests/test_merge_batch_build.py",
 ];
+
+/// Build the checkout's executable for tests that launch a spawner fixture.
+fn spawner_helper() -> Step {
+    step(
+        SPAWNER_HELPER,
+        &[
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "rust/Cargo.toml",
+            "-p",
+            "pg-spawnd",
+            "--bin",
+            "pg-spawnd",
+        ],
+    )
+}
 
 /// fmt and clippy over `lint`, then the tests of `test`, in the workspace of `manifest`; the
 /// worker's tests run under the Temporal wrapper. A verb with no package is left out.
@@ -97,6 +116,12 @@ fn affected_cargo_steps(
         .map(String::from)
         .to_vec();
         if !selection.integration.is_empty() {
+            if cfg!(unix)
+                && package.name == "plangraph-cli"
+                && selection.integration.contains("keeper_events")
+            {
+                steps.push(spawner_helper());
+            }
             let mut integration = cargo.clone();
             integration.extend(
                 selection
@@ -431,21 +456,9 @@ pub(super) fn plan(
             .iter()
             .any(|path| SPAWNER_TEST_INPUTS.contains(&path.as_str()))
         {
-            // Cargo verifies the sources even when another checkout built the cache last.
-            steps.push(step(
-                "fleet-spawnd",
-                &[
-                    "cargo",
-                    "build",
-                    "--locked",
-                    "--manifest-path",
-                    "rust/Cargo.toml",
-                    "-p",
-                    "pg-spawnd",
-                    "--bin",
-                    "pg-spawnd",
-                ],
-            ));
+            if !steps.iter().any(|step| step.label == SPAWNER_HELPER) {
+                steps.push(spawner_helper());
+            }
             affected.args.push("--fleet-spawnd-prebuilt".into());
         }
         steps.push(affected);

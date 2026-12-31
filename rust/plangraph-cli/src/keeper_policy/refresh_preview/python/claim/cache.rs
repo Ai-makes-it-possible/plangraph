@@ -42,11 +42,24 @@ pub(in super::super) fn classify(
     Ok(result)
 }
 
-/// Cache only on adapters that provide an instance dictionary.
+/// Keep claim observations in the adapter's repository and commit namespace.
 fn repository_cache<'py>(
     py: &'py Python,
     git: &Object<'py>,
     repo: &Object<'py>,
+    none: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let Some(cache) = adapter_namespace(py, git, CACHE, none)? else {
+        return Ok(None);
+    };
+    cache.method("setdefault", &[repo, &py.dict()?]).map(Some)
+}
+
+/// Keep independent repository caches on the adapter that owns the Git reads.
+pub(in super::super) fn adapter_namespace<'py>(
+    py: &'py Python,
+    git: &Object<'py>,
+    name: &str,
     none: &Object<'py>,
 ) -> Result<Option<Object<'py>>> {
     let fields = py
@@ -55,6 +68,7 @@ fn repository_cache<'py>(
     if fields.value == none.value {
         return Ok(None);
     }
-    let cache = fields.method("setdefault", &[&py.text(CACHE)?, &py.dict()?])?;
-    cache.method("setdefault", &[repo, &py.dict()?]).map(Some)
+    fields
+        .method("setdefault", &[&py.text(name)?, &py.dict()?])
+        .map(Some)
 }

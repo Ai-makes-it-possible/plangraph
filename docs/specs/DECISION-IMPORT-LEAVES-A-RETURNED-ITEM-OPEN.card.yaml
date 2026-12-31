@@ -1,0 +1,35 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN:
+    outcome: "An already returned decision and commit replay leaves the item open, and repeated returned note pairs compact to the last pair with a count."
+    read_set:
+      - "src/plangraph/keeper/store_legacy.py"
+      - "src/plangraph/keeper/store_ops.py"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs"
+      - "tools/md_sync.py"
+      - "src/plangraph/keeper/store.py"
+      - "rust/test_support/keeper_postgres.rs"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return/replay.rs"
+      - "docs-map.d/e6fbeb3338a1ebb2dfb5a2e68d588332accdf54cb618bbd7e1c1c3f250ce8302.map"
+      - "docs/keeper/keeper-decision-close.md"
+      - "capabilities.d/DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN.toml"
+      - "changelog.d/DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN.md"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return/tests.rs"
+      - "docs-map.d/686d271cd86361c750dc169dab329f6badf729e1a2c3c964261366817e745815.map"
+      - "tools/md_sync_dclose.py"
+      - "rust/plangraph-cli/src/lib.rs"
+      - "rust/plangraph-cli/src/md_sync_replay.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "test -n \"$PLANGRAPH_TEST_PG_DSN\" && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'kind(lib) & binary(=plangraph_cli) & test(=keeper_policy::refresh_preview::python::review_return::tests::returned_import_is_idempotent_in_both_transaction_paths)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

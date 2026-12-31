@@ -1,0 +1,14 @@
+path	disposition	required	row IDs	label
+rust/og-memory/src/http_recall.rs	write	yes	E1	Quarantine a rejected stored record before constructing saved facts (changed)
+rust/og-memory/src/http_unfinished_tests.rs	write	yes	E1	Exercise recall and write through the HTTP fixture (changed)
+docs/og-memory-contract.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.toml	write	yes	E1	Declare the behavior and link its docs (new)
+changelog.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.md	write	yes	E1	Record the operator-visible change (new)
+rust/og-memory/src/local_copy_tests.rs	write	yes	E2	Exercise shared decoder from local-copy reader (changed)
+rust/og-memory/src/http_failure_tests.rs	read	yes	E1	Base entry point or shared contract
+rust/og-memory/src/io.rs	read	yes	E1	Base entry point or shared contract
+rust/og-memory/src/readback.rs	read	yes	E1	Base entry point or shared contract
+docs/og-memory-gq-mapping.md	read	yes	E1	Base entry point or shared contract
+rust/og-memory/src/lib.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/og-memory/src/local_copy.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/og-memory/src/writer_privacy.rs	read	yes	E1	Base and fetched-main caller or contract

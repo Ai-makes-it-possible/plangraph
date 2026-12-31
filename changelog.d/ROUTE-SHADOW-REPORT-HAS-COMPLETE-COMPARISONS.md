@@ -1,0 +1,1 @@
+- Fix terminal spawn attempt attribution for legs still launching and hand-run models, and record the specific outcome of native Codex runs.
