@@ -325,11 +325,15 @@ fn scan_pid(
             }
             Ok::<_, io::Error>(())
         };
+        let command = observe(fs::read(pid.join("cmdline")), &unreadable)?;
+        // A path named on any command line, bare or after an `=`, is a reference to it.
+        for path in command.iter().flat_map(|bytes| command_paths(bytes)) {
+            row.open_paths.insert(path.to_vec());
+        }
         if name
             .as_ref()
             .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"))
         {
-            let command = observe(fs::read(pid.join("cmdline")), &unreadable)?;
             if let Some(value) = command
                 .as_deref()
                 .and_then(crate::disk_pressure::explicit_cargo_target)
@@ -374,6 +378,27 @@ fn scan_pid(
             Ok(Some(row))
         }
     }
+}
+
+/// The absolute paths of one command line: each argument, and the part of one after its `=`.
+/// Arguments with a `..` part are no usable reference and left out.
+fn command_paths(command: &[u8]) -> impl Iterator<Item = &[u8]> {
+    command
+        .split(|byte| *byte == 0)
+        .flat_map(|argument| {
+            let value = argument
+                .iter()
+                .position(|byte| *byte == b'=')
+                .map(|at| &argument[at + 1..]);
+            [Some(argument), value]
+        })
+        .flatten()
+        .filter(|path| {
+            path.starts_with(b"/")
+                && Path::new(OsStr::from_bytes(path))
+                    .components()
+                    .all(|part| part != std::path::Component::ParentDir)
+        })
 }
 
 #[cfg(test)]

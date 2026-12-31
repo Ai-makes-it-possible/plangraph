@@ -37,6 +37,7 @@ fn fixture_process(proc: &Path, pid: &str, uid: u32, cwd: &Path) -> PathBuf {
     )
     .unwrap();
     fs::write(path.join("environ"), b"").unwrap();
+    fs::write(path.join("cmdline"), b"").unwrap();
     symlink(cwd, path.join("cwd")).unwrap();
     path
 }
@@ -342,4 +343,31 @@ fn unreadable_session_helpers_allow_hand_writer_cleanup() {
             .contains(&format!("PID 7 ({name})")));
         fs::remove_dir_all(path).unwrap();
     }
+}
+
+/// A process that only names a clone on its command line still holds it, bare or after `=`.
+#[test]
+fn a_command_line_path_is_a_process_reference() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let proc = root.join("proc");
+    fs::create_dir(&proc).unwrap();
+    let (bare, named) = (root.join("bare"), root.join("named"));
+    let child = LiveChild(
+        Command::new("sh")
+            .args(["-c", "sleep 60; :", "fixture"])
+            .arg(&bare)
+            .arg(format!("--out={}", named.display()))
+            .arg("--parent=/x/../y")
+            .spawn()
+            .unwrap(),
+    );
+    let pid = child.0.id().to_string();
+    symlink(Path::new("/proc").join(&pid), proc.join(&pid)).unwrap();
+    let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(3)).unwrap();
+    for path in [&bare, &named] {
+        assert!(rows.blocks(path), "{rows:?}");
+    }
+    assert!(!rows.blocks(&root.join("other")), "{rows:?}");
+    assert!(!rows.references().any(|path| path.starts_with("/x")), "{rows:?}");
 }
