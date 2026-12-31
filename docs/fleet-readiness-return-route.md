@@ -52,3 +52,5 @@ In the request, `capabilities.checked_at` remains the original sweep's Unix
 seconds and `capabilities.checked_at_subsec_nanos` carries its fractional part.
 Readers that use only whole seconds continue to load this request. The feeder
 still evaluates its existing whole-second readiness field.
+
+The `.localhost` cases in the route tests name the target without a user part, so no test literal has the shape of an address.

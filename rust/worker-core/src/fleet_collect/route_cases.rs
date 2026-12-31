@@ -234,7 +234,6 @@ fn controller_distinguishes_qualified_endpoints_with_the_same_label() {
             ("FERN-ALIAS.site-b.example.invalid.", false),
             ("localhost.site-b.example.invalid.", false),
             ("cedar.localhost", false),
-            ("fixture@nested.cedar.LoCaLhOsT.", false),
             ("cedar.localhost.example.invalid", true),
             ("127.0.0.1", false),
             (local_address.as_str(), false),

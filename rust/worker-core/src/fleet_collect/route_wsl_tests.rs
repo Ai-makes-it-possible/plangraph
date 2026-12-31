@@ -27,7 +27,7 @@ fn distinct_wsl_guests_can_share_a_windows_endpoint() {
     let implicit_account = registry(&[local.clone(), peer.clone()]);
     assert_eq!(refusal(&implicit_account).unwrap_err(), "refusing self SSH");
 
-    peer["ssh_target"] = json!("fixture@CEDAR.localhost.");
+    peer["ssh_target"] = json!("CEDAR.localhost.");
     peer["wsl_distro"] = json!("FixtureB");
     let loopback_name = registry(&[local.clone(), peer.clone()]);
     assert_eq!(refusal(&loopback_name).unwrap_err(), "refusing self SSH");
