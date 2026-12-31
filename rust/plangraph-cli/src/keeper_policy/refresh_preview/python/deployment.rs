@@ -169,6 +169,7 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let selected = store.attr_or_none(POLICY)?;
         let item = args.tuple_at(2)?;
+        let apply = args.tuple_at(4)?.truth()?;
         let proof = match scheduled_close::rules(py, &store, &selected, &item)? {
             Rules::Ordinary => return original.forward_preserving_error(&args, || Ok(())),
             Rules::Refuse(code, reason) => return refused(py, code, &reason),
@@ -225,7 +226,8 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             if let Some(proof) = proof {
                 put(py, row, "install_proof", &py.json(&proof)?)?;
                 // The proof stays with the close it justified, for the pass that watches for faults.
-                if installed(py, &store)? {
+                // A preview closes nothing and writes nothing.
+                if apply && installed(py, &store)? {
                     query(
                         py,
                         &store,

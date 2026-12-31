@@ -533,6 +533,7 @@ A close made on an install proof whose watch later fails gets one `install_fault
 row from a scheduled close pass. The pass report lists the faults no open regression
 item answers as `install_faults`. The Keeper files no incident itself; its own
 identity holds no right to, so a session with the `l1` or `router` profile does.
+A preview close stores no install proof; only an applied close writes it.
 
 The native daemon implements `GET /v1/undeployed`. The contract lists it
 in `native_routes`, and the Rust contract suite checks its authentication,
