@@ -1,0 +1,1 @@
+- Test reopening a recorded merge-run-red refusal and the same writer's fresh receipts on a repaired head using scratch state.

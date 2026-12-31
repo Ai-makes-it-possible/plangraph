@@ -697,3 +697,122 @@ fn keyed_rows_need_no_legacy_percentages_and_the_keyed_list_is_authoritative() {
     let output = fx.run_in(&fx.state(), &Fx::snapshot(json!([bad])));
     assert!(!output.status.success());
 }
+
+/// Invalid evidence keeps the crossing and queued transition until a valid recovery.
+#[test]
+fn invalid_keyed_sample_cannot_settle_a_crossing() {
+    let fx = Fx::new().at(100);
+    let key = measured_key("fixture", "5");
+    let hot = json!([row(
+        "fixture",
+        json!([measured("5", 86.0, json!([{"path":"/a","bytes":1}]))])
+    )]);
+    assert_eq!(fx.run(hot.clone()), key);
+    let first = fx.queue().pop().unwrap();
+
+    let cold = Fx::snapshot(json!([
+        row("fixture", json!([disk("5", 85.0)])),
+        row("peer", json!([disk("6", -1.0)])),
+    ]));
+    for snapshot in [
+        Fx::snapshot(json!([row("fixture", json!([disk("5", -1.0)]))])),
+        cold,
+    ] {
+        let output = fx.run_in(&fx.state(), &snapshot);
+        assert!(
+            !output.status.success(),
+            "accepted invalid cold sample: {output:?}"
+        );
+        assert!(fx.active().lines().any(|line| line == key));
+        assert_eq!(fx.queue()[0], first);
+        assert!(!fx.state().join("disk-recovered.json").exists());
+    }
+    assert_eq!(fx.queued(), [key.as_str(), "invalid snapshot"]);
+    assert_eq!(fx.run(hot.clone()), key);
+    assert_eq!(fx.queued(), [key.as_str(), "invalid snapshot"]);
+
+    let fx = fx.at(200);
+    assert_eq!(
+        fx.run(json!([row("fixture", json!([disk("5", 85.0)]))])),
+        ""
+    );
+    assert_eq!(fx.queue()[0]["recovered"], true);
+    let fx = fx.at(300);
+    assert_eq!(fx.run(hot), key);
+    assert_eq!(
+        fx.queued(),
+        [key.as_str(), "invalid snapshot", key.as_str()]
+    );
+    let queue = fx.queue();
+    assert_ne!(queue[2]["transition"], first["transition"]);
+    assert_eq!(queue[2]["recovered"], Value::Null);
+}
+
+/// Malformed keyed input cannot publish consumers or turn into a legacy reading.
+#[test]
+fn malformed_device_never_attaches_unrelated_consumers() {
+    let fx = Fx::new().at(100);
+    let aggregate = "host-disk: host=\"fixture\"";
+    assert_eq!(
+        fx.run(json!([legacy("fixture", 0.0, 86.0, json!([]))])),
+        aggregate
+    );
+    for (device, percent) in [
+        ("", 86.0),
+        (" 5", 86.0),
+        ("5\u{a0}", 86.0),
+        ("5\0x", 86.0),
+        ("5", 101.0),
+        ("5", -1.0),
+    ] {
+        let mut host = row(
+            "fixture",
+            json!([
+                disk("5", 86.0),
+                measured(device, percent, json!([{"path":"/unrelated","bytes":999}])),
+            ]),
+        );
+        host["root_used_percent"] = 99.into();
+        host["tmp_used_percent"] = 0.into();
+        host["work_used_percent"] = json!([]);
+        let output = fx.run_in(&fx.state(), &Fx::snapshot(json!([host])));
+        assert!(
+            !output.status.success(),
+            "accepted {device:?} at {percent}: {output:?}"
+        );
+        assert!(fx.active().lines().any(|line| line == aggregate));
+        assert_eq!(fx.queued(), [aggregate, "invalid snapshot"]);
+    }
+
+    let fx = fx.at(200);
+    let mut empty = row("fixture", json!([]));
+    empty["root_used_percent"] = 99.into();
+    empty["tmp_used_percent"] = 99.into();
+    assert_eq!(fx.run(json!([empty])), "");
+    assert_eq!(fx.queue()[0]["recovered"], true);
+
+    let consumers: Vec<_> = (1..=6)
+        .map(|i| json!({"path":format!("/d{i}"),"bytes":i}))
+        .collect();
+    fx.run(json!([row(
+        "fixture",
+        json!([
+            measured("5", 86.0, json!(consumers)),
+            measured("6", 0.0, json!([{"path":"/peer","bytes":1000}])),
+            disk("volume 7", 100.0),
+        ])
+    )]));
+    assert_eq!(
+        fx.queued(),
+        [
+            aggregate,
+            "invalid snapshot",
+            &measured_key("fixture", "5"),
+            &bare("fixture", "volume 7")
+        ]
+    );
+    assert_eq!(
+        unstamped(fx.queue()[2]["message"].as_str().unwrap()),
+        "FLOW-WATCHDOG: host-disk: host=\"fixture\" fs=\"5\" measured top=/d6=6 /d5=5 /d4=4 /d3=3 /d2=2"
+    );
+}

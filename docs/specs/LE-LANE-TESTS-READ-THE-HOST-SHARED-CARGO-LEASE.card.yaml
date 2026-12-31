@@ -1,0 +1,30 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE:
+    outcome: "Tests use isolated Cargo targets and a tree-wide guard refuses attempts to resolve or use the host’s default lease."
+    read_set:
+      - "tests/conftest.py"
+      - "tests/test_cargo_data_drive_target.py"
+      - "tests/test_leg_probe_budget.py"
+      - "tests/test_leg_probe_w1.py"
+      - "rust/worker-core/src/cargo_cache.rs"
+      - "src/plangraph/spawner/host_ready.py"
+    write_set:
+      - "rust/pg-policy/src/test_sources.rs"
+      - "rust/pg-policy/tests/test_sources.rs"
+      - "docs/TESTING.md"
+      - "capabilities.d/LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE.toml"
+      - "changelog.d/LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE.md"
+      - "rust/worker-core/tests/cargo_lease_test_isolation.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --no-tests=fail -E 'binary(=test_sources) & test(=rejects_home_only_environment_patches)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --no-tests=fail -E 'binary(=test_sources) & test(=rejects_raw_lf_split_and_host_home_with_locations)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --no-tests=fail -E 'binary(=test_sources) & test(=repository_test_sources_are_portable)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-worker-core --no-tests=fail -E 'binary(=cargo_lease_test_isolation) & test(=resolvers_refuse_host_default_and_probe_fixtures_pass_under_contention)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 16000

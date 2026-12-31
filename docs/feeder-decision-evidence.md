@@ -154,3 +154,5 @@ rules for stale runs and unlisted hosts are in [flow watchdog](flow-watchdog.md)
 Ordered writer decisions include `writer_selection` on the tick, its starts
 and the recorded shadow. See the [model order](writer-feeder.md#writer-model-order)
 for the fields and skip reasons.
+
+The [placement readiness check](feeder-placement-readiness-expiry.md) uses the time of evaluation to decide whether a host sample is still valid.
