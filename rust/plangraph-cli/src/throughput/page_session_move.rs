@@ -3,6 +3,8 @@ use super::super::{database::table_exists, report::accept_source};
 use pg_worker_core::resource_history::harness::writer_role;
 use rusqlite::{params, Connection, Row};
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::ops::RangeInclusive;
 
 pub(super) const ACCEPT: &str = "throughput_harness_accept";
 pub(super) const LEGACY: &str = "throughput_harness_replaced";
@@ -25,15 +27,20 @@ pub(in crate::throughput) fn keyed_replacements(db: &Connection) -> rusqlite::Re
     )
 }
 
-/// A chart replacement needs measured tokens in a captured hour.
-fn measured_head(db: &Connection, repo: &str) -> rusqlite::Result<String> {
+/// A replacement needs measured tokens in a captured hour.
+fn measured_part(db: &Connection, repo: &str) -> rusqlite::Result<Option<String>> {
     if !table_exists(db, "throughput_hourly")? {
-        return Ok("0".into());
+        return Ok(None);
     }
     let accepted = accept_source(db)?;
-    Ok(format!("EXISTS(SELECT 1 FROM {accepted} a JOIN throughput_hourly h
+    Ok(Some(format!("FROM {accepted} a JOIN throughput_hourly h
         ON h.repo COLLATE NOCASE=a.repo AND h.bucket=(a.landed/3600)*3600 AND a.landed<h.through
-        WHERE a.repo COLLATE NOCASE={repo} AND a.head=r.head AND typeof(a.tokens)='integer' AND a.tokens>=0)"))
+        WHERE a.repo COLLATE NOCASE={repo} AND a.head=r.head AND typeof(a.tokens)='integer' AND a.tokens>=0")))
+}
+
+fn measured_head(db: &Connection, repo: &str) -> rusqlite::Result<String> {
+    Ok(measured_part(db, repo)?
+        .map_or_else(|| "0".into(), |part| format!("EXISTS(SELECT 1 {part})")))
 }
 
 /// Correlate a session row with the measured acceptance for a supported link table.
@@ -48,14 +55,28 @@ fn replacement(db: &Connection, table: &str, present: bool) -> rusqlite::Result<
     ))
 }
 
-/// Distinguish a producer's writer-only charge from a legacy whole-session replacement.
+/// Read the plotted token charge for each supported link table, or SQL NULL when absent.
 #[cfg(unix)]
 pub(in crate::throughput) fn session_replacements(
     db: &Connection,
+    window: &RangeInclusive<i64>,
 ) -> rusqlite::Result<(String, String)> {
+    let Some(part) = measured_part(db, "s.repo")? else {
+        return Ok(("NULL".into(), "NULL".into()));
+    };
+    let (start, end) = (window.start(), window.end());
+    let replacement = |table, present: bool| {
+        if !present {
+            return "NULL".into();
+        }
+        format!(
+            "(SELECT (SELECT a.tokens {part} AND a.landed BETWEEN {start} AND {end})
+          FROM {table} r WHERE r.repo COLLATE NOCASE=s.repo AND r.session_id=s.session_id)"
+        )
+    };
     Ok((
-        replacement(db, ACCEPT, table_exists(db, ACCEPT)?)?,
-        replacement(db, LEGACY, keyed_replacements(db)?)?,
+        replacement(ACCEPT, table_exists(db, ACCEPT)?),
+        replacement(LEGACY, keyed_replacements(db)?),
     ))
 }
 

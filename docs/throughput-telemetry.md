@@ -317,3 +317,5 @@ timer and a three-hour publication grace. Merge coverage and chart age are
 measured when their respective inputs are read. An hour still waiting for the
 collector is unknown. Quiet and unknown coverage withhold new merge-chart
 findings. A fresh chart record clears its open finding on the next check.
+
+Session telemetry exports only model names from the shipped catalog; any other observed name is exported as unknown, and active or resumed usage stays visible while no native acceptance exists.

@@ -168,7 +168,7 @@ fn telemetry_uses_branch_evidence_on_a_legacy_receipt() {
         writer_seen: true,
         session: Session {
             id: session_tag("branch-only"),
-            branch: harness::branch_tag("codex/batch-fixture/home/user"),
+            branch: harness::branch_tag("codex/batch-fixture/fixture/area/tree"),
             role: Some("implement".into()),
             started: Some(LANDED - 100),
             last: Some(LANDED - 10),
@@ -183,14 +183,15 @@ fn telemetry_uses_branch_evidence_on_a_legacy_receipt() {
     fixture.store_sessions(sessions);
     assert!(fixture.charts().duration.series.is_empty());
     fixture.db.execute(
-        "INSERT INTO throughput_landing_branch VALUES (?1,'landed',17,?2,'codex/batch-fixture/home/user')",
+        "INSERT INTO throughput_landing_branch VALUES (?1,'landed',17,?2,'codex/batch-fixture/fixture/area/tree')",
         rusqlite::params![REPO, FINAL],
     ).unwrap();
     let charts = fixture.charts();
     assert_eq!(charts.duration.series[0].values[0].value, 100.0);
     let project = charts.duration.series[0].dimensions.project.as_deref();
     assert_eq!(project, Some("sample"));
-    assert!(!json!(charts.duration).to_string().contains("/home/user"));
+    let published = json!(charts.duration).to_string();
+    assert!(!published.contains("/fixture/area/tree"));
 }
 
 /// Measured native usage replaces exactly its own session without hiding unrelated usage.

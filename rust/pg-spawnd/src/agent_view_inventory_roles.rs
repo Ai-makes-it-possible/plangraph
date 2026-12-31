@@ -1,6 +1,7 @@
 //! Session registrations attest fleet roles independently of their host process's other work.
 use super::matches::tag;
 use crate::agent_view_liveness::{ended, Found, Source};
+use crate::agent_view_processes::Running;
 use crate::agent_view_projection::project;
 use serde_json::{json, Value};
 use std::{
@@ -87,6 +88,14 @@ impl<'a> RegisteredRole<'a> {
                 boot_id: holder["boot_id"].as_str()?,
             },
         })
+    }
+
+    /// Match the agent itself or its wrapper, excluding unrelated ancestor processes.
+    pub(super) fn holds(&self, process: &Running) -> bool {
+        process.program == self.provider
+            && process
+                .worker_identities()
+                .contains(&(self.holder.pid, self.holder.start_time))
     }
 
     /// Send only the public role fields through the normal inventory projection.

@@ -2,6 +2,11 @@ use super::{call, line, Sent, Web, KEY, WORDS};
 use serde_json::{json, Value};
 use std::fs;
 
+use super::super::support::secret;
+
+#[path = "deliver_repair.rs"]
+mod repair;
+
 /// Whether delivery has finalized the fixture answer in the current folder.
 fn was_sent(sent: &Sent) -> bool {
     let record = fs::read(sent.folder.join("owner-web.sent.json")).unwrap();
@@ -24,7 +29,7 @@ fn a_first_time_waiter_gets_the_answer_directly() {
             lock.try_lock().unwrap();
             Some(lock)
         } else {
-            fs::write(sent.folder.join("writer.events"), "00:00 run completed\n").unwrap();
+            secret(&sent.folder.join("writer.events"), "00:00 run completed\n");
             None
         };
         sent.block();
@@ -198,18 +203,17 @@ fn first_upgrade_merges_pending_told_and_taken_with_a_later_ledger() {
         })
     };
     let ledger = "owner-web.sent.json";
-    fs::write(
-        old.join("writer.events"),
-        format!("00:00 {}\n", line(keys[3], delivered)),
-    )
-    .unwrap();
+    secret(
+        &old.join("writer.events"),
+        &format!("00:00 {}\n", line(keys[3], delivered)),
+    );
     fs::write(old.join("writer.seen"), "0\n").unwrap();
     fs::write(
         old.join(ledger),
         json!({
             "since": now - TimeDelta::minutes(2),
             "sent": {
-                (keys[0]): old_entry(told, None, true, None),
+                (keys[0]): old_entry(told, Some("writer"), true, None),
                 (keys[1]): old_entry(taken, Some("writer"), false, Some(now)),
                 (keys[3]): old_entry(delivered, Some("writer"), false, None)
             }
@@ -235,6 +239,7 @@ fn first_upgrade_merges_pending_told_and_taken_with_a_later_ledger() {
         || serde_json::from_slice::<Value>(&fs::read(sent.folder.join(ledger)).unwrap()).unwrap();
     let record = read();
     assert_eq!(record["sent"][keys[0]]["told"], true);
+    assert!(record["sent"][keys[0]]["taken"].is_null());
     assert_eq!(record["sent"][keys[1]]["told"], true);
     assert_eq!(record["sent"][keys[1]]["taken"], json!(now));
     assert!(record["sent"].get(keys[2]).is_none());

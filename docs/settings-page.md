@@ -150,3 +150,5 @@ a former name as an alias. When the registry or private inventory is unavailable
 shows **Not known** with the last answer time from the same reader where available. If both
 sources are unavailable, previously published masked rows can remain as anonymous rows.
 A catalogue entry with an explicit service reader uses that report for its comparison and status.
+
+A masked Settings row keeps its last answer when the private inventory is unavailable and the row matches exactly one earlier row.

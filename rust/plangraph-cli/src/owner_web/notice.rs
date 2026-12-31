@@ -32,13 +32,15 @@ pub(super) struct Findings([bool; 4]);
 impl Findings {
     /// Check registration and the writable files that a delivery would use.
     pub(super) fn read(folder: &Folder, overseer: &str, history: &History) -> Self {
+        let history_ready = history.ready(folder);
+        let destination_usable = folder.can_append(overseer);
         let overseer_known = folder.listening(overseer);
-        let overseer_usable = overseer_known && folder.can_append(overseer);
+        let overseer_usable = overseer_known && destination_usable;
         Self([
             !overseer_usable && !folder.has_other_listener(overseer),
             !overseer_known,
             overseer_known && !overseer_usable,
-            !history.ready(folder),
+            !history_ready,
         ])
     }
 
@@ -86,6 +88,7 @@ mod readiness_tests;
 mod tests {
     use super::*;
     use std::fs;
+    use std::os::unix::fs::OpenOptionsExt;
 
     /// Once per change, including a recovered folder followed by a new loss.
     #[test]
@@ -99,7 +102,12 @@ mod tests {
         assert_eq!(scan().changes_since(empty).count(), 0);
         fs::create_dir(folder.file("writer", "events")).unwrap();
         assert_eq!(scan().changes_since(empty).count(), 0);
-        fs::write(folder.file("writer-2", "events"), "").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(folder.file("writer-2", "events"))
+            .unwrap();
         assert_eq!(scan().changes_since(empty).count(), 0);
         fs::write(folder.file("writer-2", "lock"), "").unwrap();
         assert_eq!(scan().changes_since(empty).count(), 0);

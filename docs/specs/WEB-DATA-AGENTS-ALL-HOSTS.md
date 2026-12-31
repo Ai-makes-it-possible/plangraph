@@ -134,3 +134,5 @@ What production showed after the first install, and what holds since:
 The existing controller collection adds a history frame before values from unreachable
 computers can be carried forward. The [history contract](WEB-NOW-RESOURCE-HISTORY.md)
 specifies retention and publication.
+
+Standalone fleet-role processes are listed once, with the provider of their current registration, and keep their process evidence when the session source is incomplete.

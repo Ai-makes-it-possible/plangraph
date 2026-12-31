@@ -35,6 +35,18 @@ pub(super) struct Sent {
     pub fallback: Option<Route>,
 }
 
+impl Sent {
+    /// A fallback can be followed until there is evidence it reached a session.
+    pub(super) fn needs_fallback_receipt(&self) -> bool {
+        self.to.is_none() && self.taken.is_none()
+    }
+
+    /// Older services marked fallbacks told without saving the recipient or its receipt.
+    pub(super) fn unverified_legacy_fallback(&self) -> bool {
+        self.fallback.is_none() && self.needs_fallback_receipt()
+    }
+}
+
 /// A destination reserved before an append, with the evidence needed for retries.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct Route {
@@ -205,9 +217,11 @@ fn merge(mut current: Record, prior: Record) -> Record {
             }
             std::collections::btree_map::Entry::Occupied(mut entry) => {
                 let current = entry.get_mut();
-                if current.seq < prior.seq {
+                if current.seq < prior.seq
+                    || (current.seq == prior.seq && current.unverified_legacy_fallback())
+                {
                     *current = prior;
-                } else if current.seq == prior.seq {
+                } else if current.seq == prior.seq && !prior.unverified_legacy_fallback() {
                     let told = current.told || prior.told;
                     let taken = current.taken.into_iter().chain(prior.taken).min();
                     let rank = |s: &Sent| (s.taken.is_some(), s.told);
@@ -230,10 +244,9 @@ fn merge(mut current: Record, prior: Record) -> Record {
         }
     }
     current.pending.retain(|key, route| {
-        current
-            .sent
-            .get(key)
-            .is_none_or(|sent| sent.seq < route.seq)
+        current.sent.get(key).is_none_or(|sent| {
+            sent.seq < route.seq || (sent.seq == route.seq && sent.needs_fallback_receipt())
+        })
     });
     current
 }

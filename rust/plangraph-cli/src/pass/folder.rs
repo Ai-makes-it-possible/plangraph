@@ -12,6 +12,11 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "notice_queue.rs"]
+mod notice_queue;
+pub(crate) use notice_queue::append_notice;
+pub use notice_queue::append_once;
+
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// Device, inode and modification time of a published seen mark.
@@ -80,19 +85,6 @@ impl Folder {
                 || fs::symlink_metadata(self.file(role, "events")).is_ok_and(|m| m.is_file()))
     }
 
-    /// Check the files used for normal and urgent notices without creating or locking any.
-    pub(crate) fn can_append(&self, role: &str) -> bool {
-        ["events", "urgent"].into_iter().all(|kind| {
-            can_update(
-                &self.file(role, kind),
-                OpenOptions::new().read(true).append(true),
-            )
-        }) && can_open(
-            OpenOptions::new().read(true),
-            &self.file(role, "urgent.taken"),
-        )
-    }
-
     /// Make the folder, open to its user only; one that exists stays as it is.
     pub fn create(&self) -> io::Result<()> {
         ensure_private_dir(&self.0)
@@ -105,55 +97,21 @@ impl Folder {
 
     /// A count distinguishes a completed wait from an absent or malformed mark.
     fn seen_count(&self, role: &str) -> Option<usize> {
-        read(&self.file(role, "seen"))
-            .ok()
-            .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.trim().parse().ok())
+        self.seen_mark(role).map(|(count, _)| count)
     }
 
     /// Identify the seen mark that a later acknowledgment must supersede.
     pub(crate) fn seen_version(&self, role: &str) -> Option<SeenVersion> {
-        let file = open(OpenOptions::new().read(true), &self.file(role, "seen")).ok()?;
+        self.seen_mark(role).map(|(_, version)| version)
+    }
+
+    fn seen_mark(&self, role: &str) -> Option<(usize, SeenVersion)> {
+        let mut file = open(OpenOptions::new().read(true), &self.file(role, "seen")).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        let count = std::str::from_utf8(&bytes).ok()?.trim().parse().ok()?;
         let m = file.metadata().ok()?;
-        Some((m.dev(), m.ino(), m.mtime(), m.mtime_nsec()))
-    }
-
-    /// Check the notice itself before accepting a count from an events file.
-    pub(crate) fn has_seen_notice(
-        &self,
-        role: &str,
-        number: usize,
-        rest: &str,
-    ) -> io::Result<bool> {
-        let seen = self.seen(role);
-        let events = lines(&self.file(role, "events"))?;
-        Ok(seen >= number
-            && seen <= events.len()
-            && number
-                .checked_sub(1)
-                .and_then(|index| events.get(index))
-                .and_then(|line| line.split_once(' '))
-                .is_some_and(|(_, message)| message == rest))
-    }
-
-    /// Locate an existing notice for a retry or a folder handoff.
-    pub(crate) fn notice_line(&self, role: &str, rest: &str) -> io::Result<Option<usize>> {
-        find(&self.file(role, "events"), &one_line(rest))
-    }
-
-    /// Append `AT REST` to the urgent file, unless the role has it or has seen events line
-    /// `number`.
-    pub fn urgent_once(&self, role: &str, number: usize, at: &str, rest: &str) -> io::Result<()> {
-        let path = self.file(role, "urgent");
-        let _lock = atomic::lock_for(&path, LOCK_WAIT)?;
-        let rest = one_line(rest);
-        // In this order: a wait stores its mark before it removes what it took.
-        if find(&path, &rest)?.is_some()
-            || find(&self.file(role, "urgent.taken"), &rest)?.is_some()
-            || self.has_seen_notice(role, number, &rest)?
-        {
-            return Ok(());
-        }
-        write_line(&path, &format!("{at} {rest}"))
+        Some((count, (m.dev(), m.ino(), m.mtime(), m.mtime_nsec())))
     }
 }
 
@@ -195,11 +153,15 @@ fn waiter_holds_lock(_: &Path) -> bool {
 
 /// Check if an atomic record can be read, locked and replaced without touching it.
 pub(crate) fn can_replace(path: &Path) -> bool {
-    can_update(path, OpenOptions::new().read(true))
+    can_update(path, OpenOptions::new().read(true), open)
 }
 
 /// Check the target, the directory where files are created, and the atomic writer's lock.
-fn can_update(path: &Path, options: &mut OpenOptions) -> bool {
+fn can_update(
+    path: &Path,
+    options: &mut OpenOptions,
+    open_target: fn(&mut OpenOptions, &Path) -> io::Result<File>,
+) -> bool {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return false;
     };
@@ -213,12 +175,16 @@ fn can_update(path: &Path, options: &mut OpenOptions) -> bool {
         }),
         Err(error) => error.kind() == io::ErrorKind::NotFound,
     };
-    lock_is_usable && can_open(options, path) && can_create_in(parent)
+    lock_is_usable && can_open(options, path, open_target) && can_create_in(parent)
 }
 
 /// A missing file can be created once its parent directory is usable.
-fn can_open(options: &mut OpenOptions, path: &Path) -> bool {
-    match open(options, path) {
+fn can_open(
+    options: &mut OpenOptions,
+    path: &Path,
+    open_target: fn(&mut OpenOptions, &Path) -> io::Result<File>,
+) -> bool {
+    match open_target(options, path) {
         Ok(_) => true,
         Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
@@ -282,42 +248,29 @@ pub fn lines(path: &Path) -> io::Result<Vec<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    Ok(String::from_utf8_lossy(&bytes)
+    Ok(whole_lines(&bytes))
+}
+
+fn whole_lines(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
         .split_inclusive('\n')
         .filter_map(|line| line.strip_suffix('\n'))
         .map(str::to_owned)
-        .collect())
+        .collect()
 }
 
 /// Append one whole line; a line that a cut-off write left open is ended first.
 pub fn append(path: &Path, line: &str) -> io::Result<()> {
     let _lock = atomic::lock_for(path, LOCK_WAIT)?;
-    write_line(path, line)
-}
-
-/// Append `AT REST` unless a line says `REST` already; the number of that line, from 1.
-pub fn append_once(path: &Path, at: &str, rest: &str) -> io::Result<usize> {
-    let _lock = atomic::lock_for(path, LOCK_WAIT)?;
-    let rest = one_line(rest);
-    if let Some(number) = find(path, &rest)? {
-        return Ok(number);
-    }
-    write_line(path, &format!("{at} {rest}"))?;
-    find(path, &rest)?.ok_or_else(|| io::Error::other("the appended line is gone"))
-}
-
-/// The number of the last line that says `rest` after its time.
-fn find(path: &Path, rest: &str) -> io::Result<Option<usize>> {
-    let said = |line: &String| line.split_once(' ').is_some_and(|(_, said)| said == rest);
-    Ok(lines(path)?.iter().rposition(said).map(|place| place + 1))
-}
-
-/// One write of one line, under the lock of the file.
-fn write_line(path: &Path, line: &str) -> io::Result<()> {
     let mut file = open(
         OpenOptions::new().read(true).append(true).create(true),
         path,
     )?;
+    write_line(&mut file, line)
+}
+
+/// One write of one line, under the lock of the file.
+fn write_line(file: &mut File, line: &str) -> io::Result<()> {
     let mut whole = one_line(line);
     if file.seek(SeekFrom::End(0))? > 0 {
         file.seek(SeekFrom::End(-1))?;

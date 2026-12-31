@@ -1,0 +1,1 @@
+Owner answer notices retry fallbacks that lack a receipt after a pass folder or overseer correction. Readiness and delivery require notice files owned by the service user with no group or other access. Unsafe queues retain their contents and permissions while delivery waits for a usable destination.

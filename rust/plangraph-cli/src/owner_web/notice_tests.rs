@@ -1,5 +1,6 @@
 use super::*;
 use std::fs;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 /// Registration and storage each have to be usable, with no writes during setup checks.
 #[test]
@@ -33,7 +34,34 @@ fn notice_readiness_requires_numeric_marks_and_writable_destinations() {
     lock.try_lock().unwrap();
     assert_eq!(scan().0, 0);
 
-    fs::write(pass.join("overseer.events"), "").unwrap();
+    let events = pass.join("overseer.events");
+    let public = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(&events)
+        .unwrap();
+    // Ensure the fixture exposes a group or other bit even under a restrictive umask.
+    public
+        .set_permissions(fs::Permissions::from_mode(0o644))
+        .unwrap();
+    assert_eq!(
+        scan(),
+        (
+            1,
+            vec![
+                "pg-owner-web pass_dir has no waiting or previously seen role".into(),
+                "pg-owner-web overseer_role has no writable notice destination in pass_dir".into(),
+            ]
+        )
+    );
+    assert_eq!(public.metadata().unwrap().mode() & 0o777, 0o644);
+    assert_eq!(public.metadata().unwrap().len(), 0);
+    public
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .unwrap();
+    assert_eq!(scan().0, 0);
+    fs::remove_file(&events).unwrap();
     for name in [
         "overseer.events.plangraph-lock",
         "owner-web.sent.json.plangraph-lock",
@@ -46,7 +74,6 @@ fn notice_readiness_requires_numeric_marks_and_writable_destinations() {
         assert_eq!(scan().0, 0);
         assert!(!lock.exists(), "the check created {name}");
     }
-    fs::remove_file(pass.join("overseer.events")).unwrap();
     let original_permissions = fs::metadata(&pass).unwrap().permissions();
     let mut read_only = original_permissions.clone();
     read_only.set_readonly(true);

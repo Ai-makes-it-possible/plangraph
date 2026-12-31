@@ -6,6 +6,7 @@ use super::{
 use crate::pass::folder;
 use chrono::{DateTime, Utc};
 use pg_worker_core::turn_budget::safe_name;
+use std::io;
 use std::path::Path;
 
 impl Delivery {
@@ -27,7 +28,7 @@ impl Delivery {
         };
         let role = to.unwrap_or(&self.overseer);
         if why.is_some() {
-            Self::require_listener(&self.folder, role)?;
+            Self::require_listener(&self.folder, role).map_err(|error| error.to_string())?;
         }
         Ok(Route {
             seq,
@@ -52,49 +53,63 @@ impl Delivery {
             return Err("invalid reserved notice role".into());
         }
         let rest = line(key, route.seq, route.reason.as_deref());
-        let mut folder = Folder(route.folder.clone());
-        let existing = |folder: &Folder, role: &str| {
-            folder
-                .notice_line(role, &rest)
-                .map_err(|error| format!("cannot read the events of {role}: {error}"))
-        };
-        if folder.0 != self.folder.0 && existing(&folder, &route.role)?.is_none() {
-            folder = self.folder.clone();
-            route.folder = folder.0.clone();
-            route.seen_before = folder.seen_version(&route.role);
+        let previous = Folder(route.folder.clone());
+        if self.fallback_moved(&route) {
+            let already_seen = previous
+                .notice_line(&route.role, &rest)
+                .is_ok_and(|number| {
+                    number.is_some_and(|number| {
+                        fallback_seen(&previous, &route, number, &rest).is_ok_and(|seen| seen)
+                    })
+                });
+            if !already_seen {
+                route = self.select(key, route.seq)?;
+            }
+        } else if previous.0 != self.folder.0
+            && previous
+                .notice_line(&route.role, &rest)
+                .map_err(|error| format!("cannot read the events of {}: {error}", route.role))?
+                .is_none()
+        {
+            if !self.folder.can_queue(&route.role) {
+                return Err(format!(
+                    "no registered pass listener for {} in this folder",
+                    route.role
+                ));
+            }
+            route.folder = self.folder.0.clone();
+        }
+        if route != record.pending[key] {
             record.pending.insert(key.to_owned(), route.clone());
             write_local(file, record)
                 .map_err(|error| format!("cannot move reserved notice: {error}"))?;
         }
+        let folder = Folder(route.folder.clone());
         let fallback = route.reason.is_some();
-        let role = &route.role;
-        let number = if fallback {
-            match existing(&folder, role)? {
-                Some(number) => number,
-                None => {
-                    Self::require_listener(&folder, role)?;
-                    let mark = folder.seen_version(role);
-                    if mark != route.seen_before {
-                        route.seen_before = mark;
-                        record.pending.insert(key.to_owned(), route.clone());
-                        write_local(file, record).map_err(|error| {
-                            format!("cannot reserve notice acknowledgment: {error}")
-                        })?;
-                    }
-                    Self::append(&folder, role, &rest, now)?
+        let role = route.role.clone();
+        let rest = line(key, route.seq, route.reason.as_deref());
+        let number = Self::append(&folder, &role, &rest, now, || {
+            if fallback {
+                let mark = folder.seen_version(&role);
+                if mark != route.seen_before {
+                    route.seen_before = mark;
+                    record.pending.insert(key.to_owned(), route.clone());
+                    write_local(file, record).map_err(|error| {
+                        io::Error::other(format!("cannot reserve notice acknowledgment: {error}"))
+                    })?;
                 }
+                Self::require_listener(&folder, &role)?;
             }
-        } else {
-            Self::append(&folder, role, &rest, now)?
-        };
+            Ok(())
+        })?;
         if route.urgent {
             folder
-                .urgent_once(role, number, &folder::clock(now), &rest)
+                .urgent_notice(&role, number, &folder::clock(now), &rest, route.seen_before)
                 .map_err(|error| format!("cannot write the urgent file of {role}: {error}"))?;
         }
         Ok(Sent {
             seq: route.seq,
-            to: (!fallback).then(|| role.clone()),
+            to: (!fallback).then_some(role),
             line: number,
             at: now,
             told: false,
@@ -102,6 +117,10 @@ impl Delivery {
             origin: Some(folder.0),
             fallback: fallback.then_some(route),
         })
+    }
+
+    pub(super) fn fallback_moved(&self, route: &Route) -> bool {
+        route.reason.is_some() && (route.folder != self.folder.0 || route.role != self.overseer)
     }
 
     /// Taken once the asker's seen mark has passed the line; else the overseer is told once.
@@ -112,19 +131,12 @@ impl Delivery {
         now: DateTime<Utc>,
     ) -> Result<bool, String> {
         if let Some(route) = &sent.fallback {
-            if sent.told || !safe_name(&route.role) {
+            if sent.taken.is_some() || !safe_name(&route.role) {
                 return Ok(false);
             }
             let folder = Folder(route.folder.clone());
             let rest = line(key, sent.seq, route.reason.as_deref());
-            let fresh = folder
-                .seen_version(&route.role)
-                .is_some_and(|mark| Some(mark) != route.seen_before);
-            if fresh
-                && folder
-                    .has_seen_notice(&route.role, sent.line, &rest)
-                    .map_err(|error| error.to_string())?
-            {
+            if fallback_seen(&folder, route, sent.line, &rest).map_err(|error| error.to_string())? {
                 sent.told = true;
                 sent.taken = Some(now);
                 return Ok(true);
@@ -142,7 +154,7 @@ impl Delivery {
             .clone()
             .map_or_else(|| self.folder.clone(), Folder);
         let seen = origin
-            .has_seen_notice(role, sent.line, &line(key, sent.seq, None))
+            .has_seen_notice(role, sent.line, &line(key, sent.seq, None), None)
             .map_err(|error| format!("cannot read the events of {role}: {error}"))?;
         if seen {
             sent.taken = Some(now);
@@ -162,16 +174,18 @@ impl Delivery {
 
     /// Escalate to an actively listening overseer.
     pub(super) fn append_overseer(&self, rest: &str, now: DateTime<Utc>) -> Result<usize, String> {
-        Self::require_listener(&self.folder, &self.overseer)?;
-        Self::append(&self.folder, &self.overseer, rest, now)
+        Self::require_listener(&self.folder, &self.overseer).map_err(|error| error.to_string())?;
+        Self::append(&self.folder, &self.overseer, rest, now, || {
+            Self::require_listener(&self.folder, &self.overseer)
+        })
     }
 
     /// A completed wait cannot accept an overseer notice on its own.
-    fn require_listener(folder: &Folder, role: &str) -> Result<(), String> {
+    fn require_listener(folder: &Folder, role: &str) -> io::Result<()> {
         folder
             .listening(role)
             .then_some(())
-            .ok_or_else(|| format!("no active pass listener for {role}"))
+            .ok_or_else(|| io::Error::other(format!("no active pass listener for {role}")))
     }
 
     /// Add the line to the selected role's events once; its number there.
@@ -180,8 +194,18 @@ impl Delivery {
         role: &str,
         rest: &str,
         now: DateTime<Utc>,
+        before_append: impl FnOnce() -> io::Result<()>,
     ) -> Result<usize, String> {
-        folder::append_once(&folder.file(role, "events"), &folder::clock(now), rest)
-            .map_err(|error| format!("cannot write the events of {role}: {error}"))
+        folder::append_notice(
+            &folder.file(role, "events"),
+            &folder::clock(now),
+            rest,
+            before_append,
+        )
+        .map_err(|error| format!("cannot write the events of {role}: {error}"))
     }
+}
+
+fn fallback_seen(folder: &Folder, route: &Route, number: usize, rest: &str) -> io::Result<bool> {
+    folder.has_seen_notice(&route.role, number, rest, route.seen_before)
 }

@@ -152,9 +152,29 @@ impl Delivery {
         row: &Row<AnswerBody>,
         now: DateTime<Utc>,
     ) -> Result<bool, String> {
+        let mut retry_fallback = false;
         if let Some(sent) = record.sent.get_mut(&row.key) {
             if sent.seq == row.seq {
-                return self.follow_up(&row.key, sent, now);
+                retry_fallback = sent.needs_fallback_receipt()
+                    && (sent.unverified_legacy_fallback()
+                        || sent
+                            .fallback
+                            .as_ref()
+                            .is_some_and(|route| self.fallback_moved(route)));
+                match self.follow_up(&row.key, sent, now) {
+                    Ok(true) => {
+                        if record
+                            .pending
+                            .get(&row.key)
+                            .is_some_and(|route| route.seq == row.seq)
+                        {
+                            record.pending.remove(&row.key);
+                        }
+                        return Ok(true);
+                    }
+                    result if !retry_fallback => return result,
+                    _ => {}
+                }
             }
             if sent.seq > row.seq {
                 return Ok(false);
@@ -164,9 +184,11 @@ impl Delivery {
             Some(seq) if seq > row.seq => return Ok(false),
             Some(seq) if seq == row.seq => {}
             _ => {
-                let due = due(&row.body.at).ok_or("the time of the save cannot be read")?;
-                if due <= record.since || now < due {
-                    return Ok(false);
+                if !retry_fallback {
+                    let due = due(&row.body.at).ok_or("the time of the save cannot be read")?;
+                    if due <= record.since || now < due {
+                        return Ok(false);
+                    }
                 }
                 let route = self.select(&row.key, row.seq)?;
                 record.pending.insert(row.key.clone(), route);
@@ -214,11 +236,7 @@ impl Delivery {
                     at,
                     ..
                 }) => json!({"seq": seq, "state": "delivered", "to": to, "at": time(*at)}),
-                Some(Sent {
-                    fallback: Some(_),
-                    told: false,
-                    ..
-                }) => {
+                Some(sent) if sent.needs_fallback_receipt() => {
                     json!({"seq": seq, "state": "saved"})
                 }
                 Some(_) => json!({"seq": seq, "state": "overseer"}),

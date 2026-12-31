@@ -205,7 +205,7 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let checkout = root.join("checkout");
-    let branch = "codex/batch-sync/home/user";
+    let branch = "codex/batch-sync/fixture/area/tree";
     fs::create_dir(&checkout).unwrap();
     for args in [
         &["init", "-q", "-b", branch][..],
@@ -249,6 +249,12 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
     writeln!(
         file,
         "\n{}",
+        json!({"type":"turn_context","timestamp":now,"payload":{"model":"fixture-nightly"}})
+    )
+    .unwrap();
+    writeln!(
+        file,
+        "{}",
         json!({"type":"event_msg","timestamp":now,"payload":{"type":"task_complete"}})
     )
     .unwrap();
@@ -257,7 +263,7 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
         root,
         claude_path,
         json!({"type":"assistant","timestamp":now,"sessionId":claude,
-        "cwd":checkout,"message":{"id":"fixture-message","model":"claude-fixture",
+        "cwd":checkout,"message":{"id":"fixture-message","model":"Q8w2Z7",
         "usage":{"input_tokens":2,"output_tokens":1}}}),
     );
     let mut file = fs::OpenOptions::new()
@@ -309,15 +315,15 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
             .expect("a collection within its time")
     };
     let wire = private_page();
-    assert!(!wire.to_string().contains("/home/user"));
-    assert_eq!(
-        wire["hosts"][0][harness::SOURCE]["records"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2,
-        "{wire}"
-    );
+    let encoded = wire.to_string();
+    for private in ["/fixture/area/tree", "fixture-nightly", "Q8w2Z7"] {
+        assert!(!encoded.contains(private));
+    }
+    let records = wire["hosts"][0][harness::SOURCE]["records"]
+        .as_array()
+        .unwrap();
+    assert_eq!(records.len(), 2, "{wire}");
+    assert!(records.iter().all(|row| row["model"] == "unknown"));
     assert!(checkpoint.join("agents-harness-offers.json").is_file());
     let repository = harness::repository_tag("github.com", "fixture/repo");
     assert!(repository.is_some());
@@ -359,7 +365,7 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
     assert!(!run(&["--publish"]).to_string().contains("HARNESS-ITEM"));
     let stored = fs::read_to_string(root.join(harness::INBOX)).unwrap();
     assert!(!stored.contains(&checkout.to_string_lossy().to_string()));
-    assert!(!stored.contains("/home/user"));
+    assert!(!stored.contains("/fixture/area/tree"));
     // A bad record in either role source withholds branch inference and preserves known roles.
     for path in [
         "state/runs/unreadable/record.json",

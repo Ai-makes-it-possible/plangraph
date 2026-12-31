@@ -63,8 +63,12 @@ pub struct Session {
 
 impl Session {
     /// Normalize private identifiers before sending or reusing a legacy observation.
+    /// Keep unrecognized model evidence distinct from a missing or masked field.
     fn normalize_identifiers(&mut self) {
-        self.model = self.model.as_deref().and_then(model_name);
+        self.model = self
+            .model
+            .as_deref()
+            .map(|name| model_name(name).unwrap_or_else(|| "unknown".into()));
         self.branch = self.branch.as_deref().and_then(branch_identity);
         self.item = self
             .item
@@ -241,34 +245,14 @@ pub fn writer_role(role: &str) -> bool {
     matches!(role, "implement" | "fix" | "writer")
 }
 
-/// Accept plain model labels and catalogued qualified models with an optional scalar suffix.
+/// Accept shipped model identities, their public fast qualifier, and uncertainty markers.
 pub fn model_name(text: &str) -> Option<String> {
-    if text.len() > 160 || text.contains("..") {
-        return None;
-    }
-    let name = if let Some((name, suffix)) = text.split_once('[') {
-        let suffix = suffix.strip_suffix(']')?;
-        if !model_component(suffix) {
-            return None;
-        }
-        name
-    } else {
-        text
-    };
-    let accepted = if name.contains('/') {
-        catalogued_models().contains(name)
-    } else {
-        model_component(name)
-    };
-    accepted.then(|| text.to_owned())
+    let name = text.strip_suffix("[fast]").unwrap_or(text);
+    (matches!(text, "unknown" | "mixed") || catalogued_models().contains(name))
+        .then(|| text.to_owned())
 }
 
-/// Check one path-free model component or suffix.
-fn model_component(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_alphanumeric()) && identifier(text, b"._-")
-}
-
-/// Use the shipped model labels for slash-qualified names, which can otherwise be paths.
+/// Use the shipped catalog for every model name because plain aliases can also be private.
 fn catalogued_models() -> &'static BTreeSet<String> {
     static MODELS: OnceLock<BTreeSet<String>> = OnceLock::new();
     MODELS.get_or_init(|| {

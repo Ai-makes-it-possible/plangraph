@@ -330,3 +330,5 @@ unread. The publisher keeps its project history in `project-no-progress.json`
 beside `PLANGRAPH_STATE` and publishes the findings in `project-progress.json`.
 The shared interface shell holds no finding. Each reader's copy contains only findings and
 project-scoped source failures within that login's grant. The owner sees full source diagnostics.
+
+An owner answer whose notice was never acknowledged is retried until a receipt exists, and the check opens the notice queue before it appends.

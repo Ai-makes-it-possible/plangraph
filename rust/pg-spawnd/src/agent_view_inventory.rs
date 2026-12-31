@@ -7,7 +7,7 @@ use crate::agent_view_projection::project;
 use crate::agent_view_signs::{limit_of, mark, newer, record_age};
 use crate::agent_view_waits::{relate, Relation};
 use matches::{folder, record_ids, tag, Matches};
-use roles::RowRecord;
+use roles::{RegisteredRole, RowRecord};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -129,7 +129,7 @@ impl<'a> Inventory<'a> {
     }
 
     /// Project only after all record claims and process assignments have been resolved.
-    fn render(&mut self, records: &[Found], plan: Matches) {
+    fn render(&mut self, records: &[Found], plan: Matches, roles: &[RegisteredRole<'_>]) {
         let record_ids = record_ids(records);
         for (at, row) in plan.rows.iter().enumerate() {
             let base = &records[row.record];
@@ -184,8 +184,20 @@ impl<'a> Inventory<'a> {
             .into_iter()
             .zip(plan.attachments)
         {
-            let at = attachment.row;
-            let reserved = plan.rows.get(at).filter(|row| row.worker.is_some());
+            let standalone = attachment.row >= plan.rows.len();
+            if standalone && roles.iter().any(|role| role.holds(&process)) {
+                continue;
+            }
+            // Skipped standalone processes leave no row for subsequent relations to address.
+            let at = if standalone {
+                self.agents.len()
+            } else {
+                attachment.row
+            };
+            let reserved = plan
+                .rows
+                .get(attachment.row)
+                .filter(|row| row.worker.is_some());
             let job = reserved
                 .map(|row| &records[row.job.unwrap_or(row.record)])
                 .filter(|found| found.kind == Source::ClaudeJob);
@@ -207,7 +219,7 @@ impl<'a> Inventory<'a> {
                 relation.wait = process.wait.take();
             }
             related.push(relation);
-            if at == self.agents.len() {
+            if standalone {
                 self.add(process, attachment.started_by);
             } else if attachment.owner {
                 self.fill(at, process, job.is_some());
@@ -358,23 +370,26 @@ fn collect_with_proc(
         .records(home, state)
         .into_iter()
         .partition(|found| roles::marked(found.kind, &found.record));
+    // An unreadable session could hold a newer generation of any registered role.
+    let registered = if inventory
+        .failed
+        .iter()
+        .any(|(source, _)| *source == "sessions")
+    {
+        vec![]
+    } else {
+        roles::current(&role_records, proc_root, now)
+    };
     let plan = Matches::of(
         &mut records,
         &mut inventory.running,
         &inventory.roster,
         std::mem::take(&mut inventory.claims),
     );
-    inventory.render(&records, plan);
-    // An unreadable session could hold a newer generation of any registered role.
-    if inventory
-        .failed
-        .iter()
-        .all(|(source, _)| *source != "sessions")
-    {
-        for role in roles::current(&role_records, proc_root, now) {
-            let row = inventory.record_row(RowRecord::Registered(role));
-            inventory.agents.push(row);
-        }
+    inventory.render(&records, plan, &registered);
+    for role in registered {
+        let row = inventory.record_row(RowRecord::Registered(role));
+        inventory.agents.push(row);
     }
     mark(&mut inventory.agents, &inventory.limits);
     let failed: Vec<_> = inventory

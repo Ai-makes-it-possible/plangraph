@@ -45,8 +45,39 @@ fn receipt(host: &str, at: i64, cap: &str, value: u64) -> Value {
         "values":[{"key":["hosts",host,"caps",cap],"value":value}]})
 }
 
+/// A changed registry alone supplies neither a service value nor a new answer time.
 #[test]
-fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
+fn changing_admission_file_does_not_answer_for_a_silent_service() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::create_dir(path.join("state")).unwrap();
+    fs::write(path.join("words"), "").unwrap();
+    put(
+        path,
+        "admission/plangraph/hosts.json",
+        json!({"version":1,"self":"near","hosts":[admission_host("near", &[], 2048)]}),
+    );
+    let at = chrono::Utc::now().timestamp() - 20;
+    let earlier = receipt("near", at, "mem_floor_mb", 1024);
+    put(
+        path,
+        STORED,
+        json!({"hosts":[],"settings_loads":{"near":[earlier]}}),
+    );
+
+    let result = receipt_command(path)
+        .args(["--local", "--write", "--json"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let stored: Value = serde_json::from_slice(&fs::read(path.join(STORED)).unwrap()).unwrap();
+    let mut stale = earlier;
+    stale["stale"] = true.into();
+    assert_eq!(stored["settings_loads"]["near"], json!([stale]));
+}
+
+#[test]
+fn retained_receipts_stay_private_and_removed_ramps_leave_the_inventory() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path();
     let registry = |floor| {
@@ -65,8 +96,9 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     assert_eq!(default["hosts"][0]["host"], "[redacted]");
     assert!(!default.to_string().contains("settings_loads"));
     assert!(!default.to_string().contains("near"));
-    let first = run(&["--local", "--json", "--settings-receipts"]);
-    assert_eq!(first["hosts"][0]["host"], "[redacted]");
+    let private = run(&["--local", "--json", "--settings-receipts"]);
+    assert_eq!(private["hosts"][0]["host"], "[redacted]");
+    assert!(private.get("settings_loads").is_none());
     let limit = |data: &Value, suffix: &str| {
         data["settings_loads"]["near"]
             .as_array()
@@ -76,12 +108,21 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
             .unwrap()
             .clone()
     };
-    assert_eq!(limit(&first, "mem_floor_mb")["values"][0]["value"], 1024);
-    assert_eq!(limit(&first, "max_runs")["values"][0]["value"], 99);
+    let at = chrono::Utc::now().timestamp() - 20;
+    let report =
+        pg_worker_core::settings_receipt::Receipt::registry(&admission_host("near", &[], 1024), at)
+            .unwrap();
+    put(
+        path,
+        STORED,
+        json!({"hosts":[],"settings_loads":{"near":[report]}}),
+    );
     let written = run(&["--local", "--json", "--write"]);
     assert_eq!(keys(&written), ["generated_at", "hosts"]);
     let stored = || serde_json::from_slice::<Value>(&fs::read(path.join(STORED)).unwrap()).unwrap();
-    assert!(limit(&stored(), "implement")["at"].is_i64());
+    assert_eq!(limit(&stored(), "mem_floor_mb")["values"][0]["value"], 1024);
+    assert_eq!(limit(&stored(), "max_runs")["values"][0]["value"], 99);
+    assert_eq!(limit(&stored(), "implement")["at"], at);
     let mut changed = registry(2048);
     changed["hosts"][0]["warmup"]["ramp_mb"] = json!({});
     put(path, "admission/plangraph/hosts.json", changed);
@@ -91,14 +132,11 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
         .unwrap()
         .iter()
         .all(|load| load["values"][0]["key"].as_array().unwrap().last().unwrap() != "implement"));
-    let retained = stored()["settings_loads"].clone();
-    assert_ne!(limit(&stored(), "mem_floor_mb")["at"], Value::Null);
-    assert_eq!(limit(&stored(), "mem_floor_mb")["values"][0]["value"], 2048);
-    let mut expired = retained.clone();
-    for load in expired["near"].as_array_mut().unwrap() {
-        assert_eq!(load["collection_started_at"], watermark(&retained));
-        assert_ne!(load["stale"], true);
-        load["stale"] = true.into();
+    let mut expired = stored()["settings_loads"].clone();
+    assert_eq!(limit(&stored(), "mem_floor_mb")["values"][0]["value"], 1024);
+    for load in expired["near"].as_array().unwrap() {
+        assert_eq!(load["at"], at);
+        assert_eq!(load["stale"], true);
     }
     put(
         path,

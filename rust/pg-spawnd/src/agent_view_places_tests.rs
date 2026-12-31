@@ -36,7 +36,7 @@ fn computer() -> tempfile::TempDir {
 
 /// What this computer's own files say, whatever the variables of the test process are.
 fn configured(home: &Path) -> Configured {
-    Configured::read_from(home, &home.join(".config/plangraph"), None, false)
+    Configured::read_from(home, &home.join(".config/plangraph"), None)
 }
 
 #[test]

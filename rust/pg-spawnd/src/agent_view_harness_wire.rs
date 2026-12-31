@@ -57,7 +57,7 @@ fn harness_wire_preserves_configured_label_masking() {
     use pg_worker_core::{private_words::PrivateWords, resource_history::harness::branch_tag};
 
     let mut host = serde_json::json!({(SOURCE):{"complete":true,"records":[{
-        "id":"0123456701234567","branch":"codex/batch-sync/home/user",
+        "id":"0123456701234567","branch":"codex/batch-sync/fixture/area/tree",
         "model":"anthropic/claude-sonnet-5","item":"fixture:ITEM","role":"implement"
     }]}});
     let hidden = |_: &str| "[redacted]".to_owned();
@@ -68,7 +68,7 @@ fn harness_wire_preserves_configured_label_masking() {
 
     let fixture = tempfile::tempdir().unwrap();
     let words = fixture.path().join("words.txt");
-    let raw = "codex/batch-sync/home/user";
+    let raw = "codex/batch-sync/fixture/area/tree";
     let tag = branch_tag(raw).unwrap();
     let secret_shaped = format!("codex/batch-{}", "0123456789abcdef".repeat(4));
     std::fs::write(&words, &tag).unwrap();

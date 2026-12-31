@@ -6,7 +6,7 @@ use super::{
     Arrival, Env, Hour, HOUR,
 };
 use pg_worker_core::resource_history::{
-    harness::{session_tag, Observation, Session, Tokens},
+    harness::{session_tag, Coverage, Observation, Session, Tokens},
     DAY,
 };
 use rusqlite::{params, Connection};
@@ -54,12 +54,20 @@ impl Fixture {
 
     /// Collect with the real session and accepted-part writers in one database transaction.
     fn collect(&self, repo: &str, rows: Vec<Observation>, trains: &[Arrival]) {
+        self.collect_sessions(
+            repo,
+            Sessions {
+                rows,
+                ..Sessions::default()
+            },
+            trains,
+        );
+    }
+
+    fn collect_sessions(&self, repo: &str, sessions: Sessions, trains: &[Arrival]) {
         let mut inputs = Inputs::load(&self.env).unwrap();
         inputs.index_native_sessions(CUTOFF);
-        inputs.sessions = Some(Sessions {
-            rows,
-            ..Sessions::default()
-        });
+        inputs.sessions = Some(sessions);
         let hours = BTreeMap::from([(DAY, Hour::default()), (2 * DAY, Hour::default())]);
         let items = Items {
             known: true,
@@ -96,16 +104,21 @@ impl Fixture {
     }
 
     /// Read only durable evidence and allow only fixture equivalents of public labels.
-    fn tokens(&self, repo: &str) -> Chart {
-        let env = Env::from([(
+    fn charts(&self, repo: &str) -> Vec<Chart> {
+        self.charts_since(repo, DAY)
+    }
+
+    fn charts_since(&self, repo: &str, start: i64) -> Vec<Chart> {
+        let mut env = self.env.clone();
+        env.insert(
             "PLANGRAPH_LANDING_DB".into(),
             self.db.0.display().to_string(),
-        )]);
+        );
         let charts = page::read(
             self.root.path(),
             &env,
             repo,
-            DAY..=CUTOFF,
+            start..=CUTOFF,
             |dim| Dimensions {
                 computer: dim.computer,
                 model: approved(dim.model.as_deref(), "model"),
@@ -132,9 +145,10 @@ impl Fixture {
             );
         }
         charts
-            .into_iter()
-            .find(|chart| serde_json::to_value(chart).unwrap()["id"] == "tokens")
-            .unwrap()
+    }
+
+    fn tokens(&self, repo: &str) -> Chart {
+        chart(self.charts(repo), "tokens")
     }
 
     /// Return the persisted private daily buckets with their original attribution.
@@ -179,10 +193,31 @@ impl Fixture {
     }
 }
 
+fn chart(charts: Vec<Chart>, id: &str) -> Chart {
+    charts
+        .into_iter()
+        .find(|chart| serde_json::to_value(chart).unwrap()["id"] == id)
+        .unwrap()
+}
+
 /// Map the two synthetic private values to approved aggregate labels.
 fn approved(value: Option<&str>, label: &str) -> Option<String> {
-    let side = value?.strip_prefix("private-fixture-")?.split_once('-')?.0;
+    let side = match (label, value?) {
+        ("model", name) => ["review", "writer"]
+            .into_iter()
+            .find(|side| name == shipped_model(side))?,
+        (_, name) => name.strip_prefix("private-fixture-")?.split_once('-')?.0,
+    };
     matches!(side, "review" | "writer").then(|| format!("{side}-{label}"))
+}
+
+/// Telemetry exports only shipped model names, so each fixture side uses a different one.
+fn shipped_model(side: &str) -> &'static str {
+    if side == "review" {
+        "claude-sonnet-5-5"
+    } else {
+        "gpt-6.2-sol"
+    }
 }
 
 /// Bind each increment to the time and dimensions of its own observation.
@@ -201,7 +236,7 @@ fn observation(day: i64, role: &str, total: u64) -> Observation {
             branch: Some("codex/batch-private-fixture-branch".into()),
             item: Some(format!("private-fixture-{side}-project:ITEM")),
             role: Some(role.into()),
-            model: Some(format!("private-fixture-{side}-model")),
+            model: Some(shipped_model(side).into()),
             tokens: Some(Tokens {
                 total,
                 ..Tokens::default()
@@ -253,7 +288,7 @@ fn filtered(chart: &Chart, side: &str) -> Vec<(i64, f64)> {
 /// Describe one private bucket without duplicating the producer's projection logic.
 fn bucket(day: i64, side: &str, role: &str, tokens: u64) -> Value {
     json!({"day":day,"host":format!("private-fixture-{side}-host"),
-        "model":format!("private-fixture-{side}-model"),"role":role,
+        "model":shipped_model(side),"role":role,
         "project":format!("private-fixture-{side}-project"),"tokens":tokens as f64,"samples":1})
 }
 
@@ -296,14 +331,117 @@ fn cumulative_usage_preserves_daily_attribution() {
     );
 }
 
+#[test]
+fn active_and_resumed_sessions_publish_observed_increments() {
+    let fixture = Fixture::new();
+    let mut active = observation(2 * DAY, "implement", 8);
+    active.session.ended = None;
+    fixture.collect(OLD, vec![active], &[]);
+    assert_eq!(totals(&fixture.tokens(OLD)), [(2 * DAY, 8.0)]);
+
+    let fixture = Fixture::new();
+    fixture.collect(OLD, vec![observation(DAY, "implement", 10)], &[]);
+    for _ in 0..2 {
+        let mut resumed = observation(2 * DAY, "implement", 15);
+        resumed.session.ended = None;
+        fixture.collect(OLD, vec![resumed], &[]);
+        assert_eq!(totals(&fixture.tokens(OLD)), [(DAY, 10.0), (2 * DAY, 5.0)]);
+    }
+}
+
+#[test]
+fn native_ledger_replaces_usage_only_after_its_part_can_be_plotted() {
+    let fixture = Fixture::new();
+    let run = fixture.record("private-fixture-native", FIRST);
+    fs::write(
+        run.join("ledger.jsonl"),
+        json!({"model":"private-fixture-writer-model","tokens":21}).to_string(),
+    )
+    .unwrap();
+    fixture.collect(OLD, vec![observation(DAY, "implement", 12)], &[]);
+    assert_eq!(totals(&fixture.tokens(OLD)), [(DAY, 12.0)]);
+
+    fixture.collect(OLD, vec![], &[train()]);
+    assert_eq!(totals(&fixture.tokens(OLD)), [(2 * DAY, 21.0)]);
+
+    fixture
+        .conn
+        .execute(
+            "DELETE FROM throughput_hourly WHERE repo=?1 AND bucket=?2",
+            params![OLD, 2 * DAY],
+        )
+        .unwrap();
+    assert_eq!(totals(&fixture.tokens(OLD)), [(DAY, 12.0)]);
+}
+
+#[test]
+fn partial_fleet_coverage_reaches_both_charts_without_host_details() {
+    let fixture = Fixture::new();
+    fixture.collect_sessions(
+        OLD,
+        Sessions {
+            rows: vec![observation(DAY, "implement", 12)],
+            coverage: BTreeMap::from([
+                (
+                    "private-fixture-healthy".into(),
+                    Coverage {
+                        complete: true,
+                        ..Coverage::default()
+                    },
+                ),
+                (
+                    "private-fixture-timeout".into(),
+                    Coverage {
+                        reason: Some("timeout".into()),
+                        ..Coverage::default()
+                    },
+                ),
+                (
+                    "private-fixture-backlog".into(),
+                    Coverage {
+                        backlog: 5,
+                        scan_errors: 2,
+                        reason: Some("private-fixture-detail".into()),
+                        ..Coverage::default()
+                    },
+                ),
+            ]),
+            ..Sessions::default()
+        },
+        &[],
+    );
+    let charts = fixture.charts(OLD);
+    for id in ["tokens", "duration"] {
+        let chart = charts
+            .iter()
+            .find(|chart| serde_json::to_value(chart).unwrap()["id"] == id)
+            .unwrap();
+        let reason = chart.reason.as_deref().unwrap_or_default();
+        for expected in [
+            "Incomplete harness host coverage: 2 of 3 hosts.",
+            "Host replies timed out: 1.",
+            "Hosts with transcript scan errors: 1.",
+            "Hosts with pending session summaries: 1.",
+        ] {
+            assert!(
+                reason.contains(expected),
+                "{id} has no {expected:?}: {reason}"
+            );
+        }
+    }
+    assert_eq!(totals(&chart(charts, "tokens")), [(DAY, 12.0)]);
+}
+
 /// A shared transcript pays for one accepted part before the run records become unavailable.
 #[test]
 fn accepted_transcript_usage_is_published_once() {
     let fixture = Fixture::new();
-    fixture.record("private-fixture-first", FIRST);
-    fixture.record("private-fixture-second", SECOND);
+    let first = fixture.record("private-fixture-first", FIRST);
+    let second = fixture.record("private-fixture-second", SECOND);
     fixture.collect(OLD, vec![observation(DAY, "implement", 12)], &[train()]);
     fixture.assert_acceptance(OLD, Some(FIRST), [Some(12), None]);
+    fs::remove_dir_all(first).unwrap();
+    fs::remove_dir_all(second).unwrap();
     let chart = fixture.tokens(OLD);
     assert!(chart
         .reason
@@ -315,6 +453,24 @@ fn accepted_transcript_usage_is_published_once() {
         [(2 * DAY, 12.0)],
         "the accepted part already contains the transcript charge"
     );
+}
+
+#[test]
+fn transcript_charge_keeps_later_resume_usage() {
+    let fixture = Fixture::new();
+    fixture.record("private-fixture-first", FIRST);
+    fixture.record("private-fixture-second", SECOND);
+    fixture.collect(OLD, vec![observation(DAY, "implement", 12)], &[train()]);
+    fixture.assert_acceptance(OLD, Some(FIRST), [Some(12), None]);
+
+    let mut resumed = observation(2 * DAY, "implement", 17);
+    resumed.session.last = Some(LANDED + 60);
+    resumed.session.ended = None;
+    resumed.observed = LANDED + 61;
+    fixture.collect(OLD, vec![resumed], &[]);
+    assert_eq!(totals(&fixture.tokens(OLD)), [(2 * DAY, 17.0)]);
+    let after_landing = chart(fixture.charts_since(OLD, LANDED + 1), "tokens");
+    assert_eq!(totals(&after_landing), [(2 * DAY, 5.0)]);
 }
 
 /// Later ledger evidence transfers the charge and preserves the earlier non-writer increment.

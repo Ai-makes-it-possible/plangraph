@@ -295,30 +295,75 @@ fn invalid_registrations_cannot_fall_back_to_legacy_evidence() {
     );
 }
 
-/// An unreadable session may hide a takeover, while ordinary worker evidence still counts.
+/// Across a turn boundary only the verified role represents its agent in publication.
 #[test]
-fn unreadable_session_withholds_roles_without_claiming_the_scanned_worker() {
+fn verified_role_replaces_hand_row_only_while_holder_evidence_agrees() {
     let host = Host::new();
-    host.put("proc/123/cmdline", b"claude\0-p\0");
-    let role = registered(
-        "fixture-private-alpha",
-        1,
-        "Fleet role",
-        "claude",
-        "event_wait",
+    host.put(
+        "proc/123/cmdline",
+        b"claude\0-p\0--api-key=fixture-secret-argument\0",
     );
+    let hand = host.inventory();
+    let original = &hand["agents"][0];
+    assert_eq!(original["runtime"], "claude");
+    assert_eq!(original["started_by"], "hand");
+    let worker_id = original["id"].clone();
+    let mut role = registered("fixture-private-alpha", 1, "Fleet role", "claude", "turn");
+    host.put("words.txt", "Fleet\n");
+    let publish = || {
+        let view = host.inventory();
+        let mut page = project_view(&json!({"hosts":[view]}));
+        mask_words(&mut page, &host.path("words.txt"));
+        page
+    };
     host.session("role", &role);
-    let view = host.inventory();
-    let rows = view["agents"].as_array().unwrap();
-    assert_eq!(rows.len(), 2, "{view}");
-    let worker = rows.iter().find(|r| r["started_by"] == "hand").unwrap();
-    let worker_id = worker["id"].clone();
-    assert_eq!(worker["runtime"], "claude");
-    assert!(worker["role"].is_null());
+    let running = publish();
+    let rows = running["hosts"][0]["agents"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{running}");
+    let id = &rows[0]["id"];
+    assert_ne!(id, &worker_id);
+    assert_eq!(rows[0]["state"], "running");
+    assert!(rows[0]["wait"].is_null());
+    assert_eq!(rows[0]["name"], "[redacted] role");
+    assert_eq!(rows[0]["started_by"], "spawner");
+
+    role["fleet_role"]["activity"] = json!("event_wait");
+    host.session("role", &role);
+    let waiting = publish();
+    let rows = waiting["hosts"][0]["agents"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{waiting}");
+    assert_eq!(&rows[0]["id"], id);
+    assert_eq!(rows[0]["state"], "waiting");
+    assert_eq!(rows[0]["wait"], "next_event");
+    for page in [running, waiting] {
+        let text = page.to_string();
+        for private in ["fixture-private", "fixture-secret-argument", BOOT] {
+            assert!(!text.contains(private), "{text}");
+        }
+    }
+
+    host.process(124, START + 2, 'S');
+    host.put("proc/124/cmdline", b"gemini\0");
+    let alongside = host.inventory();
+    let rows = alongside["agents"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{alongside}");
+    assert_eq!(rows[0]["runtime"], "gemini");
+    assert_eq!(rows[0]["started_by"], "hand");
+    assert_eq!(rows[1]["role"], "coordinator");
+
+    host.process(PID, START + 1, 'S');
+    let reused = host.inventory();
+    let rows = reused["agents"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{reused}");
+    assert_eq!(rows[0]["runtime"], "claude");
+    assert_eq!(rows[0]["started_by"], "hand");
+    assert_ne!(rows[0]["id"], worker_id);
+
+    host.process(PID, START, 'S');
     host.put("state/sessions/unreadable.json", b"{");
     let view = host.inventory();
     let rows = view["agents"].as_array().unwrap();
-    assert_eq!(rows.len(), 1, "{view}");
+    assert_eq!(rows.len(), 2, "{view}");
     assert_eq!(rows[0]["id"], worker_id);
     assert_eq!(rows[0]["started_by"], "hand");
     assert_eq!(

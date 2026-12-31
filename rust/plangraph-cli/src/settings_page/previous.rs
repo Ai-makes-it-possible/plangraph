@@ -43,7 +43,33 @@ pub(super) fn registry_rows<'a>(
     previous: &'a [Value],
     registry: Option<&HostRegistry>,
 ) -> BTreeMap<String, PriorLimit<'a>> {
-    let mut keys = BTreeMap::new();
+    let mut resolved = BTreeMap::<String, PriorLimit<'a>>::new();
+    for (id, row) in unique_registry_rows(previous) {
+        let Some(mut key) = registry_key(id) else {
+            continue;
+        };
+        if !valid_host(&key[1]) || key[1] == hide::HIDDEN {
+            continue;
+        }
+        if let Some(registry) = registry {
+            let Some(host) = registry.resolve(&key[1]) else {
+                continue;
+            };
+            key[1].clone_from(&host.id);
+        }
+        let id = format!("{REGISTRY}#{}", key.join("."));
+        let found = resolved.entry(id).or_insert_with(|| PriorLimit {
+            key,
+            answered_at: None,
+        });
+        found.answered_at = found.answered_at.max(row["answered_at"].as_str());
+    }
+    resolved
+}
+
+/// Numbered copies identify collisions whose ordering cannot identify a computer.
+fn unique_registry_rows(previous: &[Value]) -> BTreeMap<&str, &Value> {
+    let mut rows = BTreeMap::new();
     let mut repeated = BTreeSet::new();
     for (id, row) in previous
         .iter()
@@ -52,43 +78,12 @@ pub(super) fn registry_rows<'a>(
     {
         if let Some((base, _)) = id.rsplit_once(" (") {
             repeated.insert(base);
-        } else if let Some(key) = registry_key(id) {
-            let host = &key[1];
-            if valid_host(host)
-                && host != hide::HIDDEN
-                && keys
-                    .insert(
-                        id,
-                        PriorLimit {
-                            key,
-                            answered_at: row["answered_at"].as_str(),
-                        },
-                    )
-                    .is_some()
-            {
-                repeated.insert(id);
-            }
+        } else if rows.insert(id, row).is_some() {
+            repeated.insert(id);
         }
     }
-    let mut resolved = BTreeMap::<String, PriorLimit<'a>>::new();
-    for (id, mut row) in keys {
-        if repeated.contains(id) {
-            continue;
-        }
-        if let Some(registry) = registry {
-            let Some(host) = registry.resolve(&row.key[1]) else {
-                continue;
-            };
-            row.key[1].clone_from(&host.id);
-        }
-        let id = format!("{REGISTRY}#{}", row.key.join("."));
-        let found = resolved.entry(id).or_insert_with(|| PriorLimit {
-            key: row.key,
-            answered_at: None,
-        });
-        found.answered_at = found.answered_at.max(row.answered_at);
-    }
-    resolved
+    rows.retain(|id, _| !repeated.contains(id));
+    rows
 }
 
 /// A silent source keeps earlier rows as unknown and omits keys the catalogue now excludes.
@@ -204,11 +199,28 @@ pub(super) fn remember(
         .filter(|row| row["registry"] != true)
         .filter_map(|row| Some((row["id"].as_str()?, row["answered_at"].as_str()?)))
         .collect();
+    let previous_registry = unique_registry_rows(previous);
+    let repeated: BTreeSet<String> = rows
+        .iter()
+        .filter(|row| row.registry)
+        .filter_map(|row| row.id.rsplit_once(" (").map(|(base, _)| base.to_owned()))
+        .collect();
     for row in rows.iter_mut().filter(|row| row.answered_at.is_none()) {
         let at = if row.registry {
             prior_limits
                 .get(&row.id)
                 .and_then(|limit| limit.answered_at)
+                .or_else(|| {
+                    if repeated.contains(row.id.as_str()) {
+                        return None;
+                    }
+                    let key = registry_key(&row.id)?;
+                    let host = &key[1];
+                    if valid_host(host) && host != hide::HIDDEN {
+                        return None;
+                    }
+                    previous_registry.get(row.id.as_str())?["answered_at"].as_str()
+                })
         } else {
             answered.get(row.id.as_str()).copied()
         };

@@ -1,0 +1,1 @@
+- The Now inventory counts a verified coordinator's matching provider process through its role row, so the same process no longer adds a hand-started row. Other process rows still use their own evidence when the registration expires or cannot be verified.

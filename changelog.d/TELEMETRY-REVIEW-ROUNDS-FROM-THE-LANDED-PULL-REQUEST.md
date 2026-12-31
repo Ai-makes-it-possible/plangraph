@@ -1,0 +1,1 @@
+- Counted distinct review heads for landed pull requests using saved split-review outcomes, rejected review answers that name a different head, and reported gaps in review history and landing membership.

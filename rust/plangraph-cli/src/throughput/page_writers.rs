@@ -3,14 +3,14 @@ use super::*;
 use crate::ci_watch::github::same_repository;
 use crate::throughput::{run_sessions::session_tags, runs::Inputs};
 use pg_worker_core::{
-    lane_delete::valid_sha,
-    remote_auth::TokenAddress,
-    resource_history::harness::writer_role,
-    review_split::{self, SeatVerdict},
-    review_text,
+    remote_auth::TokenAddress, resource_history::harness::writer_role,
     run::review_signal::is_origin_copy,
 };
 use std::cell::{Cell, RefCell};
+
+#[path = "page_review_rounds.rs"]
+mod review_rounds;
+use review_rounds::{membership_conflicts, reviewed_heads, stored_heads, whole_seat};
 
 #[derive(Default)]
 pub(super) struct Cohort {
@@ -53,11 +53,7 @@ impl Charts {
         let mut cohort = Cohort::default();
         let mut seen = BTreeSet::new();
         let mut ambiguous = BTreeSet::new();
-        let conflicts: BTreeSet<_> = gaps
-            .iter()
-            .filter(|gap| gap["reason"] == "membership_conflict")
-            .filter_map(|gap| gap["landed_sha"].as_str())
-            .collect();
+        let conflicts = membership_conflicts(&mut self.rounds, &gaps);
         let branches = landings::branches(db, repo).unwrap_or_else(|_| {
             self.duration
                 .explain("Verified pull request branches could not be read.");
@@ -200,22 +196,14 @@ impl Charts {
         }
 
         let mut whole = whole.into_inner();
-        let state = home.join(".local/state/plangraph");
-        for (&pr, part) in &cohort.parts {
-            let head = &part.head;
-            match review_split::read_review_join(&state, head) {
-                Ok(Some(receipt))
-                    if review_split::validate_review_join(&receipt, head, &[])
-                        == Ok(SeatVerdict::Pass) =>
-                {
-                    whole.entry(pr).or_default().insert(head.clone());
-                }
-                Err(_) if valid_sha(head) => self
-                    .rounds
-                    .explain("A stored joined review could not be read."),
-                _ => {}
-            }
-        }
+        stored_heads(
+            &mut self.rounds,
+            &home.join(".local/state/plangraph"),
+            cohort,
+            inputs.writers().filter(|row| writer_record(row)),
+            repo,
+            &mut whole,
+        );
         self.writers(cohort, inputs.writers(), &whole, repo, scrub, dimensions)
     }
 
@@ -229,13 +217,7 @@ impl Charts {
         scrub: &impl Fn(Dimensions) -> Dimensions,
         dimensions: &impl Fn(&Value) -> Dimensions,
     ) -> Native {
-        let records: Vec<_> = records
-            .filter(|row| {
-                row["run_kind"] == "native-codex"
-                    && !is_origin_copy(row)
-                    && row["role"].as_str().is_none_or(writer_role)
-            })
-            .collect();
+        let records: Vec<_> = records.filter(|row| writer_record(row)).collect();
         let mut native = Native::default();
         let mut usage_writers = BTreeMap::new();
         for row in &records {
@@ -320,6 +302,12 @@ impl Charts {
     }
 }
 
+fn writer_record(row: &Value) -> bool {
+    row["run_kind"] == "native-codex"
+        && !is_origin_copy(row)
+        && row["role"].as_str().is_none_or(writer_role)
+}
+
 /// Require an actual GitHub repository and PR number on historical writer records.
 fn pr_number(record: &Value, repo: &str) -> Option<u64> {
     let (url, number) = record["round_pr"].as_str()?.trim().rsplit_once("/pull/")?;
@@ -336,51 +324,6 @@ fn accepted_head(record: &Value) -> Option<&str> {
     (record["review"]["head"] == head && record["review"]["verdict"] == "ACCEPT").then_some(head)
 }
 
-/// Read verified complete outcomes, deduplicated by head after joining to a PR.
-fn reviewed_heads(record: &Value, landed: i64) -> impl Iterator<Item = &str> {
-    record["reviews"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(std::iter::once(&record["review"]))
-        .filter(move |row| runs::seconds(&row["accepted_at"]).is_none_or(|at| at <= landed))
-        .filter_map(reviewed_result)
-}
-
-/// Split reviews contribute only when the shared join validator verifies the whole head.
-fn reviewed_result(row: &Value) -> Option<&str> {
-    let head = row["head"].as_str().filter(|head| valid_sha(head))?;
-    let verdict = match row["verdict"].as_str()? {
-        "ACCEPT" => SeatVerdict::Pass,
-        "REQUEST_CHANGES" => SeatVerdict::RequestChanges,
-        _ => return None,
-    };
-    let proof = &row["review_parts_receipt"];
-    if row["seat_group"].is_null()
-        && row["review_group"].is_null()
-        && row["seat_run_ids"].is_null()
-        && proof.is_null()
-    {
-        return Some(head);
-    }
-    let (manifest, joined) = review_split::inspected_review_join(proof, head, &[]).ok()?;
-    (joined.verdict == verdict && joined.covered.len() == manifest.parts.len()).then_some(head)
-}
-
-/// Verify a completed unscoped reviewer using the same answer checks as queue votes.
-fn whole_seat(record: &Value) -> Option<&str> {
-    if record["role"] != "review"
-        || !record["review_group"].is_null()
-        || !record["review_shadow_for"].is_null()
-        || is_origin_copy(record)
-    {
-        return None;
-    }
-    review_text::stated_identity(&record["served_family"])?;
-    let answer = review_text::record_answer(record)?;
-    let verdict = review_text::completed_seat_verdict(record, &answer)?.verdict();
-    (verdict == SeatVerdict::Pass
-        || verdict == SeatVerdict::RequestChanges
-            && !crate::review::part_report::findings(record).is_empty())
-    .then(|| record["head_sha"].as_str().filter(|head| valid_sha(head)))?
-}
+#[cfg(test)]
+#[path = "page_review_rounds_tests.rs"]
+mod review_rounds_tests;

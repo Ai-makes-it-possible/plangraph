@@ -1,4 +1,4 @@
-//! Project admitted closed sessions without exposing internal attribution evidence.
+//! Project observed session usage and closed writer starts without exposing attribution evidence.
 use super::*;
 use pg_worker_core::resource_history::harness::{self, Session};
 use serde::Deserialize;
@@ -10,8 +10,7 @@ pub(super) struct Stored {
     usage: Vec<Usage>,
     missing_tokens: bool,
     projected: bool,
-    native_usage: bool,
-    charged: bool,
+    charged: Option<u64>,
     legacy_replaced: bool,
 }
 
@@ -26,7 +25,6 @@ struct Summary {
 #[serde(default)]
 struct Projection {
     settled: Option<bool>,
-    native_usage: bool,
     usage: Option<Vec<Usage>>,
 }
 
@@ -59,7 +57,7 @@ impl Charts {
         if let Ok(false) = table_exists(db, "throughput_harness_session") {
             return Vec::new();
         }
-        let rows = stored(db, repo);
+        let rows = stored(db, repo, window);
         if rows.is_err() {
             self.session_gap("Stored harness sessions could not be read.");
         }
@@ -95,7 +93,7 @@ impl Charts {
                 }
                 let closed = row.closed_at(*window.end());
                 let closed_in_window = closed.is_some_and(|at| window.contains(&at));
-                if closed_in_window {
+                if window.contains(&last) {
                     skipped += usize::from(row.skipped_lines > 0);
                 }
                 let projected = projection.is_some();
@@ -105,33 +103,28 @@ impl Charts {
                 let tokens = record["tokens"]
                     .as_u64()
                     .or_else(|| record["tokens"].as_str()?.parse().ok());
-                let usage = if settled {
-                    projection.usage.unwrap_or_else(|| {
-                        tokens
-                            .into_iter()
-                            .map(|tokens| Usage {
-                                at: last,
-                                host: host.clone(),
-                                model: row.model.clone(),
-                                role: row.role.clone(),
-                                project: session_project(&row),
-                                writer: row.role.as_deref().is_some_and(harness::writer_role),
-                                tokens,
-                            })
-                            .collect()
-                    })
-                } else {
-                    Vec::new()
-                };
+                let usage = projection.usage.unwrap_or_else(|| {
+                    tokens
+                        .into_iter()
+                        .map(|tokens| Usage {
+                            at: last,
+                            host: host.clone(),
+                            model: row.model.clone(),
+                            role: row.role.clone(),
+                            project: session_project(&row),
+                            writer: row.role.as_deref().is_some_and(harness::writer_role),
+                            tokens,
+                        })
+                        .collect()
+                });
                 Some(Stored {
                     host,
                     closed,
                     usage,
                     missing_tokens: settled && closed_in_window && tokens.is_none(),
                     projected,
-                    native_usage: projection.native_usage,
-                    charged: record["charged"] == 1,
-                    legacy_replaced: record["replaced"] == 1,
+                    charged: record["charged"].as_u64(),
+                    legacy_replaced: record["replaced"].as_u64().is_some(),
                     row,
                 })
             })
@@ -172,13 +165,14 @@ impl Charts {
         }
         let Ok(rows) = query(
             db,
-            "SELECT unknown,skipped FROM throughput_harness_coverage WHERE repo COLLATE NOCASE=?1",
+            "SELECT unknown,skipped,gaps FROM throughput_harness_coverage WHERE repo COLLATE NOCASE=?1",
             repo,
         ) else {
             self.session_gap("Harness collection coverage could not be read.");
             return;
         };
         if let Some(row) = rows.first() {
+            self.session_host_coverage(&row["gaps"]);
             for (key, label) in [
                 ("unknown", "Harness sessions without repository attribution"),
                 (
@@ -189,6 +183,74 @@ impl Charts {
                 if let Some(count) = row[key].as_u64().filter(|count| *count > 0) {
                     self.session_gap(&format!("{label}: {count}."));
                 }
+            }
+        }
+    }
+
+    /// Release only counts and fixed descriptions, including for an unrecognized host failure.
+    fn session_host_coverage(&mut self, gaps: &Value) {
+        if gaps.is_null() {
+            return;
+        }
+        let Some(hosts) = gaps.as_str().and_then(|text| {
+            serde_json::from_str::<BTreeMap<String, harness::Coverage>>(text).ok()
+        }) else {
+            self.session_gap("Stored harness host coverage could not be read.");
+            return;
+        };
+        let mut incomplete = 0;
+        let mut reasons = BTreeMap::new();
+        for coverage in hosts.values() {
+            if coverage.complete
+                && coverage.scan_errors == 0
+                && coverage.backlog == 0
+                && coverage.skipped_lines == 0
+                && coverage.reason.is_none()
+            {
+                continue;
+            }
+            incomplete += 1;
+            if coverage.scan_errors > 0 {
+                *reasons
+                    .entry("Hosts with transcript scan errors")
+                    .or_insert(0) += 1;
+            }
+            if coverage.backlog > 0 {
+                *reasons
+                    .entry("Hosts with pending session summaries")
+                    .or_insert(0) += 1;
+            }
+            let label = match coverage.reason.as_deref() {
+                Some("timeout") => "Host replies timed out",
+                Some("missing" | "missing_page") => "Hosts without a session reply",
+                Some("denied" | "unreadable" | "host_unreadable" | "invalid") => {
+                    "Hosts with an unusable session reply"
+                }
+                Some("roles_unavailable") => "Hosts without role evidence",
+                Some(
+                    "scan_incomplete"
+                    | "checkpoint_unavailable"
+                    | "checkpoint_rebuilt"
+                    | "checkpoint_limit"
+                    | "inbox_rebuilt",
+                ) => "Hosts with an incomplete session scan",
+                _ if coverage.scan_errors > 0
+                    || coverage.backlog > 0
+                    || coverage.skipped_lines > 0 =>
+                {
+                    continue
+                }
+                _ => "Hosts with unspecified coverage gaps",
+            };
+            *reasons.entry(label).or_insert(0) += 1;
+        }
+        if incomplete > 0 {
+            self.session_gap(&format!(
+                "Incomplete harness host coverage: {incomplete} of {} hosts.",
+                hosts.len()
+            ));
+            for (reason, count) in reasons {
+                self.session_gap(&format!("{reason}: {count}."));
             }
         }
     }
@@ -204,16 +266,21 @@ impl Charts {
         dimensions: &impl Fn(&Value) -> Dimensions,
     ) {
         let mut missing_tokens = 0;
-        let mut legacy_usage = false;
+        let mut overlap_unverified = false;
         let mut candidates = BTreeMap::new();
         for session in sessions {
             let row = &session.row;
-            let inferred_native = !session.projected && native.measured_sessions.contains(&row.id);
-            if !session.legacy_replaced && !inferred_native {
-                missing_tokens += usize::from(session.missing_tokens && !session.charged);
-                legacy_usage |= !session.projected
-                    && session.usage.iter().any(|usage| window.contains(&usage.at));
-                self.session_tokens(&session, window, scrub, dimensions);
+            let native_plotted = native.measured_sessions.contains(&row.id);
+            if !session.legacy_replaced {
+                missing_tokens += usize::from(
+                    session.missing_tokens && session.charged.is_none() && !native_plotted,
+                );
+                overlap_unverified |= !native_plotted
+                    && session.charged.is_none()
+                    && session.usage.iter().any(|usage| {
+                        window.contains(&usage.at) && (!session.projected || usage.writer)
+                    });
+                self.session_tokens(&session, native_plotted, window, scrub, dimensions);
             }
             if let Some((pr, part, started)) = session
                 .closed
@@ -247,7 +314,7 @@ impl Charts {
                 "Closed harness sessions without recorded tokens: {missing_tokens}."
             ));
         }
-        if legacy_usage && native.unlinked_usage > 0 {
+        if overlap_unverified && native.unlinked_usage > 0 {
             self.tokens.explain(&format!(
                 "Accepted measurements without a recoverable writer identity for overlap checks: {}.",
                 native.unlinked_usage
@@ -260,19 +327,34 @@ impl Charts {
         }
     }
 
-    /// Publish each settled UTC increment once and retain independent non-writer usage.
+    /// Publish observed increments. A linked transcript charge consumes only its measured prefix.
     fn session_tokens(
         &mut self,
         session: &Stored,
+        native_plotted: bool,
         window: &RangeInclusive<i64>,
         scrub: &impl Fn(Dimensions) -> Dimensions,
         dimensions: &impl Fn(&Value) -> Dimensions,
     ) {
         let mut totals = BTreeMap::<_, f64>::new();
+        let mut charged = session.charged.unwrap_or_default();
         for usage in &session.usage {
-            let replaced = session.native_usage && usage.writer
-                || session.charged && usage.role.as_deref().is_some_and(harness::writer_role);
-            if !window.contains(&usage.at) || replaced {
+            let writer_role = usage.role.as_deref().is_some_and(harness::writer_role);
+            let mut tokens = usage.tokens;
+            if session.charged.is_some() && writer_role {
+                let covered = charged.min(tokens);
+                charged -= covered;
+                tokens -= covered;
+                if tokens == 0 {
+                    continue;
+                }
+            } else if session.charged.is_none()
+                && native_plotted
+                && (usage.writer || writer_role || !session.projected && usage.role.is_none())
+            {
+                continue;
+            }
+            if !window.contains(&usage.at) {
                 continue;
             }
             let day = usage.at.div_euclid(DAY) * DAY;
@@ -285,7 +367,7 @@ impl Charts {
                 computer: dimensions(&serde_json::json!({"host":usage.host})).computer,
                 ..Dimensions::default()
             });
-            *totals.entry((day, dim)).or_default() += usage.tokens as f64;
+            *totals.entry((day, dim)).or_default() += tokens as f64;
         }
         for ((day, dim), total) in totals {
             self.tokens.add(dim, point(day, total));
@@ -321,8 +403,8 @@ fn writer_match<'a>(cohort: &'a Cohort, row: &Session) -> Option<(u64, &'a write
 }
 
 /// Consider a durable replacement only when its exact accepted-part measurement survives.
-fn stored(db: &Connection, repo: &str) -> Result<Vec<Value>, String> {
-    let (charged, replaced) = super::super::repository_move::session_replacements(db)
+fn stored(db: &Connection, repo: &str, window: &RangeInclusive<i64>) -> Result<Vec<Value>, String> {
+    let (charged, replaced) = super::super::repository_move::session_replacements(db, window)
         .map_err(super::super::database::database_error)?;
     query(
         db,

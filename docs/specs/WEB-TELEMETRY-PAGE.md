@@ -56,3 +56,5 @@ Polling GitHub or a database from the browser, per-day estimates from weekly val
 
 ## Acceptance
 The route fetches a bounded file only on entry. Failed sources yield a reason, and all charts expose their observed dates and missing coverage.
+
+Review rounds of a landed pull request are counted from stored split outcomes; a missing historical witness or an unknown train membership is reported as a gap.

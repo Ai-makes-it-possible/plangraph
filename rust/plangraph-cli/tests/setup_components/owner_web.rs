@@ -1,4 +1,6 @@
 use super::{fs, snapshot, Fixture, SENTINEL};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::process::Command;
 
 const CHECK: &[&str] = &["check", "--component", "pg-owner-web"];
@@ -39,7 +41,14 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
     fs::write(pass.join("fixture-overseer.seen"), "").unwrap();
     check(1, &[NO_LISTENER, UNKNOWN_OVERSEER]);
 
-    fs::write(pass.join("writer.events"), "00:00 fixture event\n").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(pass.join("writer.events"))
+        .unwrap()
+        .write_all(b"00:00 fixture event\n")
+        .unwrap();
     fs::write(pass.join("writer.seen"), "1\n").unwrap();
     check(1, &[UNKNOWN_OVERSEER]);
     fs::write(pass.join("fixture-overseer.seen"), "0\n").unwrap();

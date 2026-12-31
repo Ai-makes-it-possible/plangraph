@@ -1,5 +1,41 @@
 use super::*;
 
+/// A readable registry and a uniquely masked row keep the time of a silent reader.
+#[test]
+fn registry_recovery_keeps_one_masked_answer_when_only_inventory_is_missing() {
+    let mut fixture = Fixture::new(LIST);
+    fixture.home(".config/plangraph/scrub-words.txt", "re:^near$\n");
+    let configured = configured(&[host("near", &[], json!({"mem_floor_mb":900}))]);
+    fixture.home(".config/plangraph/hosts.json", &configured);
+    let report = load("near", json!({"mem_floor_mb":800}), 30);
+    fixture.agents = Some(
+        json!({FIELD:history([], [report])})
+            .to_string()
+            .into_bytes(),
+    );
+    let id = "hosts.json#hosts.[redacted].caps.mem_floor_mb";
+    let before = fixture.document();
+    let limit = row(&before, id);
+    assert_eq!(limit["in_force"], "no");
+    assert_eq!(limit["value"], "900");
+    assert_eq!(limit["running"], "800");
+    assert_eq!(limit["seen_on"], "[redacted]");
+    let answered_at = limit["answered_at"].as_str().unwrap();
+    fixture.previous = Some(before.to_string().into_bytes());
+
+    for inventory in [None, Some(b"{".to_vec())] {
+        fixture.agents = inventory;
+        let after = fixture.document();
+        let limit = row(&after, id);
+        assert_eq!(limit["in_force"], "unknown");
+        assert_eq!(limit["value"], "900");
+        assert_eq!(limit["answered_at"], answered_at);
+        assert!(limit["running"].is_null());
+        assert!(limit["seen_on"].is_null());
+        assert!(!after.to_string().contains("near"));
+    }
+}
+
 #[test]
 fn removed_registry_limits_leave_the_page() {
     let mut fixture = Fixture::new(LIST);

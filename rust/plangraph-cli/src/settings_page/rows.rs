@@ -216,7 +216,7 @@ pub(super) fn row(
             row.reason = Some("the computer's last registry answer is stale".into());
         }
     } else if from_registry {
-        row.reason = Some("the computer has no current registry reading".into());
+        row.reason = Some("the admission service has not reported this limit".into());
     } else {
         row.reason = Some(UNREPORTED.into());
     }

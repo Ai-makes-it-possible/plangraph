@@ -84,12 +84,17 @@ digit. It passes through the existing projection and private-word mask. The
 producer reports
 `activity: "turn"` for running or `activity: "event_wait"` for waiting with
 `wait: "next_event"`. Absent or unrecognized activity gives unknown state and
-an empty wait. The row has `writer: false` and is independent of worker
-matching, parent inference and place accounting. Only the explicit contract
-supplies role data.
+an empty wait. The row has `writer: false` and is independent of parent
+inference. A verified role replaces a standalone process row when the provider,
+PID and start tick match the scanned agent or its wrapper. An unrelated
+ancestor cannot claim the agent. Only the explicit contract supplies role data.
 
-The offline inventory tests use made session and process tables. Launcher
-publication and a deployed Now comparison depend on the producer integration.
+The offline inventory tests use made session and process tables and mask the
+published inventory across a turn boundary. The tracked Claude launcher
+publishes a session ID and generation. Its launch lock ends with launch. The
+event-wait lock has no numbered provider session or holder lease. A coordinator
+lifecycle source that binds this evidence is needed for normal launcher
+publication and the deployed Now comparison.
 
 ## Privacy
 

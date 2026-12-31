@@ -73,3 +73,5 @@ spaces.
 
 0 when done, 2 when refused: a wrong name or form, a second wait, or a file that cannot be read or written.
 The write service sends the owner's answers here ([how a session learns of a row](owner-web.md#how-a-session-learns-of-a-row)).
+
+A pass wait reads the registered role of each holder and counts a verified holder once, with the provider and process identity of its current registration.

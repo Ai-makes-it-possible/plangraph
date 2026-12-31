@@ -4,34 +4,35 @@ use serde_json::json;
 /// Mixed-version pages retain a stable branch join and shed path-shaped labels.
 #[test]
 fn resource_history_harness_projects_legacy_paths_and_turn_evidence() {
-    let branch = "codex/batch-sync/home/user";
+    let branch = "codex/batch-sync/fixture/area/tree";
     let page = Page::read(&json!({"complete":true,"records":[{
         "id":session_tag("fixture"),"started":20,"last":30,"turn_ended":30,
-        "branch":branch,"model":"home/user","item":"fixture:/home/user","role":"implement"
+        "branch":branch,"model":"fixture/area/tree","item":"fixture:/fixture/area/tree","role":"implement"
     }]}))
     .unwrap();
     let row = &page.records[0];
     assert!(page.coverage.complete);
     assert_eq!(row.branch, branch_tag(branch));
-    let tag = "batch-id:19de52fa65d8b511.c7d63fc994f0be9f.7874f7b5f93b3ab9.c269f12a4cccc725";
+    let tag = "batch-id:fd4349b7c004fdd3.dc968b92f8e9a943.8216b8659de30a38.a74c915d7185bc07";
     assert_eq!(row.branch.as_deref(), Some(tag));
     assert_eq!(crate::redact::redact(tag), tag);
-    assert!(row.model.is_none() && row.item.is_none());
+    assert_eq!(row.model.as_deref(), Some("unknown"));
+    assert!(row.item.is_none());
     assert_eq!(row.role.as_deref(), Some("implement"));
     assert_eq!(row.turn_ended, Some(30));
     assert_eq!(row.closed_at(31), None);
     let encoded = json!(page);
-    assert!(!encoded.to_string().contains("home/user"));
+    assert!(!encoded.to_string().contains("fixture/area/tree"));
     assert_eq!(Page::read(&encoded).unwrap().records[0].branch, row.branch);
-    for invalid in [tag.replace('.', ""), format!("{tag}/home/user")] {
+    for invalid in [tag.replace('.', ""), format!("{tag}/fixture/area/tree")] {
         assert!(branch_identity(&invalid).is_none());
     }
     for suspect in [
-        "home/user",
-        "/home/user",
+        "fixture/area/tree",
+        "/fixture/area/tree",
         r"C:\fixture\private",
-        "gpt-fixture[home/user]",
-        "anthropic/home",
+        "gpt-6.2-sol[fixture/area/tree]",
+        "anthropic/fixture",
     ] {
         assert_eq!(model_name(suspect), None, "{suspect}");
     }
@@ -39,17 +40,43 @@ fn resource_history_harness_projects_legacy_paths_and_turn_evidence() {
     assert_eq!(model_name(model).as_deref(), Some(model));
 }
 
-/// Loading and rewriting an older private inbox removes clear branch paths.
+/// A mixed-version page exports known model names and fixed uncertainty markers only.
+#[test]
+fn resource_history_harness_projects_only_public_model_identities() {
+    for (incoming, expected) in [
+        (None, None),
+        (Some("gpt-6.2-sol"), Some("gpt-6.2-sol")),
+        (Some("claude-sonnet-5"), Some("claude-sonnet-5")),
+        (
+            Some("openai/gpt-oss-120b[fast]"),
+            Some("openai/gpt-oss-120b[fast]"),
+        ),
+        (Some("mixed"), Some("mixed")),
+        (Some("unknown"), Some("unknown")),
+        (Some("fixture-nightly"), Some("unknown")),
+        (Some("Q8w2Z7"), Some("unknown")),
+        (Some("claude-sonnet-5[fixture-nightly]"), Some("unknown")),
+    ] {
+        let page = Page::read(&json!({"complete":true,"records":[{
+            "id":session_tag("fixture"),"model":incoming
+        }]}))
+        .unwrap();
+        assert!(page.coverage.complete);
+        assert_eq!(page.records[0].model.as_deref(), expected, "{incoming:?}");
+    }
+}
+
+/// Loading and rewriting an older private inbox removes clear branch paths and private aliases.
 #[test]
 fn resource_history_harness_normalizes_a_stored_legacy_inbox() {
     let fixture = tempfile::tempdir().unwrap();
     let path = fixture.path().join("inbox.json");
     let id = session_tag("fixture legacy inbox");
-    let branch = "codex/batch-sync/home/user";
+    let branch = "codex/batch-sync/fixture/area/tree";
     let data = json!({"hosts":{},"updated":100,"rows":{(&id):{
         "host":"fixture","observed":100,"writer_seen":true,
         "session":{"id":id,"started":20,"last":30,"branch":branch,"role":"implement",
-            "model":"home/user","item":"fixture:/home/user","tokens":{
+            "model":"fixture-nightly","item":"fixture:/fixture/area/tree","tokens":{
                 "input":4,"cached_input":0,"cache_creation":0,"output":2,"reasoning":0,"total":6
             }}
     }}});
@@ -57,13 +84,14 @@ fn resource_history_harness_normalizes_a_stored_legacy_inbox() {
     let state = Inbox::load(&path).unwrap();
     let read = &state.rows[&id];
     assert_eq!(read.session.branch, branch_tag(branch));
-    assert!(read.session.model.is_none() && read.session.item.is_none());
+    assert_eq!(read.session.model.as_deref(), Some("unknown"));
+    assert!(read.session.item.is_none());
     assert!(read.writer_seen);
     assert_eq!(read.session.tokens.unwrap().total, 6);
     Inbox::record(&path, &[], 120).unwrap();
-    assert!(!std::fs::read_to_string(&path)
-        .unwrap()
-        .contains("home/user"));
+    let stored = std::fs::read_to_string(&path).unwrap();
+    assert!(!stored.contains("fixture/area/tree"));
+    assert!(!stored.contains("fixture-nightly"));
 }
 
 /// The public helper selects an entire cumulative packet, preferring latest on equal totals.
@@ -172,37 +200,37 @@ fn resource_history_harness_keeps_usage_across_partial_observations() {
             "original",
             300,
             false,
-            "fixture-original",
+            "gpt-6.2-sol",
             Some(counted),
             counted,
-            "fixture-original",
+            "gpt-6.2-sol",
         ),
         (
             "partial",
             301,
             true,
-            "fixture-partial",
+            "claude-sonnet-5",
             Some(partial),
             counted,
-            "fixture-original",
+            "gpt-6.2-sol",
         ),
         (
             "metadata",
             302,
             true,
-            "fixture-metadata",
+            "claude-opus-5-5",
             None,
             counted,
-            "fixture-original",
+            "gpt-6.2-sol",
         ),
         (
             "finished",
             303,
             false,
-            "fixture-finished",
+            "openai/gpt-oss-120b",
             Some(revised),
             revised,
-            "fixture-finished",
+            "openai/gpt-oss-120b",
         ),
     ] {
         inbox.receive(

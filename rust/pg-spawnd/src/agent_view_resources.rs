@@ -6,8 +6,7 @@ use pg_worker_core::{
     host_probe::HostProbe,
     host_profile::HostProfile,
     host_projection::config_dir,
-    hosts::HostRegistry,
-    settings_receipt::{Receipt, FIELD, REGISTRY},
+    settings_receipt::{FIELD, REGISTRY},
     work_disks,
 };
 use serde_json::{json, Value};
@@ -41,7 +40,6 @@ pub(super) struct Configured {
     registry: Value,
     name: Option<String>,
     row: Option<Value>,
-    receipt: Option<Receipt>,
     /// The trusted product checkout of the registry's `self`, where the host profiles are.
     checkout: Option<PathBuf>,
     /// The drive variables, asked for once although two sections read them.
@@ -50,22 +48,12 @@ pub(super) struct Configured {
 
 impl Configured {
     /// Read the registry that admission reads; a missing or broken one configures nothing.
-    pub(super) fn read(home: &Path, capture_receipts: bool) -> Self {
-        Self::read_from(
-            home,
-            &config_dir(home),
-            set("PLANGRAPH_HOST_NAME"),
-            capture_receipts,
-        )
+    pub(super) fn read(home: &Path, _capture_receipts: bool) -> Self {
+        Self::read_from(home, &config_dir(home), set("PLANGRAPH_HOST_NAME"))
     }
 
     /// `read` with the configuration folder and the host name that the variables would give.
-    pub(super) fn read_from(
-        home: &Path,
-        config: &Path,
-        name: Option<String>,
-        capture_receipts: bool,
-    ) -> Self {
+    pub(super) fn read_from(home: &Path, config: &Path, name: Option<String>) -> Self {
         let text = fs::read_to_string(config.join(REGISTRY)).unwrap_or_default();
         let registry: Value = serde_json::from_str(&text).unwrap_or_default();
         let name = name.or_else(|| registry["self"].as_str().map(str::to_owned));
@@ -74,20 +62,10 @@ impl Configured {
             .and_then(|name| policy::host_row(&registry, name))
             .cloned();
         let checkout = policy::trusted_checkout(&registry, home);
-        let receipt = capture_receipts
-            .then(|| {
-                let trusted = HostRegistry::from_json_str(&text).ok()?;
-                let row = row
-                    .as_ref()
-                    .filter(|row| row["id"] == trusted.self_host().id)?;
-                Receipt::registry(row, chrono::Utc::now().timestamp())
-            })
-            .flatten();
         Self {
             registry,
             name,
             row,
-            receipt,
             checkout,
             held: OnceLock::new(),
         }
@@ -152,7 +130,7 @@ fn cores(from: &Sources, early: &Early) -> Value {
     json!({"used":used,"allowed":allowed,"total":total})
 }
 
-/// The dispatcher and the spawner keep `mem_floor_mb` of the memory free.
+/// Estimate the memory limit from the configured floor and measured total.
 fn memory(from: &Sources, _: &Early) -> Value {
     let floor = from
         .host
@@ -162,15 +140,11 @@ fn memory(from: &Sources, _: &Early) -> Value {
     let gib = |mb: u64| tenth(mb as f64 / 1024.0);
     let probe = from.probe.as_ref();
     let total = probe.map(|probe| probe.mem_total_mb);
-    let mut result = json!({
+    json!({
         "used":probe.map(|p| gib(p.mem_total_mb.saturating_sub(p.mem_available_mb))),
         "allowed":total.zip(floor).map(|(total, floor)| gib(total.saturating_sub(floor))),
         "total":total.map(gib),
-    });
-    if let Some(receipt) = &from.host.receipt {
-        result[FIELD] = json!([receipt]);
-    }
-    result
+    })
 }
 
 /// The drive variables of a process that has none: the user manager's, else the profile's.

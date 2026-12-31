@@ -110,16 +110,17 @@ fn fleet_transfer_accepts_only_the_session_wire_fields() {
     assert!(!projected.contains("/fixture/private"));
 }
 
-/// Nested branch paths stay private even when the configured scrub list is empty.
+/// Legacy branch paths and model aliases stay private even with an empty scrub list.
 #[test]
 fn harness_wire_hides_nested_branch_paths_with_empty_scrub_words() {
     use crate::agent_view_projection::mask_words;
     let fixture = tempfile::tempdir().unwrap();
     let words = fixture.path().join("words.txt");
     fs::write(&words, "").unwrap();
+    let branch = "codex/batch-sync/fixture/area/tree";
     let source = json!({"harness_sessions":{"complete":true,"records":[{
         "id":session_tag("fixture"),"last":2,"role":"implement",
-        "branch":"codex/batch-sync/home/user","model":"home/user","item":"fixture:/home/user"
+        "branch":branch,"model":"fixture-nightly","item":"fixture:/fixture/area/tree"
     }]}});
     let mut host = json!({});
     transfer(&mut host, &source);
@@ -127,12 +128,9 @@ fn harness_wire_hides_nested_branch_paths_with_empty_scrub_words() {
         let mut data = json!({"hosts":[incoming]});
         mask_words(&mut data, &words);
         let row = &data["hosts"][0]["harness_sessions"]["records"][0];
-        assert!(!row.to_string().contains("/home/user"), "{row}");
-        assert_eq!(
-            row["branch"],
-            branch_tag("codex/batch-sync/home/user").unwrap()
-        );
-        assert!(row["model"].is_null() && row["item"].is_null(), "{row}");
+        assert!(!row.to_string().contains("/fixture/area/tree"), "{row}");
+        assert_eq!(row["branch"], branch_tag(branch).unwrap());
+        assert!(row["model"] == "unknown" && row["item"].is_null(), "{row}");
         assert_eq!(row["role"], "implement");
     }
 }

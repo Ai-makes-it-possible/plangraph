@@ -116,3 +116,5 @@ Exit code 0 means the selected checks passed or the proposed dry run completed.
 Exit code 1 reports missing requirements, drift or operator inputs that are
 still needed. Exit code 2 reports a refusal or a failed operation to retry.
 The existing file installer uses exit code 3 for a partial file apply.
+
+The owner-web readiness check creates no file; it reports a missing notice destination, an unknown role or an unwritable folder.
