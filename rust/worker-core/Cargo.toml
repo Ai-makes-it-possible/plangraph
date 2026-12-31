@@ -20,6 +20,7 @@ host-binaries = ["flow-watchdog", "pg-disk-hygiene", "pg-fleet-series", "pg-proc
 test-support = []
 
 [dependencies]
+base64 = "0.22"
 pg-reap = { path = "../pg-reap" }
 postgres = { version = "0.19", features = ["with-serde_json-1"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
@@ -62,7 +63,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-base64 = "0.22"
 pg-worker-core = { path = ".", package = "pg-worker-core", features = ["test-support"] }
 tempfile = "3"
 serial_test = "3"

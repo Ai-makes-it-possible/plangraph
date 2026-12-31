@@ -1,0 +1,1 @@
+- Hand the readiness sweep reports to every worker after each sweep so a worker reads a current report and the shared placement reading no longer expires.
