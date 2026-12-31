@@ -543,6 +543,9 @@ mod fallback_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "cargo_lease_child_tests.rs"]
 mod lease_child_tests;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "disk_runtime_stale_tests.rs"]
+mod stale_tests;
 #[cfg(test)]
 #[path = "disk_runtime_tests.rs"]
 mod tests;
