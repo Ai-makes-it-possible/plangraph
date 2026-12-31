@@ -279,7 +279,7 @@ fn under_a_held_lease_old_policy_binaries_stay() {
 fn under_a_held_lease_the_lock_proof_reaches_deep_and_absence_is_reported() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = tmp.path().join("cargo-target");
-    let none = unit(&cache, "debug/build/crate-nolock", 10);
+    let none = unit(&cache, "debug/incremental/crate-nolock", 10);
     let deep = unit(&cache, "debug/incremental/crate-deep", 10);
     fs::create_dir_all(deep.join("a/b")).unwrap();
     fs::write(deep.join("a/b/s-3.lock"), b"").unwrap();
@@ -309,7 +309,7 @@ fn a_scan_error_is_noted_and_does_not_fail_the_trim() {
     unit(&cache, "debug/incremental/crate-old", 10);
     let sealed = unit(&cache, "release/incremental/crate-sealed", 10);
     let parent = cache.join("release/incremental");
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o000)).unwrap();
     let mut report = Report::default();
     let result = trim_checked(&cache, false, &mut |_| {}, &mut report);
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();

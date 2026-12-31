@@ -324,7 +324,16 @@ fn post_run_cargo_using(
         &mut report,
         busy,
     )?;
-    stale::trim_unused(target, &guards, cap, false, true, &mut report)?;
+    stale::trim_unused_with(
+        target,
+        &guards,
+        cap,
+        false,
+        true,
+        require_cargo_output,
+        &mut |_| {},
+        &mut report,
+    )?;
     Ok(report)
 }
 /// Above the cap, reclaim oldest idle candidates even without disk pressure.

@@ -4,8 +4,10 @@
 //! that follow each other without a gap then never let it run, and the cache grows until the
 //! build hold closes. This pass takes only what a build cannot have in use: incremental
 //! sessions, build variants and policy binaries untouched for [`UNUSED_AFTER`] that no process
-//! references. Under a lease another build holds, an entry also needs its compiler session
-//! locks, which must be free to take.
+//! references, checked again just before each removal. Under a lease another build holds, an
+//! entry also needs compiler session locks that are all free to take, and a policy binary,
+//! which has none, stays. A target without Cargo's own markers is left alone when the caller
+//! requires an identified target, and a folder that cannot be read ends the pass with a note.
 use super::{remove_cache_entry, Guards, Report};
 #[cfg(target_os = "linux")]
 use std::fs;
@@ -20,7 +22,16 @@ pub(super) fn trim_unused(
     apply: bool,
     report: &mut Report,
 ) -> io::Result<()> {
-    trim_unused_with(cache, guards, cap, pressure, apply, false, &mut |_| {}, report)
+    trim_unused_with(
+        cache,
+        guards,
+        cap,
+        pressure,
+        apply,
+        false,
+        &mut |_| {},
+        report,
+    )
 }
 
 /// As [`trim_unused`]; `identified` refuses a target without Cargo's own markers and
@@ -33,10 +44,11 @@ pub(super) fn trim_unused_with(
     cap: u64,
     pressure: bool,
     apply: bool,
-    _identified: bool,
+    identified: bool,
     before_remove: &mut dyn FnMut(&Path),
     report: &mut Report,
 ) -> io::Result<()> {
+    use crate::cargo_pool_trim::note_incomplete;
     use crate::shared_target::{candidates_older, policy_bins, UNUSED_AFTER};
     let meta = match fs::symlink_metadata(cache) {
         Ok(meta) => meta,
@@ -50,19 +62,41 @@ pub(super) fn trim_unused_with(
     if guards.protects(cache) || guards.protects(&canonical) || canonical.join(".git").exists() {
         return Ok(());
     }
+    if identified && !crate::shared_target::cargo_output(&canonical) {
+        report.skipped.push(format!(
+            "{}: not an identified Cargo target",
+            canonical.display()
+        ));
+        return Ok(());
+    }
     // Our own exclusive lease proves no build runs; a lease held by a build or a trim does not.
     let (_lease, own) = match crate::cargo_cache::try_exclusive_lease(cache)? {
         Some(lease) => (Some(lease), true),
         None => (None, false),
     };
-    let bytes = crate::cargo_pool_trim::pool_slot_size(&canonical)?;
+    let mut bytes = match crate::cargo_pool_trim::pool_slot_size(&canonical) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            note_incomplete(report, &canonical, &e);
+            return Ok(());
+        }
+    };
     if !pressure && bytes <= cap {
         return Ok(());
     }
     let now = std::time::SystemTime::now();
-    let mut found = candidates_older(&canonical, now, UNUSED_AFTER, || true)?;
-    found.extend(policy_bins(&canonical, now, UNUSED_AFTER)?);
-    let mut bytes = bytes;
+    let found = candidates_older(&canonical, now, UNUSED_AFTER, || true).and_then(|mut found| {
+        found.extend(policy_bins(&canonical, now, UNUSED_AFTER)?);
+        Ok(found)
+    });
+    let found = match found {
+        Ok(found) => found,
+        Err(e) => {
+            note_incomplete(report, &canonical, &e);
+            return Ok(());
+        }
+    };
+    let policy = canonical.join("policy-bin");
     for (candidate, size) in found {
         if !pressure && bytes <= cap {
             break;
@@ -77,19 +111,63 @@ pub(super) fn trim_unused_with(
             ));
             continue;
         }
-        // A foreign lease needs the compiler's own proof: every session lock is free.
-        let Some(_locks) = (own || candidate.starts_with(canonical.join("policy-bin")))
-            .then(Vec::new)
-            .or_else(|| session_locks(&candidate))
-        else {
+        if !own && candidate.starts_with(&policy) {
+            report.skipped.push(format!(
+                "{}: policy binary under a lease another build holds",
+                candidate.display()
+            ));
             continue;
-        };
+        }
         before_remove(&candidate);
+        // A build may have taken the entry since the scan: look again.
+        match crate::disk_hygiene::scan_until(&candidate, &mut |_| true) {
+            Ok((_, newest)) if now_unused(newest, UNUSED_AFTER) => {}
+            Ok(_) => {
+                report
+                    .skipped
+                    .push(format!("{}: touched since the scan", candidate.display()));
+                continue;
+            }
+            Err(e) => {
+                note_incomplete(report, &candidate, &e);
+                continue;
+            }
+        }
+        if !crate::cargo_pool_trim::target_has_no_references(&candidate) {
+            report.skipped.push(format!(
+                "{}: active build or process reference",
+                candidate.display()
+            ));
+            continue;
+        }
+        // A foreign lease needs the compiler's own proof: every session lock is free. The locks
+        // stay held, so no session starts on the entry, until it is gone.
+        let _locks = if own {
+            vec![]
+        } else {
+            match session_locks(&candidate) {
+                Ok(locks) => locks,
+                Err(reason) => {
+                    report
+                        .skipped
+                        .push(format!("{}: {reason}", candidate.display()));
+                    continue;
+                }
+            }
+        };
         if let Some(credit) = remove_cache_entry(&canonical, &candidate, size, apply, report) {
             bytes = bytes.saturating_sub(credit);
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn now_unused(newest: std::time::SystemTime, age: std::time::Duration) -> bool {
+    std::time::SystemTime::now()
+        .duration_since(newest)
+        .unwrap_or_default()
+        > age
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -107,27 +185,32 @@ pub(super) fn trim_unused_with(
     Ok(())
 }
 
-/// Every `*.lock` file below `dir` (two levels), taken exclusively; `None` when there is none
-/// or one is held, so a session that is in use is never taken.
+/// Folder levels searched for session locks; Cargo keeps them within a few levels.
 #[cfg(target_os = "linux")]
-fn session_locks(dir: &Path) -> Option<Vec<fs::File>> {
+const LOCK_DEPTH: usize = 6;
+
+/// Every `*.lock` file below `dir`, taken exclusively. The reason when there is none or one is
+/// held or unreadable, so a session that is in use is never taken.
+#[cfg(target_os = "linux")]
+fn session_locks(dir: &Path) -> Result<Vec<fs::File>, &'static str> {
     use std::os::fd::AsRawFd;
+    const UNREADABLE: &str = "session locks unreadable";
     let mut locks = vec![];
     let mut level = vec![dir.to_path_buf()];
-    for _ in 0..2 {
+    for _ in 0..LOCK_DEPTH {
         let mut next = vec![];
         for parent in level {
-            for entry in fs::read_dir(&parent).ok()? {
-                let entry = entry.ok()?;
-                let kind = entry.file_type().ok()?;
+            for entry in fs::read_dir(&parent).map_err(|_| UNREADABLE)? {
+                let entry = entry.map_err(|_| UNREADABLE)?;
+                let kind = entry.file_type().map_err(|_| UNREADABLE)?;
                 if kind.is_dir() {
                     next.push(entry.path());
                 } else if kind.is_file() && entry.path().extension().is_some_and(|e| e == "lock") {
-                    let file = fs::File::open(entry.path()).ok()?;
+                    let file = fs::File::open(entry.path()).map_err(|_| UNREADABLE)?;
                     // SAFETY: the file owns the descriptor.
                     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
                     {
-                        return None;
+                        return Err("session lock held");
                     }
                     locks.push(file);
                 }
@@ -135,5 +218,8 @@ fn session_locks(dir: &Path) -> Option<Vec<fs::File>> {
         }
         level = next;
     }
-    (!locks.is_empty()).then_some(locks)
+    if locks.is_empty() {
+        return Err("no session lock to prove it is free");
+    }
+    Ok(locks)
 }
