@@ -425,7 +425,7 @@ See [Fleet series history](fleet-series.md) for sampler deployment and retained 
 ### Package host readiness
 
 Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
-candidate. The registry's `self` entry sets the recorded host. The default
+candidate. The registry's `self` entry sets the recorded host. See the optional [credential isolation probe](host-readiness-credential-probe.md). The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
 temporary directory. After startup succeeds, it commits in both a linked Git
@@ -563,17 +563,18 @@ names each undelivered alert with the exit code of
 
 ### Oversight handoff
 
-The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md) covers
-schedules, collection, acknowledgements and the failed-unit baseline. For `plangraph-keeper.service`, `timer.noisy`
-reads the errors from every journal line. The same guide describes `units.service-failed` (one line per failed
-manifest unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+The keeper runs oversight every minute. The [inbox guide](operations/oversight-inbox.md) covers schedules,
+fleet collection, cause rollups, acknowledging the opening you inspected, deletion candidates and the failed-unit baseline.
+The fleet inbox uses each reporting host’s registry for ownership. Findings stay visible if that lookup fails.
+For `plangraph-keeper.service`, `timer.noisy` reads errors from every journal line. The guide also covers
+`units.service-failed` (one line per failed manifest unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
 [`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A failed
 unit of the manifest is named also when its file is gone. `keeper.fleet-projection` checks the complete published snapshot up to 256 MiB. A forced `oversight run --check host.load` neither files
 nor clears the overflow finding and takes up no line to send. On workers, `plangraph oversight run --check
 feeder.notice` reads persisted feeder counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions). If the host registry is unreadable,
 `feeder.error` still reports failure events and flags incomplete idle-place coverage. `feeder.silent` and
-`hold.unowned` continue to check the local timer and hold state.
+`hold.unowned` continue to check the local timer and hold state. The oversight sources are kept in `rustfmt` form, which the format check of the pull request enforces.
 
 `feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
 included. When every recorded tick has ended in an error for 15 minutes it raises
@@ -686,9 +687,8 @@ time. For long active waits it includes the waiting runs, lock holders and
 available local CPU, RAM and disk readings. Queue reads expire inactive
 records after seven days and preserve usable samples alongside unreadable rows.
 
-The `run.priority` oversight check lists processes of running runs above agent priority
-([run priority](operations/run-priority.md)).
-
+`ci.main-red` measures required job failures from the attempt's conclusion. [CI Watch](ci-watch.md#main-freeze-handler-and-batch-failures) evaluates unfinished attempts.
+`run.priority` lists active run processes above [agent priority](operations/run-priority.md).
 The `merge.open-overdue` oversight check names every key that is still open,
 claimed or in review 2 hours after its whole `Plan-Item` reached main
 ([how the scheduled pass closes](keeper-operations.md#check-the-list-then-lift-the-marker)).

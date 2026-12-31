@@ -1,8 +1,10 @@
 use super::{
+    identity::Resolved,
     paths::{basename, io_text, resolve, var, Paths},
     policy::{attended_window, Admission},
     Caps, Request,
 };
+use crate::external_run::Registered;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -33,6 +35,10 @@ fn timestamp() -> u64 {
 }
 
 pub(super) fn next_seq(state: &Path) -> io::Result<u64> {
+    next_seq_after(state, 0)
+}
+
+pub(super) fn next_seq_after(state: &Path, minimum: u64) -> io::Result<u64> {
     fs::create_dir_all(state)?;
     let mut file = OpenOptions::new()
         .read(true)
@@ -46,6 +52,7 @@ pub(super) fn next_seq(state: &Path) -> io::Result<u64> {
         .trim()
         .parse::<u64>()
         .unwrap_or(0)
+        .max(minimum)
         .checked_add(1)
         .ok_or_else(|| io::Error::other("session counter overflow"))?;
     file.set_len(0)?;
@@ -187,6 +194,17 @@ fn open_at(
 }
 
 pub(super) fn atomic_json<T: Serialize>(path: &Path, value: &T, prefix: &str) -> io::Result<()> {
+    stage_json(path, value, prefix)?
+        .persist(path)
+        .map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn stage_json<T: Serialize>(
+    path: &Path,
+    value: &T,
+    prefix: &str,
+) -> io::Result<tempfile::NamedTempFile> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("record directory missing"))?;
@@ -196,8 +214,7 @@ pub(super) fn atomic_json<T: Serialize>(path: &Path, value: &T, prefix: &str) ->
         .tempfile_in(parent)?;
     let fmt = serde_json::ser::PrettyFormatter::with_indent(b" ");
     value.serialize(&mut serde_json::Serializer::with_formatter(&mut file, fmt))?;
-    file.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    Ok(file)
 }
 
 pub(super) fn record_path(request: &Request) -> PathBuf {
@@ -250,7 +267,7 @@ pub(super) fn publish(
     settings: ClaudeLaunchSettings<'_>,
     name: &str,
     seq: u64,
-    (lifecycle, sid): (&crate::external_run::Registered, Option<&str>),
+    (lifecycle, identity, same_session, launched_ms): (&Registered, &Resolved, bool, u128),
 ) -> io::Result<Value> {
     let args = &request.args;
     let mut spec = request.spec.clone();
@@ -300,15 +317,27 @@ pub(super) fn publish(
     spec["name"] = json!(args.role);
     spec["session_name"] = json!(name);
     spec["seq"] = json!(seq);
-    spec["session_id"] = json!(sid);
+    spec["session_id"] = json!(identity.id);
     spec["run_id"] = json!(lifecycle.id());
     if lifecycle.is_admitted_batch() {
         spec["batch_admitted"] = json!(true);
     }
-    spec["job_id"] = json!(sid.map(|id| &id[..8]));
+    spec["job_id"] = json!(identity.job);
     let path = record_path(request);
+    let session = paths.session_spec(name);
+    let ready = request.ready();
+    if let Some((guard, _)) = ready {
+        guard.record(&mut spec, launched_ms);
+        stage_json(&session, &spec, ".launch-")?
+            .persist_noclobber(&session)
+            .map_err(|e| e.error)?;
+    } else {
+        super::restart::ready::retain_predecessor(&request.spec, &mut spec, same_session);
+    }
     atomic_json(&path, &spec, ".launch-")?;
-    atomic_json(&paths.session_spec(name), &spec, ".launch-")?;
+    if ready.is_none() {
+        atomic_json(&session, &spec, ".launch-")?;
+    }
     if path == request.spec_path {
         register_child(&paths.state, name, &spec);
     }

@@ -268,8 +268,8 @@ pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Res
             format!("boot record unwritable: {e}; no launch"),
         ));
     }
-    match start_role(host, ctx, role, &spec, &handoff) {
-        Ok(id) => Resume::Started(id),
+    match start_role(host, ctx, role, &spec, &handoff, None) {
+        Ok(started) => Resume::Started(started.id),
         Err(reason) => Resume::Failed(alert(
             host,
             role,
