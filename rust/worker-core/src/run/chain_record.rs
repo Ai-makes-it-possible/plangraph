@@ -16,7 +16,7 @@ const COMPACT_VOTE_BYTES: u64 = 4 * 1024;
 
 #[path = "chain_record_vote.rs"]
 mod vote;
-pub use vote::{ReaderFamily, VoteSummary};
+pub use vote::{refuse_waiting, ReaderFamily, VoteSummary};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Item {

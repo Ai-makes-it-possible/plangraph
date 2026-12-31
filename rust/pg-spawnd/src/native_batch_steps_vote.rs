@@ -113,24 +113,8 @@ fn short_reason(reason: &str) -> String {
 
 /// Replace a still-live review's public waiting state when the batch records its outcome.
 pub(super) fn refuse_waiting(host: &Host, reason: &str) {
-    let Some(mut vote) = retry(|| chain_record::read::<Vote>(&host.state, &host.run_id))
-        .ok()
-        .flatten()
-        .filter(|vote| vote.detail.summary.is_some())
-    else {
-        return;
-    };
-    let reason = Some(short_reason(reason));
-    if vote.common.state == "waiting" {
-        vote.common.attempt += 1;
-        vote.common.time = chrono::Utc::now();
-        vote.common.state = "refused".into();
-        vote.common.reason = reason.clone();
-    }
-    if vote.common.state == "refused" && vote.common.reason == reason {
-        if let Err(error) = retry(|| chain_record::write(&host.state, &vote)) {
-            eprintln!("vote_write: refusal not published: {error}");
-        }
+    if let Err(error) = retry(|| chain_record::refuse_waiting(&host.state, &host.run_id, reason)) {
+        eprintln!("vote_write: refusal not published: {error}");
     }
 }
 
@@ -211,6 +195,8 @@ fn publish(host: &Host, mut common: Common, basis: &Value, run: &Value) -> Resul
     }
 
     durable_write(&artifact, &result).map_err(|error| error.to_string())?;
+    // Decide on the upstream tip as it is now, not on a pin another fetch may not have moved.
+    host.git(&["fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])?;
     let stale = Cell::new(false);
     let written =
         chain_record::write_vote_checked(&host.state, &Receipt { common, detail }, || {

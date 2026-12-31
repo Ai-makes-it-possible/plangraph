@@ -208,3 +208,21 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
         assert!(read::<Admission>(state.path(), "run-fixture").is_err());
     }
 }
+
+/// An ended run turns a compact waiting vote into one refusal and repeats without a new attempt.
+#[test]
+fn ended_run_refuses_a_waiting_compact_vote_once() {
+    let state = tempfile::tempdir().unwrap();
+    let mut vote = compact_vote();
+    vote.common.state = "waiting".into();
+    vote.common.reason = Some("review running".into());
+    let run = vote.common.writer_run_id.clone();
+    write(state.path(), &vote).unwrap();
+    refuse_waiting(state.path(), &run, "run ended before the review settled").unwrap();
+    let stored = read::<Vote>(state.path(), &run).unwrap().unwrap();
+    assert_eq!(stored.common.state, "refused");
+    assert_eq!(stored.common.attempt, 2);
+    refuse_waiting(state.path(), &run, "run ended before the review settled").unwrap();
+    let again = read::<Vote>(state.path(), &run).unwrap().unwrap();
+    assert_eq!(again.common.attempt, 2);
+}

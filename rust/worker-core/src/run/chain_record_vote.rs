@@ -67,3 +67,28 @@ impl Step for Vote {
             .map(|summary| summary.items_sha256.as_str())
     }
 }
+
+/// Replace a compact vote that still says "waiting" with a refusal, once its run has ended.
+/// Any other state, or a legacy vote, is left unchanged.
+pub fn refuse_waiting(state: &std::path::Path, run: &str, reason: &str) -> std::io::Result<()> {
+    let Some(mut vote) = super::read::<Vote>(state, run)?.filter(|vote| vote.detail.summary.is_some())
+    else {
+        return Ok(());
+    };
+    let reason: String = reason
+        .trim()
+        .chars()
+        .take(128)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    if vote.common.state == "waiting" {
+        vote.common.attempt += 1;
+        vote.common.time = chrono::Utc::now();
+        vote.common.state = "refused".into();
+        vote.common.reason = Some(reason.clone());
+    }
+    if vote.common.state == "refused" && vote.common.reason.as_deref() == Some(reason.as_str()) {
+        super::write(state, &vote)?;
+    }
+    Ok(())
+}
