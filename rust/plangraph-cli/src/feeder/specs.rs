@@ -68,7 +68,7 @@ pub(super) fn spec_stem(key: &str) -> Option<String> {
 }
 
 /// Whether a whole answer is `none`, with at most list marks, emphasis and a final period.
-fn says_none(answer: &str) -> bool {
+pub(super) fn says_none(answer: &str) -> bool {
     let answer = answer.trim_matches(|c: char| c.is_whitespace() || "-*_.".contains(c));
     answer.eq_ignore_ascii_case("none")
 }

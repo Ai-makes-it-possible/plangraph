@@ -87,6 +87,7 @@ fn landed_questions_respect_lists_and_code_blocks() {
         ("## Examples\n\n- Example\n\n9. Another\n\n~~~\n## Open questions\nWhich fixture?\n~~~", false),
         ("## Examples\n\n1. Example\n   - ```\n     ## Open questions\n     Which host?\n\n## Result\n\nNone.", false),
         ("<!--\n```\n-->\n## Open questions\nWhich host?", true),
+        ("## Examples\n\n- Example\n2. continued\n9. chained\n\n  ~~~\n  sample\n\n## Open questions\n\nWhich host?\n~~~", true),
     ] {
         let (repo, commit) = landed("src/one.rs", md, &[]);
         let result = pin_fixture(repo.path(), &commit, "src/one.rs");
@@ -98,6 +99,57 @@ fn landed_questions_respect_lists_and_code_blocks() {
             assert_eq!(pinned.commit, commit);
         }
     }
+}
+
+/// The block tree alone is never trusted to hide a question heading: a heading the plain text
+/// shows inside any list, ordinal chain or indented fence holds, whatever the parser made of it.
+#[test]
+fn landed_questions_in_nested_and_chained_blocks_always_hold() {
+    let prefixes = [
+        "- Example",
+        "- Example\n2. continued",
+        "- Example\n2. continued\n9. chained",
+        "10. Example\n9. Another",
+        "1. Example\n   - nested",
+        "- one\n  - two\n    - three",
+    ];
+    let indents = ["", " ", "  ", "   ", "    ", "      "];
+    let marks = ["```", "~~~", "````"];
+    for prefix in prefixes {
+        for indent in indents {
+            for mark in marks {
+                for close in [false, true] {
+                    let closer = if close {
+                        format!("\n{mark}")
+                    } else {
+                        String::new()
+                    };
+                    let md = format!(
+                        "## Examples\n\n{prefix}\n\n{indent}{mark}\n{indent}sample\n\
+                         ## Open questions\n\nWhich host?{closer}"
+                    );
+                    // Only a fence opened at column zero and closed after the heading is
+                    // code; every other shape holds.
+                    let code = indent.is_empty() && close;
+                    let (repo, commit) = landed("src/one.rs", &md, &[]);
+                    let result = pin_fixture(repo.path(), &commit, "src/one.rs");
+                    // A closed fence indented one to three columns may still be top level.
+                    if (1..=3).contains(&indent.len()) && close {
+                        continue;
+                    }
+                    assert_eq!(result.is_err(), !code, "{md:?}: {result:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn landed_question_hold_names_the_line() {
+    let md = "## Examples\n\n- Example\n2. continued\n9. chained\n\n  ```\n  sample\n\n\
+              ## Open questions\n\nWhich host?\n```";
+    assert_eq!(landed_open_question(md), Some(10));
+    assert_eq!(landed_open_question("## Open questions\n\nNone."), None);
 }
 
 #[test]
