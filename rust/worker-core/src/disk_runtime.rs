@@ -191,6 +191,9 @@ pub(crate) use hygiene::{process_stat, with_cleanup_fds, ProcStat};
 #[path = "disk_runtime_inventory.rs"]
 mod hygiene;
 
+#[path = "disk_runtime_stale.rs"]
+mod stale;
+
 #[cfg(any(test, feature = "test-support"))]
 #[path = "disk_runtime_test_support.rs"]
 pub mod test_support;
@@ -321,6 +324,7 @@ fn post_run_cargo_using(
         &mut report,
         busy,
     )?;
+    stale::trim_unused(target, &guards, cap, false, true, &mut report)?;
     Ok(report)
 }
 /// Above the cap, reclaim oldest idle candidates even without disk pressure.
@@ -336,7 +340,8 @@ pub fn shared_cache_capped(
 ) -> io::Result<()> {
     shared_cache_using(
         path, guards, building, cap, pressure, apply, report, processes,
-    )
+    )?;
+    stale::trim_unused(path, guards, cap, pressure, apply, report)
 }
 /// Preserve the host-wide build guard and references inside the target for synchronous trimming.
 fn host_cache_busy(

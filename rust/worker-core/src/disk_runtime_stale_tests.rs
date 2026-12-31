@@ -7,10 +7,7 @@ use std::time::{Duration, SystemTime};
 fn age(path: &Path, hours: u64) {
     let when = SystemTime::now() - Duration::from_secs(hours * 3600);
     for entry in walk(path) {
-        fs::File::open(&entry)
-            .unwrap()
-            .set_modified(when)
-            .unwrap();
+        fs::File::open(&entry).unwrap().set_modified(when).unwrap();
     }
 }
 
@@ -33,17 +30,7 @@ fn unit(cache: &Path, rel: &str, hours: u64) -> PathBuf {
 }
 
 fn trim(cache: &Path, building: bool, report: &mut Report) {
-    shared_cache_using(
-        cache,
-        &Guards::default(),
-        building,
-        0,
-        true,
-        true,
-        report,
-        || Ok((vec![], building)),
-    )
-    .unwrap();
+    shared_cache_capped(cache, &Guards::default(), building, 0, true, true, report).unwrap();
 }
 
 fn flock(file: &fs::File, mode: i32) -> i32 {
@@ -115,7 +102,10 @@ fn under_a_held_lease_only_state_with_a_free_compiler_lock_goes() {
         trim(&cache, false, &mut report);
         assert!(locked.exists() && unproven.exists());
         if free.exists() {
-            panic!("a free session lock under a held lease is no use: {:?}", report.skipped);
+            panic!(
+                "a free session lock under a held lease is no use: {:?}",
+                report.skipped
+            );
         }
         // Put the removed one back for the next lease mode.
         fs::create_dir_all(&free).unwrap();
@@ -124,4 +114,66 @@ fn under_a_held_lease_only_state_with_a_free_compiler_lock_goes() {
         age(&free, 10);
         assert_eq!(flock(&lease, libc::LOCK_UN), 0);
     }
+}
+
+/// A real `cargo build` keeps running in the shared folder while the trim takes the old state
+/// beside it: the build ends green and the fresh state stays. Run on a build host:
+/// `cargo test -p pg-worker-core --lib -- --ignored a_real_build_survives`.
+#[test]
+#[ignore = "runs a real cargo build for several seconds"]
+fn a_real_build_survives_the_trim_of_old_state_beside_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let project = root.join("proof");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname = \"proof\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(
+        project.join("build.rs"),
+        "fn main() { std::thread::sleep(std::time::Duration::from_secs(10)); }\n",
+    )
+    .unwrap();
+    let target = root.join("cargo-target");
+    let old_session = unit(&target, "debug/incremental/crate-old", 10);
+    let fresh_session = unit(&target, "debug/incremental/crate-fresh", 0);
+    let old_bin = unit(&target, "policy-bin/aaaa", 12);
+    let new_bin = unit(&target, "policy-bin/bbbb", 1);
+    let mut build = std::process::Command::new("cargo")
+        .args(["build", "--offline", "--manifest-path"])
+        .arg(project.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_INCREMENTAL", "1")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .spawn()
+        .unwrap();
+    // The build script runs for ten seconds: wait until it has started.
+    let started = std::time::Instant::now();
+    while !target.join("debug/build").is_dir() {
+        assert!(started.elapsed() < Duration::from_secs(120), "no build");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(build.try_wait().unwrap().is_none(), "the build ended early");
+    let mut report = Report::default();
+    shared_cache_capped(
+        &target,
+        &Guards::default(),
+        true,
+        0,
+        true,
+        true,
+        &mut report,
+    )
+    .unwrap();
+    assert!(build.try_wait().unwrap().is_none(), "the build ended early");
+    assert!(build.wait().unwrap().success(), "{report:?}");
+    assert!(!old_session.exists() && !old_bin.exists(), "{report:?}");
+    assert!(fresh_session.exists() && new_bin.exists(), "{report:?}");
+    assert!(target.join("debug/proof").is_file());
+    assert!(report.freed_bytes >= 128, "{report:?}");
 }
