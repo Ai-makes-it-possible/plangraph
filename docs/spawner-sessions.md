@@ -25,9 +25,10 @@ resumes work or acquires an attendance lease during setup, the launcher
 refuses the handover. It also refuses to forward a ready launch when the
 target has moved to another host. When the launcher has only the roster to
 identify a successor, it requires the reserved numbered name. A concurrent
-session with the bare role name cannot take its place. If the roster omits
-the start time, the launcher needs a matching job record in a directory
-created since admission to confirm a new start. If an acknowledged
+session with the bare role name cannot take its place. Admission rechecks
+job state for new links to scanned peers. If a UUID acknowledgment lacks a
+roster start time, a matching fresh job record in the checkout can prove
+the start. If an acknowledged
 launch fails identity resolution and the job may still be running, the
 launcher stops without retrying. The outgoing session stays available until
 the successor gives a real answer and the launcher saves its verified record.

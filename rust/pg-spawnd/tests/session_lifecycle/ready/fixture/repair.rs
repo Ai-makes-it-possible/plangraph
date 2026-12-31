@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::Path,
-    process::{Child, Command, Output, Stdio},
+    process::{Child, Command, Output},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -60,6 +60,19 @@ pub(super) fn command(root: &Path, permissive_umask: bool) -> Command {
         .current_dir(root)
         .args(["-c", startup, "fixture"])
         .arg(root.join("pg-spawnd"));
+    command
+}
+
+/// Run direct ready with the case's identity resolution and sequence settings.
+pub(super) fn ready_command(root: &Path, case: &str) -> Command {
+    let mut command = command(root, case == "permissive-umask");
+    command.args(["session-lifecycle", "successor", "marker.json"]);
+    if case.starts_with("identity-") && case != "identity-late-listed" {
+        command.env("FLEET_RESOLVE_BUDGET", "0.5");
+    }
+    if case == "reserved-launch-name" {
+        command.env("FLEET_SESSION_SEQ", "1");
+    }
     command
 }
 
@@ -144,6 +157,8 @@ pub(super) fn decorate_started(case: &str, row: &mut Value) {
             row["jobId"] = json!("abcd1234")
         }
         "identity-failed-row" => row["state"] = json!("failed"),
+        "identity-uuid-job-unsafe" => row["jobId"] = json!("../abcd1234"),
+        case if case.starts_with("identity-uuid-job-") => row["jobId"] = json!("abcd1234"),
         _ => {}
     }
 }
@@ -201,40 +216,8 @@ pub(super) fn prepare(case: &str, root: &Path, exe: &Path) {
 }
 
 pub(super) fn prepare_review_case(case: &str, root: &Path, next: &str, outgoing: &str) {
+    super::digest::prepare(case, root, outgoing);
     let write = |path: &str, value: Value| fs::write(root.join(path), value.to_string()).unwrap();
-    if case == "digest-daemon" {
-        fs::hard_link(std::env::current_exe().unwrap(), root.join("digest-driver")).unwrap();
-        pg_worker_core::executable_test_support::write_executable(
-            root.join("plangraph"),
-            r#"#!/bin/sh
-if [ "$1" = resume-digest ]; then
-  FIXTURE_RUN_DIGEST=1 exec ./digest-driver --exact ready::handover::daemon_prompt_digest_uses_the_predecessor_without_client_environment --nocapture
-fi
-"#,
-        );
-        let records = root.join(".local/state/routing/launch/sessions");
-        fs::create_dir_all(&records).unwrap();
-        for (name, id) in [("build-0002", outgoing), ("build-0008", "decoy")] {
-            fs::write(
-                records.join(format!("{name}.json")),
-                json!({"session_name":name,"session_id":id}).to_string(),
-            )
-            .unwrap();
-        }
-        let queued = json!({"type":"queue-operation","operation":"enqueue",
-            "timestamp":"2026-02-01T00:00:00Z",
-            "content":"<cross-session-message from=\"fixture\">queued for the verified predecessor</cross-session-message>"});
-        let log = root.join(format!(".claude/projects/work/{outgoing}.jsonl"));
-        fs::write(log, format!("{queued}\n")).unwrap();
-        let mut late = queued;
-        late["content"] = json!("<cross-session-message from=\"fixture\">late order during predecessor shutdown</cross-session-message>");
-        fs::write(root.join("daemon-late-order"), format!("{late}\n")).unwrap();
-        write(
-            ".claude/projects/work/decoy.jsonl",
-            json!({"type":"assistant",
-            "message":{"id":"decoy-turn","content":[{"type":"text","text":"decoy turn"}]}}),
-        );
-    }
     if matches!(
         case,
         "linked-stale-answer" | "linked-wrong-session" | "linked-old-same-session"
@@ -276,33 +259,6 @@ fi
 }
 
 /// A second ready uses a different pair and the saved prompt recovered by the first ready.
-pub(super) fn digest_worker(case: &str, root: &Path, row: &mut Value, id: &str) {
-    if case != "digest-daemon" {
-        return;
-    }
-    let mut worker = Command::new("/bin/sleep")
-        .arg("60")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let pid = worker.id();
-    row["pid"] = json!(pid);
-    row["id"] = json!("11111111");
-    fs::create_dir_all(root.join(".claude/daemon")).unwrap();
-    fs::write(
-        root.join(".claude/daemon/roster.json"),
-        json!({"workers":{"11111111":{"pid":pid,"sessionId":id}}}).to_string(),
-    )
-    .unwrap();
-    fs::write(root.join("daemon-worker"), format!("{pid}\n")).unwrap();
-    let exited = root.join("daemon-worker-exited");
-    std::thread::spawn(move || {
-        worker.wait().unwrap();
-        let _ = fs::write(exited, "");
-    });
-}
-
 pub(super) fn second_handover(
     mut command: Command,
     first: Output,

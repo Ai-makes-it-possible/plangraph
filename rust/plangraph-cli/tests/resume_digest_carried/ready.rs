@@ -137,6 +137,16 @@ fn ready_digest_previews_before_publication_and_replays_after_verified_stop() {
     );
     let before_stop = read();
     assert!(before_stop.contains("Preview"), "{before_stop}");
+    home.write(
+        &format!("{directory}/digest.stopped"),
+        "22222222-2222-2222-2222-222222222222",
+    );
+    let wrong_stop = read();
+    assert!(wrong_stop.contains("Preview"), "{wrong_stop}");
+    assert!(
+        !wrong_stop.contains("Predecessor stop verified."),
+        "{wrong_stop}"
+    );
     home.write(&format!("{directory}/digest.stopped"), old);
     let after_stop = read();
     assert!(after_stop.contains("late queued order"), "{after_stop}");

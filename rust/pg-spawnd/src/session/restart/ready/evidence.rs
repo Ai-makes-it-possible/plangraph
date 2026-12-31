@@ -133,6 +133,8 @@ fn linked_transcripts(
             .to_str()
             .is_some_and(|id| named.iter().any(|name| name == id));
         let path = entry.path().join("state.json");
+        // Existing jobs can acquire a session link without changing the jobs directory.
+        witness.watch_entry(&path)?;
         let state = match optional_file(&path) {
             Some(Some(file)) => file
                 .metadata()

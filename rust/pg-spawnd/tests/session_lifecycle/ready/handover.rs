@@ -1,5 +1,5 @@
-use super::fixture::ready_fixture;
-use std::fs;
+use super::fixture::{digest::daemon_digest, ready_fixture};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 #[test]
 fn daemon_prompt_digest_uses_the_predecessor_without_client_environment() {
@@ -9,7 +9,18 @@ fn daemon_prompt_digest_uses_the_predecessor_without_client_environment() {
         assert_eq!(plangraph_cli::site::cli(&args), Some(0));
         return;
     }
-    let (out, root) = ready_fixture("digest-daemon");
+    assert_daemon_digest("digest-daemon");
+}
+
+/// The bound command keeps the launcher transcript root under an existing daemon.
+#[test]
+fn daemon_prompt_digest_uses_the_launchers_custom_transcript_root() {
+    assert_daemon_digest("digest-daemon-custom");
+}
+
+/// Verify the prompt before publication and after a prompt predecessor exit.
+fn assert_daemon_digest(case: &str) {
+    let (out, root) = ready_fixture(case);
     assert!(out.status.success(), "{out:?}");
     let root = root.path();
     let first = fs::read_to_string(root.join("daemon-digest")).unwrap();
@@ -24,19 +35,32 @@ fn daemon_prompt_digest_uses_the_predecessor_without_client_environment() {
         first.contains("Preview") && !first.contains("late order during predecessor shutdown"),
         "{first}"
     );
-    let command = fs::read_to_string(root.join("daemon-command")).unwrap();
-    let after_stop = std::process::Command::new("/bin/sh")
-        .env_clear()
-        .env("HOME", root)
-        .env("PATH", root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_CEILING_DIRECTORIES", root.parent().unwrap())
-        .current_dir(root)
-        .args(["-c", command.trim()])
-        .output()
-        .unwrap();
-    assert!(after_stop.status.success(), "{after_stop:?}");
-    let final_page = String::from_utf8_lossy(&after_stop.stdout);
+    assert_final_digest(root);
+}
+
+/// The same startup command can verify a later exit without losing orders.
+#[test]
+fn daemon_digest_finishes_after_a_delayed_or_manually_closed_predecessor() {
+    for case in ["digest-daemon-delayed", "digest-daemon-interactive"] {
+        let (out, root) = ready_fixture(case);
+        assert!(out.status.success(), "{case}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("successor 33333333"));
+        let root = root.path();
+        for page in ["daemon-digest", "daemon-still-live-digest"] {
+            let preview = fs::read_to_string(root.join(page)).unwrap();
+            assert!(preview.contains("Preview"), "{case}, {page}: {preview}");
+        }
+        if case == "digest-daemon-delayed" {
+            let preview = fs::read_to_string(root.join("daemon-still-mapped-digest")).unwrap();
+            assert!(preview.contains("Preview"), "{case}: {preview}");
+        }
+        assert_final_digest(root);
+    }
+}
+
+/// The final reread includes the orders delivered through the predecessor's shutdown.
+fn assert_final_digest(root: &Path) {
+    let final_page = daemon_digest(root);
     assert!(
         final_page.contains("Predecessor stop verified."),
         "{final_page}"
@@ -45,6 +69,26 @@ fn daemon_prompt_digest_uses_the_predecessor_without_client_environment() {
         final_page.contains("late order during predecessor shutdown"),
         "{final_page}"
     );
+    assert!(
+        final_page.contains("queued for the verified predecessor"),
+        "{final_page}"
+    );
+    assert!(!final_page.contains("Preview"), "{final_page}");
+    let spec = root.join(".local/state/routing/launch/build.json");
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(spec).unwrap()).unwrap();
+    let card = Path::new(record["card"].as_str().unwrap());
+    for name in [
+        "digest.json",
+        "digest.paths",
+        "digest.exit",
+        "digest.stopped",
+    ] {
+        let mode = fs::metadata(card.with_file_name(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
 }
 
 #[test]

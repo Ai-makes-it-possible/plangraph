@@ -77,12 +77,7 @@ pub(super) fn session_id(
         .as_ref()
         .map_or_else(|| background_job_id(stdout), |ack| ack.job);
     let config = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), Into::into);
-    let job = short.map(|id| {
-        config
-            .join("jobs")
-            .join(id.to_ascii_lowercase())
-            .join("state.json")
-    });
+    let job = short.map(|id| job_state::path(&config, id));
     let failed = || job.as_deref().and_then(startup_failure);
     if ready.is_none() {
         if let Some(detail) = failed() {
@@ -119,7 +114,17 @@ pub(super) fn session_id(
             let state = job
                 .as_deref()
                 .and_then(|path| JobState::read(path, diagnostic_floor));
-            let found = find_ready(&rows, ack, before, name, launched_ms, &cwd, state.as_ref())?;
+            let proves_start = |job_id: &str, id: &str| {
+                if short.is_some() {
+                    state
+                        .as_ref()
+                        .is_some_and(|state| state.proves_start(job_id, id, &cwd))
+                } else {
+                    JobState::read(&job_state::path(&config, job_id), diagnostic_floor)
+                        .is_some_and(|state| state.proves_start(job_id, id, &cwd))
+                }
+            };
+            let found = find_ready(&rows, ack, before, name, launched_ms, &cwd, proves_start)?;
             if let Some(detail) = state.as_ref().zip(short).and_then(|(state, short)| {
                 let expected = found
                     .as_ref()
@@ -221,6 +226,7 @@ fn prelaunch(baseline: &BTreeSet<String>, id: &str) -> bool {
     baseline.contains(&id.to_ascii_lowercase())
 }
 
+/// Match one acknowledged or reserved identity with fresh launch evidence.
 fn find_ready(
     rows: &[Value],
     ack: &ReadyAcknowledgement<'_>,
@@ -228,7 +234,7 @@ fn find_ready(
     name: &str,
     launched_ms: u128,
     cwd: &Path,
-    state: Option<&JobState>,
+    proves_start: impl Fn(&str, &str) -> bool,
 ) -> Result<Option<Resolved>, String> {
     let observed_ms = super::storage::epoch_millis();
     let mut matches = rows.iter().filter_map(|row| {
@@ -242,17 +248,6 @@ fn find_ready(
         {
             return None;
         }
-        let fresh = match row.get("startedAt") {
-            Some(start) if !start.is_null() => start
-                .as_f64()
-                .is_some_and(|ms| (launched_ms as f64..=observed_ms as f64).contains(&ms)),
-            _ => state
-                .zip(ack.job)
-                .is_some_and(|(state, job)| state.proves_start(job, id, cwd)),
-        };
-        if !fresh {
-            return None;
-        }
         let matched = if let Some(job) = ack.job {
             job_matches(row, id, job)
         } else if let Some(explicit) = ack.session {
@@ -260,11 +255,23 @@ fn find_ready(
         } else {
             row["name"] == name
         };
+        if !matched {
+            return None;
+        }
         let job = ack.job.or_else(|| {
             named_job(row, id)
                 .filter(|job| job.len() == 8 && job.bytes().all(|byte| byte.is_ascii_hexdigit()))
         });
-        matched.then(|| Resolved::new(id, job))
+        let fresh = match row.get("startedAt") {
+            Some(start) if !start.is_null() => start
+                .as_f64()
+                .is_some_and(|ms| (launched_ms as f64..=observed_ms as f64).contains(&ms)),
+            _ => {
+                (ack.job.is_some() || ack.session.is_some())
+                    && job.is_some_and(|job| proves_start(job, id))
+            }
+        };
+        fresh.then(|| Resolved::new(id, job))
     });
     let Some(found) = matches.next() else {
         return Ok(None);

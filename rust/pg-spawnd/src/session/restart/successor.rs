@@ -22,7 +22,7 @@ use std::{
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
-    /// The successor was started and proven; the ready session was stopped.
+    /// The successor was started and proven; retirement of the ready session was requested.
     Started(String),
     /// Nothing was launched, for this reason (not an error: another launcher acted).
     Skipped(String),
@@ -236,7 +236,7 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
                     Ok(job) => job.unwrap_or_else(|| sid.chars().take(8).collect()),
                     Err(reason) => return fail(host, &role, reason),
                 };
-                let process = outgoing_process(host, &rows, sid, &job);
+                let process = outgoing_process(host, &rows, sid, &job, true);
                 Some((job, process))
             } else {
                 None
@@ -248,9 +248,9 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         return fail(host, &role, reason);
     }
     let frozen = match &ready {
-        Some((_, pair, _)) => match pair.freeze(&ctx.state, &role) {
+        Some((check, pair, _)) => match pair.freeze(&ctx.state, &role) {
             Ok(frozen) => {
-                if let Err(error) = digest::stage(&role, sid, &frozen.0.card) {
+                if let Err(error) = digest::stage(&role, sid, &frozen.0.card, check.config) {
                     return fail(
                         host,
                         &role,
@@ -327,6 +327,11 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
             // The ready session has handed the role over; the watchdog stops it too, but a
             // session that stays live (an interactive one) is reported.
             let stopped = if let (Some((job, process)), Some((pair, _))) = (&retirement, &frozen) {
+                if let Some(process) = process {
+                    if let Err(error) = digest::record_retirement(&pair.card, sid, process) {
+                        host.alert(&format!("ready successor {role}: cannot retain predecessor exit evidence: {error}"));
+                    }
+                }
                 let stopped = retire_ready(host, sid, job, process.as_ref());
                 if stopped {
                     if let Err(error) = digest::record_stop(&pair.card, sid) {

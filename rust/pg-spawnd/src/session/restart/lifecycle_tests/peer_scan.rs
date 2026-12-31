@@ -115,17 +115,30 @@ fn assert_ready_refuses_when_a_peer_changes_during_the_scan(renew: bool) {
 #[test]
 fn ready_rediscovers_a_job_link_changed_during_the_peer_scan() {
     for scan in [1, 2] {
-        assert_link_change_blocks(scan);
+        assert_link_change_blocks(scan, Some(NEW1));
     }
 }
 
-fn assert_link_change_blocks(scan: usize) {
+/// A previously unrelated job can acquire a link after the first peer's final scan.
+#[test]
+fn ready_refuses_new_associations_during_the_final_peer_scan() {
+    for prior in [Some(OLD), None] {
+        assert_link_change_blocks(2, prior);
+    }
+}
+
+/// Rewrite the same job directory during the second peer's scan.
+fn assert_link_change_blocks(scan: usize, prior: Option<&str>) {
     use crate::session::restart::ready::{Check, Guard};
     let dir = tempfile::tempdir().unwrap();
     setup(dir.path());
     let ctx = ctx(dir.path());
     let projects = dir.path().join("projects/work");
-    let job = dir.path().join("jobs/22222222");
+    let job = dir.path().join(if prior == Some(NEW1) {
+        "jobs/22222222"
+    } else {
+        "jobs/aaaaaaaa"
+    });
     fs::create_dir_all(&projects).unwrap();
     fs::create_dir_all(&job).unwrap();
     let quiet = projects.join(format!("{NEW1}.jsonl"));
@@ -138,11 +151,13 @@ fn assert_link_change_blocks(scan: usize) {
     let active = dir.path().join("active.jsonl");
     fs::write(&active, "new activity").unwrap();
     let changed = job.join("state.json");
-    fs::write(
-        &changed,
-        json!({"sessionId":NEW1, "linkScanPath":quiet}).to_string(),
-    )
-    .unwrap();
+    if let Some(prior) = prior {
+        fs::write(
+            &changed,
+            json!({"sessionId":prior, "linkScanPath":quiet}).to_string(),
+        )
+        .unwrap();
+    }
     let rows = vec![
         row(OLD, "routing-0003", None, 3),
         row(NEW1, "routing-0001", None, 1),

@@ -4,11 +4,19 @@ use serde_json::Value;
 use std::{
     collections::BTreeSet,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// An acknowledged job's state as observed after launch admission.
+/// Locate the state of a validated short job ID.
+pub(super) fn path(config: &Path, id: &str) -> PathBuf {
+    config
+        .join("jobs")
+        .join(id.to_ascii_lowercase())
+        .join("state.json")
+}
+
+/// A job's state as observed after launch admission.
 pub(super) struct JobState {
     record: Value,
     new_directory: bool,

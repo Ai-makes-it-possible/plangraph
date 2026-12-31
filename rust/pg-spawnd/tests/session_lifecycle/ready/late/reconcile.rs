@@ -91,6 +91,28 @@ fn ready_accepts_a_null_roster_start_with_fresh_job_evidence() {
     assert_confirmed_successor("identity-job-start-null");
 }
 
+/// A UUID acknowledgement binds the roster job even when its start time is absent.
+#[test]
+fn ready_accepts_an_acknowledged_uuid_with_fresh_roster_job_evidence() {
+    for case in ["identity-uuid-job-fresh", "identity-uuid-job-null"] {
+        let (out, root) = ready_fixture(case);
+        assert!(out.status.success(), "{case}: {out:?}");
+        assert!(root.path().join("stopped").is_file(), "{case}: {out:?}");
+        let saved = root.path().join(".local/state/routing/launch/build.json");
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
+        assert_eq!(record["job_id"], "abcd1234", "{case}: {out:?}");
+    }
+    for case in [
+        "identity-uuid-job-missing",
+        "identity-uuid-job-stale",
+        "identity-uuid-job-other-session",
+        "identity-uuid-job-other-checkout",
+        "identity-uuid-job-unsafe",
+    ] {
+        assert_rejected_successor(case);
+    }
+}
+
 #[test]
 fn ready_supplies_the_verified_digest_pair_before_publishing_the_successor() {
     let (out, root) = ready_fixture("digest-at-spawn");

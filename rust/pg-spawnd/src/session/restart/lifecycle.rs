@@ -394,7 +394,7 @@ pub(super) mod confirmation;
 mod ready_exit;
 #[path = "lifecycle_start.rs"]
 mod start;
-pub(super) use ready_exit::{outgoing_job, outgoing_process, retire_ready};
+pub(super) use ready_exit::{exit_verified, outgoing_job, outgoing_process, retire_ready};
 #[cfg(test)]
 pub(super) use start::launch;
 pub(super) use start::{start_role, Admit};

@@ -8,7 +8,7 @@ use super::{
         confirmation, read_json, row_is_live, worker_is_live, Ctx, Host, ReadyProcess, CONFIRM_S,
     },
     prompt,
-    ready::evidence,
+    ready::{digest, evidence},
     retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
@@ -246,7 +246,10 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
     let host = Machine::new(state.clone(), &home);
     let exe = std::env::current_exe()
         .map_or_else(|_| "pg-spawnd".to_owned(), |p| p.display().to_string());
-    let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
+    let local = match args.first().map(String::as_str) {
+        Some("ready-digest" | "ready-digest-stop") => return digest::command(&host, args),
+        _ => var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname),
+    };
     let ctx = Ctx {
         host: local,
         ready_config: matches!(args, [command, _] if command == "successor")

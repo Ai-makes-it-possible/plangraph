@@ -343,11 +343,12 @@ act so that doing it twice is harmless. The card's time is the earlier of the ti
 the file's time; without a card every message is listed. A message from before the card is listed
 when no turn took it: it did not reach the input of a turn that began an answer afterwards.
 
-For a ready handover, run the digest command in the startup prompt. It names the
-outgoing session and its verified card even when a background daemon starts the
-successor with a different environment. If the digest shows a preview, send a
-brief startup response. Repeat the same command until it confirms that the
-outgoing session stopped. Only then act on carried orders. This second read
+For a ready handover, run the digest command in the startup prompt. It binds
+the outgoing session, its verified card and the launcher's transcript root
+even when the daemon has a different environment. If the digest shows a
+preview, send a brief startup response. Repeat the command until it confirms
+exit. After a delayed or manual exit the digest checks the captured process
+identity, roster and daemon mapping. Act on orders only after the reread
 includes messages that arrived while the outgoing session was still running.
 
 The launch record keeps `predecessor_session_id` and

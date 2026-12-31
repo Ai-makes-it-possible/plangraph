@@ -175,7 +175,7 @@ agents)
     done
     /bin/cat .local/state/routing/launch/ready-*/build.card.md > digest-card-at-spawn || exit 3
   fi
-  if [ "{case}" = digest-daemon ]; then
+  case "{case}" in digest-daemon*)
     for prompt do :; done
     command=$(printf '%s\n' "$prompt" | /bin/sed -n '1s/.*Run `\(.*\)` first.*/\1/p')
     printf '%s\n' "$command" > daemon-command
@@ -183,7 +183,7 @@ agents)
       if [ -f "$record" ] && /bin/grep -Fq '{successor}' "$record"; then : > digest-already-published; fi
     done
     /usr/bin/env -i HOME="$HOME" PATH="$PATH" GIT_OPTIONAL_LOCKS=0 GIT_CEILING_DIRECTORIES="${{HOME%/*}}" /bin/sh -c "$command" > daemon-digest
-  fi
+  ;; esac
   if [ "{case}" = numbered-record-collision ]; then
     while [ "$#" -gt 1 ] && [ "$1" != -n ]; do shift; done
     /bin/mkdir -p .local/state/routing/launch/sessions
@@ -235,12 +235,12 @@ agents)
     requested=$2
     printf '%s\n' "$requested" > requested-name
     printf '%s,"name":"%s","startedAt":%s}}\n' '{started}' "$requested" "$start_ms" > started
-  elif [ "{case}" = identity-job-start-fresh ] || [ "{case}" = identity-job-start-missing ] || [ "{case}" = identity-job-start-stale ]; then
-    printf '%s}}\n' '{started}' > started
-  elif [ "{case}" = identity-job-start-null ]; then
-    printf '%s,"startedAt":null}}\n' '{started}' > started
   else
-    printf '%s,"startedAt":%s}}\n' '{started}' "$start_ms" > started
+    case "{case}" in
+    identity-uuid-job-null|identity-job-start-null) printf '%s,"startedAt":null}}\n' '{started}' > started ;;
+    identity-job-start-*|identity-uuid-job-*) printf '%s}}\n' '{started}' > started ;;
+    *) printf '%s,"startedAt":%s}}\n' '{started}' "$start_ms" > started ;;
+    esac
   fi
   stamp=$(/bin/date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
   turn=$(printf '{{"type":"assistant","sessionId":"%s","timestamp":"%s","message":{{"content":"answer"}}}}' '{successor}' "$stamp")
@@ -258,6 +258,19 @@ agents)
   identity-mixed-job) printf 'backgrounded 33333333\nSession ID: %s\n' '44444444-4444-4444-4444-444444444444' ;;
   identity-wrong-job) printf '%s\n' 'backgrounded 99999999' ;;
   identity-distinct-job|numbered-record-collision|two-handoffs) printf '%s\n' 'backgrounded abcd1234' ;;
+  identity-uuid-job-*)
+    case "{case}" in
+    identity-uuid-job-missing) ;;
+    *)
+      /bin/mkdir -p .claude/jobs/abcd1234
+      sid='{next}' checkout="$PWD"
+      if [ "{case}" = identity-uuid-job-other-session ]; then sid=44444444-4444-4444-4444-444444444444; fi
+      if [ "{case}" = identity-uuid-job-other-checkout ]; then checkout="$PWD/other"; fi
+      printf '{{"state":"working","sessionId":"%s","jobId":"abcd1234","cwd":"%s"}}\n' "$sid" "$checkout" > .claude/jobs/abcd1234/state.json
+      if [ "{case}" = identity-uuid-job-stale ]; then /bin/touch -t 200001010000 .claude/jobs/abcd1234/state.json; fi
+      ;;
+    esac
+    printf 'Session ID: %s\n' '{next}' ;;
   linked-confirmation)
     /bin/mkdir -p .claude/jobs/33333333
     /bin/cat linked-job.json > .claude/jobs/33333333/state.json
@@ -290,16 +303,18 @@ agents)
   *) printf '%s\n' '{successor}' ;;
   esac ;;
 stop)
-  if [ "{case}" = digest-daemon ]; then
-    IFS= read -r worker < daemon-worker
+  case "{case}" in digest-daemon*)
     /bin/cat daemon-late-order >> '{projects}/11111111-1111-1111-1111-111111111111.jsonl'
+    if [ "{case}" = digest-daemon-interactive ]; then exit 4; fi
+    if [ "{case}" = digest-daemon-delayed ]; then printf '%s\n' "$2" >> stopped; exit 0; fi
+    IFS= read -r worker < daemon-worker
     kill "$worker" || exit 4
     for poll in 1 2 3 4 5 6 7 8 9 10; do
       if [ -f daemon-worker-exited ]; then break; fi
       /bin/sleep .05
     done
-    printf '{{"workers":{{}}}}\n' > .claude/daemon/roster.json
-  fi
+    printf '{{"workers":{{}}}}\n' > '{projects}/../../daemon/roster.json'
+  ;; esac
   if [ -f real-turn ]; then : > stopped-after-real; fi
   printf '%s\n' "$2" >> stopped ;;
 esac

@@ -1,1 +1,2 @@
 - Direct ready handovers can start a local successor beside a verified older idle session. The launcher protects recorded owners, checks peers before every start and requires a new successor ID before promoting the launch record.
+- Recheck delayed predecessor exits and carry the transcript root into the startup digest.

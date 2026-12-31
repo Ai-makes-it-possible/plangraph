@@ -1,5 +1,7 @@
 #[path = "fixture/claude.rs"]
 mod claude;
+#[path = "fixture/digest.rs"]
+pub(super) mod digest;
 #[path = "fixture/repair.rs"]
 mod repair;
 
@@ -15,7 +17,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     let exe = std::path::Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
     let root = tempfile::tempdir_in(exe.parent().unwrap()).unwrap();
     let p = |name: &str| root.path().join(name);
-    let projects = ".claude/projects/work";
+    let projects = digest::digest_projects(case);
     let launch = ".local/state/routing/launch";
     let guard = ".local/state/autoos/ctx-guard";
     for dir in ["ops", launch, guard, projects, "proc"] {
@@ -195,7 +197,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         _ => ("build-0001", "idle", "build-0001"),
     };
     let mut outgoing = row(ready, "build-0002", "idle");
-    repair::digest_worker(case, root.path(), &mut outgoing, ready);
+    let digest_worker = digest::digest_worker(case, root.path(), &mut outgoing, ready);
     let mut old = row(peer, name, status);
     let stranded_worker = repair::closing_worker(case, root.path(), peer, &mut old);
     repair::set_previous_process(case, root.path(), &mut old);
@@ -377,15 +379,8 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     write_executable(p("plangraph"), format!("#!/bin/sh\n{inbox}\n"));
     repair::prepare_review_case(case, root.path(), next, ready);
     fs::hard_link(exe, p("pg-spawnd")).unwrap();
-    let mut command = repair::command(root.path(), case == "permissive-umask");
-    command.args(["session-lifecycle", "successor", "marker.json"]);
-    if case.starts_with("identity-") && case != "identity-late-listed" {
-        command.env("FLEET_RESOLVE_BUDGET", "0.5");
-    }
-    if case == "reserved-launch-name" {
-        command.env("FLEET_SESSION_SEQ", "1");
-    }
-    let out = command.output().unwrap();
+    let mut command = repair::ready_command(root.path(), case);
+    let out = digest::run_ready(&mut command, case, root.path(), digest_worker);
     if let Some(mut worker) = stranded_worker {
         let _ = worker.kill();
         worker.wait().unwrap();

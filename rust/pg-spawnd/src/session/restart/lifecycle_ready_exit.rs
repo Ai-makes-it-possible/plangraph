@@ -66,32 +66,17 @@ pub(super) fn verify_stopped(host: &dyn Host, id: &str, job: &str) -> bool {
     let Ok(rows) = host.roster() else {
         return false;
     };
-    outgoing_process(host, &rows, id, job)
+    outgoing_process(host, &rows, id, job, false)
         .is_some_and(|process| retire_ready(host, id, job, Some(&process)))
 }
 
 fn wait_for_exit(host: &dyn Host, id: &str, process: &ReadyProcess) -> bool {
     let deadline = host.now() + super::STOP_WAIT_S;
     loop {
-        let (Ok(rows), Ok(jobs), Ok(running)) = (
-            host.roster(),
-            host.ready_jobs(&json!({"sessionId": id})),
-            process.still_running(),
-        ) else {
-            return false;
-        };
-        if !session_rows(&rows) {
-            return false;
-        }
-        let mut live = false;
-        for row in rows.iter().filter(|row| session_id(row) == id) {
-            match host.ready_process(row) {
-                Ok(found) => live |= found.is_some(),
-                Err(_) => return false,
-            }
-        }
-        if !live && !running && jobs.is_empty() {
-            return true;
+        match exit_verified(host, id, process) {
+            Ok(true) => return true,
+            Err(_) => return false,
+            Ok(false) => {}
         }
         if host.now() >= deadline {
             return false;
@@ -99,29 +84,56 @@ fn wait_for_exit(host: &dyn Host, id: &str, process: &ReadyProcess) -> bool {
         host.wait(1.0);
     }
 }
+
+/// Verify exit from the captured process and fresh session and daemon evidence.
+pub(in crate::session::restart) fn exit_verified(
+    host: &dyn Host,
+    id: &str,
+    process: &ReadyProcess,
+) -> std::io::Result<bool> {
+    if process.still_running()? {
+        return Ok(false);
+    }
+    let rows = host.roster()?;
+    if !session_rows(&rows) {
+        return Err(std::io::Error::other(
+            "agents roster lacks liveness evidence",
+        ));
+    }
+    for row in rows.iter().filter(|row| session_id(row) == id) {
+        if host.ready_process(row)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(host.ready_jobs(&json!({"sessionId": id}))?.is_empty())
+}
 /// Capture the bound worker under the role lock before any new launch.
 pub(in crate::session::restart) fn outgoing_process(
     host: &dyn Host,
     rows: &[Value],
     id: &str,
     job: &str,
+    allow_interactive: bool,
 ) -> Option<ReadyProcess> {
     if !session_rows(rows) {
         return None;
     }
     let mut matching = rows.iter().filter(|row| session_id(row) == id);
     let row = matching.next().filter(|_| matching.next().is_none())?;
-    job_process(host, row, job)
-}
-
-fn job_process(host: &dyn Host, row: &Value, job: &str) -> Option<ReadyProcess> {
-    if !host.ready_jobs(row).is_ok_and(|jobs| jobs == [job]) {
+    let jobs = host.ready_jobs(row).ok()?;
+    let interactive = allow_interactive
+        && jobs.is_empty()
+        && row["kind"] != "background"
+        && row["status"]
+            .as_str()
+            .is_some_and(|status| !status.is_empty());
+    if !interactive && jobs != [job] {
         return None;
     }
     host.ready_process(row)
         .ok()
         .flatten()
-        .filter(|process| matches!(process, ReadyProcess::Verified { .. }))
+        .filter(|process| matches!(process, ReadyProcess::Verified { pid, .. } if !interactive || row["pid"] == *pid))
 }
 
 /// Ask the recorded job to stop. A final digest requires a verified exit.
