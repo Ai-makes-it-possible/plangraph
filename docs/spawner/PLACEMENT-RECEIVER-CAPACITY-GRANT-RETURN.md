@@ -9,3 +9,5 @@ The detached adapter uses the existing writer-place reply. An ordinary CPU refus
 The receiver scrubs credential assignments in startup refusal paths and diagnostics before writing the lifecycle journal and `record.json`. Ordinary paths remain readable. The private request keeps its original launch values for replay checks.
 
 These diagnostics carry no new Keeper grant-return authority. A filesystem failure before the adapter saves the private request occurs before the Rust receiver starts.
+
+Before the receiver reserves drives, a Linux native writer binds its run to the scope of its launch parent, and the claim login names the run, so a returned grant belongs to exactly one run.
