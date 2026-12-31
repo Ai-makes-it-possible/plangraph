@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(in crate::keeper_policy::refresh_preview) mod closing;
 pub(super) mod watch;
 
 const RELEASE_SECONDS: f64 = 14.;

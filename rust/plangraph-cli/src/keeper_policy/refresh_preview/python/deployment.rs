@@ -6,7 +6,10 @@ use super::{
     scheduled_close::{self, Rules},
     Object, Python, Raw, Result,
 };
-use crate::keeper_policy::refresh_preview::deployment::{Classification, HostScope};
+use crate::keeper_policy::refresh_preview::{
+    deployment::{Classification, HostScope},
+    release::closing::{self, Verdict},
+};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -221,6 +224,9 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
                 fields.remove("retry");
             }
             put(py, row, "deployment", &py.json(&deployment)?)?;
+            if let Verdict::Close(proof) = closing::current(&py.decode(&get(py, &item, "key")?)?) {
+                put(py, row, "install_proof", &py.json(&proof)?)?;
+            }
             put(py, row, "pinned_main", &pin)?;
             scheduled_close::closed(py, &selected, &item)?;
         }

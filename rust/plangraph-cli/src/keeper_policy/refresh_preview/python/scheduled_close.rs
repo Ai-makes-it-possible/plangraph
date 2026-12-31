@@ -4,7 +4,10 @@ use super::{
     named_close::POLICY,
     Object, Python, Result,
 };
-use crate::host_sync::release::hold_entry_exists;
+use crate::{
+    host_sync::release::hold_entry_exists,
+    keeper_policy::refresh_preview::release::closing::{self, Verdict},
+};
 use std::path::Path;
 
 const CLOSED: &str = "_native_scheduled_closed";
@@ -82,6 +85,10 @@ pub(super) fn rules<'py>(
             let reason = format!("open_dependency: waits for {dependency}, which is not done");
             return Ok(Rules::Refuse("evidence_unverified", reason));
         }
+        // An item of a watched landing closes on the proof of its watch, never on the merge alone.
+        if let Verdict::Wait(reason) = closing::current(&py.decode(&get(py, item, "key")?)?) {
+            return Ok(Rules::Refuse("evidence_unverified", reason));
+        }
         // Without the duty tables the ordinary gates stay: a close would lose its duty.
         return Ok(if matches!(installed(py, store), Ok(true)) {
             Rules::MergeOnly
@@ -140,4 +147,61 @@ pub(super) fn closed<'py>(
             .method("add", &[&get(py, item, "key")?])?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keeper_policy::refresh_preview::{
+        daemon::test_support::interpreter_for,
+        release::closing::{
+            tests::{index, receipt},
+            FIXTURE,
+        },
+    };
+    use serde_json::json;
+
+    /// The scheduled pass reads the watch: pending waits, installed and unwatched items close.
+    #[test]
+    fn scheduled_rules_follow_the_install_watch() {
+        let Some(py) = interpreter_for(module_path!(), "scheduled_rules_follow_the_install_watch")
+        else {
+            return;
+        };
+        let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+        let conn = mock.call(&[], &[]).unwrap();
+        conn.attr("execute")
+            .unwrap()
+            .attr("return_value")
+            .unwrap()
+            .attr("fetchone")
+            .unwrap()
+            .set("return_value", &py.json(&json!(["true"])).unwrap())
+            .unwrap();
+        let store = py
+            .module("types")
+            .unwrap()
+            .method("SimpleNamespace", &[])
+            .unwrap();
+        store.set("conn", &conn).unwrap();
+        let selected = py
+            .arguments(&[&py.module("builtins").unwrap().method("set", &[]).unwrap()])
+            .unwrap();
+        FIXTURE.with(|rows| {
+            *rows.borrow_mut() = Some(index(&[
+                receipt("run-a", "plangraph:PENDING", "pending", 0, false),
+                receipt("run-b", "plangraph:DONE", "installed", 0, true),
+            ]))
+        });
+        let choose = |key: &str| {
+            let item = py.json(&json!({"key": key})).unwrap();
+            rules(&py, &store, &selected, &item).unwrap()
+        };
+        assert!(matches!(
+            choose("plangraph:PENDING"),
+            Rules::Refuse("evidence_unverified", reason) if reason.starts_with("install_watch:")
+        ));
+        assert!(matches!(choose("plangraph:DONE"), Rules::MergeOnly));
+        assert!(matches!(choose("plangraph:PLAIN"), Rules::MergeOnly));
+    }
 }
