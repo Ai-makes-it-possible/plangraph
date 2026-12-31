@@ -670,9 +670,9 @@ that have sat idle alongside ready work for 15 minutes. Idle spans under
 different names for one host are joined through any intervening spans. Ticks
 consumed while the registry is unreadable interrupt idle coverage.
 
-Owned fast checks wait up to 900 seconds for a warm slot by default. Set
-`PG_FAST_CHECK_SLOT_WAIT_S` to 0 through 7200 whole seconds. Interactive checks
-without a wait setting can use a temporary target when warm slots are busy.
+Owned fast checks can reuse a live writer slot held by their supervisor. Other owned
+checks wait up to 900 seconds by default (`PG_FAST_CHECK_SLOT_WAIT_S`, 0 to 7200 whole seconds).
+Interactive checks without a wait setting can use a temporary target when warm slots are busy.
 The shared Cargo pool uses CPU, memory and disk capacity. Admission records
 name the lock, holder PID and run. Final records include milliseconds waited.
 Dispatch applies each host's memory floor and load threshold, ranks eligible

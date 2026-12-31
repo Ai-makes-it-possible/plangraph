@@ -197,6 +197,11 @@ XML and reports Task Scheduler diagnostics when registration fails.
 
 ## Compaction window of a launched Claude session
 
+Writer sessions take an exclusive Cargo pool target for the session's checkout.
+The session supervisor holds the lease until the lifecycle record releases
+ownership. A ready successor leases a separate slot while the predecessor
+holds its slot. The checkout's next launch can reuse the most recent slot.
+
 `pg-spawnd session` sets both compaction variables. A role in the host policy's `worker_roles`
 compacts at the handoff cap of its admitted caps and goes on in the same session: the settings file
 is `<state>/launch-settings/worker-<handoff>-<hard>.json` (`role-<role>.json` with a collector), and

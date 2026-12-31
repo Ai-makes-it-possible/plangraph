@@ -9,13 +9,11 @@ pub(super) fn configure_build(
     pin: &Placement,
     target: &Path,
 ) -> Result<(), String> {
-    command
-        .env(
-            PIN_ENV,
-            serde_json::to_string(pin).map_err(|error| error.to_string())?,
-        )
-        .env("CARGO_TARGET_DIR", target)
-        .env("CARGO_BUILD_BUILD_DIR", target);
+    command.env(
+        PIN_ENV,
+        serde_json::to_string(pin).map_err(|error| error.to_string())?,
+    );
+    cargo_pool::configure_writer_slot(command, target);
     Ok(())
 }
 
@@ -456,6 +454,9 @@ mod tests {
                 .get_envs()
                 .any(|(key, value)| key == name && value == Some(a.as_os_str())));
         }
+        assert!(checks
+            .get_envs()
+            .any(|(key, value)| key == cargo_pool::WRITER_SLOT_ENV && value.is_some()));
         assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_none());
         drop(first);
         assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_some());

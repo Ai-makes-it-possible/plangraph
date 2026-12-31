@@ -287,6 +287,11 @@ fn writer_and_fast_checks_use_admitted_build_target() {
                 Some(&Some(own.as_os_str()))
             );
         }
+        assert!(vars
+            .get(std::ffi::OsStr::new(
+                pg_worker_core::cargo_pool::WRITER_SLOT_ENV
+            ))
+            .is_some_and(|value| value.is_some()));
         for key in [BUILD_MOUNTS, PIN_ENV] {
             assert!(!vars.contains_key(std::ffi::OsStr::new(key)));
         }

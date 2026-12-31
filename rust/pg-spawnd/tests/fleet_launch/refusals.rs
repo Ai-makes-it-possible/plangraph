@@ -346,3 +346,96 @@ pub fn check_cargo_target_reaches_the_child(launcher: &Launcher) {
             .unwrap()
     );
 }
+
+/// Ready starts the replacement before stopping the old session. Normal resume reuses its slot.
+pub fn check_writer_cargo_target_reuse(launcher: &Launcher) {
+    let s = Sandbox::new(launcher);
+    let git = pg_worker_core::git_test_support::command(&s.path("work"))
+        .args(["init", "-q"])
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+    let primary = s.path("data-drive/cargo-target");
+    let handoff = s.path("handoff.md");
+    fs::write(&handoff, "# Fixture handoff\n").unwrap();
+    fs::write(
+        handoff.with_extension("card.md"),
+        "# writer card · writer-0001 · 2026-11-22T05:00Z\n",
+    )
+    .unwrap();
+    let launch = |respawn: bool, requested: &std::path::Path| {
+        let mut command = if respawn {
+            let mut command = s.command();
+            command
+                .arg("writer")
+                .arg(s.path("work"))
+                .args(["sonnet", "high"])
+                .arg(s.path("prompt"))
+                .args(["--respawn", "--handoff"])
+                .arg(&handoff)
+                .env("FLEET_DEFER_RECORD", "1");
+            command
+        } else {
+            s.launch("writer")
+        };
+        command
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &primary)
+            .env("CARGO_TARGET_DIR", requested);
+        let out = command.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
+        s.json("child.json")["cargo_target"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = launch(false, &primary);
+    let predecessor = s.json("state/launch/writer.json");
+    let target = std::path::Path::new(&first);
+    assert_eq!(
+        target.parent(),
+        Some(primary.with_file_name("cargo-target-pool").as_path())
+    );
+    let try_lease = |path| pg_worker_core::cargo_cache::try_exclusive_lease(path).unwrap();
+    assert!(try_lease(target).is_none(), "predecessor owns the slot");
+    let next_session = "23456789-2345-2345-2345-23456789abcd";
+    fs::write(s.path("child.stdout"), format!("{next_session}\n")).unwrap();
+    let successor = launch(true, target);
+    let successor = std::path::Path::new(&successor);
+    let pending = s.json("state/launch/writer.pending.json");
+    assert_eq!(pending["session_id"], next_session);
+    assert_ne!(predecessor["run_id"], pending["run_id"]);
+    assert_ne!(target, successor);
+    assert!(
+        try_lease(target).is_none(),
+        "predecessor still owns its slot"
+    );
+    assert!(try_lease(successor).is_none(), "successor owns its slot");
+    let marker = successor.join("warm");
+    fs::write(&marker, b"fixture").unwrap();
+    let finish = |launch: &serde_json::Value, target| {
+        let run = launch["run_id"].as_str().unwrap();
+        let path = s.path(&format!("xdg/plangraph/runs/{run}/record.json"));
+        let mut row: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(row["repo"], json!(s.path("work").canonicalize().unwrap()));
+        row["status"] = json!("completed");
+        pg_worker_core::run::record_io::atomic_write_private(
+            &path,
+            &serde_json::to_vec(&row).unwrap(),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while try_lease(target).is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "session did not release target"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    };
+    finish(&predecessor, target);
+    assert!(try_lease(successor).is_none(), "successor keeps its lease");
+    finish(&pending, successor);
+    assert_eq!(std::path::Path::new(&launch(false, &primary)), successor);
+    assert!(marker.exists());
+    finish(&s.json("state/launch/writer.json"), successor);
+}

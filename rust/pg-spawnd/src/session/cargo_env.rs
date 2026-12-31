@@ -4,10 +4,59 @@ use std::{
     path::Path,
 };
 
+use pg_worker_core::cargo_run_target::WriterSlot;
 #[cfg(target_os = "linux")]
 use pg_worker_core::{cargo_build_target::Placement, cargo_cache};
 
 type CargoEnv = Vec<(&'static str, OsString)>;
+
+/// Only repository sessions own a writer build slot.
+pub(super) fn writer_checkout(cwd: &Path) -> bool {
+    cwd.canonicalize().is_ok_and(|cwd| {
+        cwd.ancestors()
+            .any(|path| path.join(".git").is_file() || path.join(".git/HEAD").is_file())
+    })
+}
+
+pub(super) fn writer_slot(cwd: &Path, predecessor: Option<&str>) -> Result<WriterSlot, String> {
+    let state = super::external_run::spawner_state().map_err(|error| error.to_string())?;
+    WriterSlot::acquire_session(
+        cwd,
+        &state,
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        predecessor,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// The background launcher returns as soon as the session exists. Its supervisor keeps the
+/// open lock until the lifecycle record releases ownership.
+pub(super) fn supervise(slot: &mut WriterSlot, run: &str) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .args(["session", "--hold-cargo-lease", run])
+        .process_group(0)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    slot.hand_off(&mut command, run)
+}
+
+/// Hold the writer lease in the detached session supervisor.
+pub(super) fn hold(args: &[String]) -> std::io::Result<i32> {
+    let [run, target] = args else {
+        return Err(std::io::Error::other(
+            "invalid session Cargo lease arguments",
+        ));
+    };
+    WriterSlot::hold(
+        &super::external_run::spawner_state()?,
+        run,
+        Path::new(target),
+    )?;
+    Ok(0)
+}
 
 #[cfg(target_os = "linux")]
 pub(super) fn lease(
