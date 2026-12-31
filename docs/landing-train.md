@@ -39,6 +39,11 @@ token and deadline for [settings proposals](settings-page.md#edit-a-setting), in
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
   A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
   A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
+  Main admission uses the [CI Watch inactivity rule](ci-watch.md#main-freeze-handler-and-batch-failures)
+  to decide when an unfinished attempt stalls.
+  A rerun that is still making progress keeps an otherwise green tip pending.
+  The same applies to the first scheduled baseline once its elapsed time
+  reaches the inactivity interval, including on a fast-forwarded tip.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a

@@ -1,3 +1,4 @@
+# Ownership fields follow checks.toml.
 [[check]]
 id = "timer.failed"
 signal = "systemd Result, ExecMainStatus and ActiveState"
