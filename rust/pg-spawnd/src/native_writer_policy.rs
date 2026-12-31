@@ -323,6 +323,9 @@ pub(crate) fn execute(
     writeln!(out, "{}", decision(&request, action)?).map_err(|e| e.to_string())
 }
 
+#[cfg(all(test, unix))]
+mod capacity_proof_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

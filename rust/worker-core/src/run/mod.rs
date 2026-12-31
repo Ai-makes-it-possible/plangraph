@@ -47,6 +47,7 @@ mod supervisor_tests;
 pub mod tail;
 #[cfg(all(test, unix))]
 pub(crate) mod testutil;
+pub mod writer_history;
 
 #[cfg(test)]
 mod capture_tests;

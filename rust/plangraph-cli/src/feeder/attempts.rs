@@ -1,5 +1,6 @@
 //! The Keeper's ended attempts for feeder admission, and whether this login sees all of them.
 use super::{deadline::DEADLINE, same_host, selection::family, Policy, Transport};
+use pg_worker_core::run::writer_history::{EndedWriterAttempt, WRITER_HISTORY_WINDOW_SECONDS};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -94,21 +95,12 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
         return unavailable("keeper attempts response must be an array".into());
     };
     let stamp = |value: &Value| chrono::DateTime::parse_from_rfc3339(value.as_str()?).ok();
+    let recent_from = now.saturating_sub(WRITER_HISTORY_WINDOW_SECONDS);
     let mut recent: Vec<_> = rows
         .iter()
-        .filter_map(|row| {
-            if row["role"] != "implement" {
-                return None;
-            }
-            let attempt_host = row["host"].as_str()?;
-            let started = stamp(&row["started_at"])?;
-            let ended = stamp(&row["ended_at"])?;
-            let class = row["exit_class"]
-                .as_str()
-                .filter(|class| !class.is_empty())?;
-            (started <= ended && (now.saturating_sub(86_400)..=now).contains(&ended.timestamp()))
-                .then_some((ended, started, class, attempt_host, row["item"].as_str()))
-        })
+        .filter_map(EndedWriterAttempt::parse)
+        .filter(|row| (recent_from..=now).contains(&row.ended.timestamp()))
+        .map(|row| (row.ended, row.started, row.class, row.host, row.item))
         .collect();
     recent.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
     let local = recent.iter().filter(|row| same_host(row.3, host, policy));
