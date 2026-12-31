@@ -92,6 +92,9 @@ same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
 The controller reads compact votes with a roster digest and original votes with
 an explicit roster. The 4 KiB compact wire limit excludes imported provenance.
+A chain receipt can also be read from any run folder root, such as the mirror of
+another computer, with the same run id and chain path checks as the local folder; the
+land queue reads the compact vote this way.
 
 Keeper checks origin-owned runs in the configured repository during apply.
 Under the chain lock, `chain/install.json` checks the full selected local queue
