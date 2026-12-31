@@ -8,7 +8,7 @@ fn observe(record: Option<Value>, now: i64) -> Observation {
     let check = config.check.iter().find(|row| row.id == ID).unwrap();
     let mut probe = FakeProbe::default();
     if let Some(record) = record {
-        probe.file("/state/disk-build-pressure.json", 3, 0, &record.to_string());
+        probe.file("/state/disk-build-pressure.json", 3, 0, record.to_string());
     }
     let env = [("PLANGRAPH_SPAWN_STATE".to_owned(), "/state".to_owned())].into();
     let roles = BTreeSet::new();
