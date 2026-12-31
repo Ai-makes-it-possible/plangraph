@@ -295,7 +295,7 @@ impl<'a> CheckRunner<'a> {
         }
     }
 
-    /// Borrow protected policy which already holds its own preparation lease.
+    /// Borrow protected policy a preparation staged; the preparation ended its build lease.
     fn prepared(checkout: &'a Path, binary: &'a Path) -> Self {
         Self {
             prepared: Some(binary),

@@ -91,13 +91,13 @@ struct Record {
     digest: String,
 }
 
-/// Keep the protected checkout, staged policy, record and lease alive until publication ends.
+/// Keep the protected checkout, staged policy and record alive until publication ends. The build
+/// lease ends once the policy is staged.
 pub struct Preparation {
     record: PathBuf,
     _policy: tempfile::TempPath,
     ci_cli: Option<tempfile::TempPath>,
     _checkout: Disposable,
-    _lease: Lease,
 }
 
 impl Preparation {
@@ -180,12 +180,16 @@ fn prepare_with(
         ),
         None => None,
     };
+    let digest = digest(&executable)?;
+    // Both staged programs are private copies and nothing after them reads the target: the
+    // legacy hook starts builds that need the exclusive lease of the same target.
+    drop(lease);
     let record = Record {
         repository: git_identity(repository)?,
         checkout: root.to_owned(),
         base: base.to_owned(),
         executable: executable.to_path_buf(),
-        digest: digest(&executable)?,
+        digest,
     };
     let record_path = root.join(".git/writer-policy.json");
     record_io::atomic_write_private(
@@ -198,7 +202,6 @@ fn prepare_with(
         _policy: executable,
         ci_cli,
         _checkout: checkout,
-        _lease: lease,
     })
 }
 
