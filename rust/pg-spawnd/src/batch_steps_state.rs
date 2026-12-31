@@ -206,6 +206,7 @@ impl Files {
         }
         let binding_path = run_dir.join(INPUTS);
         let intent_path = run_dir.join(INTENT);
+        let vote_pending = run_dir.join("reviews/vote-pending.json");
         let binding = Binding {
             files: self,
             batch_key: args.batch_key.clone(),
@@ -271,7 +272,8 @@ impl Files {
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
                 if let Some(intent) = intent {
-                    settle_intent(&sink.intent_path, &intent, runner.steps())?;
+                    let kept = fs::read(&vote_pending).is_ok_and(|bytes| kept_review(&bytes));
+                    settle_intent(&sink.intent_path, &intent, runner.steps(), kept)?;
                 }
                 runner
             }
@@ -307,6 +309,16 @@ fn verify_worktree(steps: &BatchSteps, expected: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A kept review holds an evaluated result with a head; a null, torn or still-running one does not.
+fn kept_review(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|saved| {
+        saved["run"]["head"]
+            .as_str()
+            .is_some_and(|head| !head.is_empty())
+            && saved["run"]["status"] != "review_running"
+    })
+}
+
 #[derive(Serialize, Deserialize)]
 struct Intent {
     step: String,
@@ -322,7 +334,16 @@ fn remove_intent(path: &Path) -> Result<(), String> {
     fs::remove_file(path).map_err(|error| format!("clear step intent {}: {error}", path.display()))
 }
 
-fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
+/// A review intent with a kept evaluated result resumes: publication continues without a new seat.
+fn settle_intent(
+    path: &Path,
+    intent: &Intent,
+    steps: &BatchSteps,
+    kept_review: bool,
+) -> Result<(), String> {
+    if kept_review && intent.step == "review" {
+        return remove_intent(path);
+    }
     // The intent is for the last published row, since a later attempt cannot begin before cleanup.
     if steps.rows.last().is_some_and(|row| {
         needs_intent(&intent.step)
@@ -443,5 +464,17 @@ mod tests {
             assert!(error.contains("reserved"), "{name}: {error}");
         }
         assert!(Files::open(&args(root, &run, "steps.json")).is_ok());
+    }
+
+    #[test]
+    fn only_an_evaluated_saved_review_resumes_without_a_new_seat() {
+        let head = "1".repeat(40);
+        let done = serde_json::json!({"basis":{},"run":{"head":head,"status":"completed"}});
+        assert!(kept_review(done.to_string().as_bytes()));
+        let running = serde_json::json!({"basis":{},"run":{"head":head,"status":"review_running"}});
+        assert!(!kept_review(running.to_string().as_bytes()));
+        assert!(!kept_review(b"null"));
+        assert!(!kept_review(b"{\"run\":"));
+        assert!(!kept_review(b""));
     }
 }

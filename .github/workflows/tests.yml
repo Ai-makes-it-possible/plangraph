@@ -1482,10 +1482,11 @@ jobs:
       - name: Set up Rust archive namespace
         run: *rust-archive-namespace-script
       - name: Build PostgreSQL fixture test archive
-        timeout-minutes: 18
+        # A pool run starts with an empty target, CARGO_HOME and compiler cache, so the build is cold; it matches the hosted twin's limit.
+        timeout-minutes: 30
         uses: ./.github/actions/bounded-step
         with:
-          seconds: 1065
+          seconds: 1785
           command: |
             read -ra targets <<< "$FIXTURE_TARGETS"
             "$RUST_ARCHIVE_NAMESPACE" cargo build --locked -p pg-jail
