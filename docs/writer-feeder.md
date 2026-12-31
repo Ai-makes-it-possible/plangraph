@@ -39,6 +39,7 @@ to adopt a unique admission that names the status file reserved for that attempt
 empty, unavailable or ambiguous, the result is unknown and the claims are kept; see
 [one decision](#one-decision-and-what-is-read-before-each-start). A later refusal preserves the
 successful decision and its earlier launches.
+The [Pick receipt fixture](spawner/PICK-RECEIPT-A2.md) shows how a sealed roster binds to the revisions granted at admission.
 Set `PLANGRAPH_PYTHON` to choose the adapter interpreter. The default is `python3`.
 There is no LLM in scheduling. Claims never update priority.
 
@@ -75,15 +76,21 @@ A tick without a selection withdraws the waiting pick and exposes its
 `trial_reason` on the tick and on readback.
 
 The shared booking validator binds a sealed singleton card to its exact run
-and report path and requires one matching start journal entry. The validator
-is preparatory work for hand-start dispatch.
+and report path and requires one matching start journal entry; a later
+withdrawn row for the same report path takes that start back. A pick past its validity
+authorizes no start, at registration as at the start command. The card and
+brief handed to the spawner name the attempt's own report path. A pick is sealed for the whole roster of a proposal: every member is pinned with its
+own epoch, revision and definition, and the booking, the start journal, the budget and the
+claim checks cover all of them. A lone item carries the reason
+`no-related-ready-item`; one member that cannot be pinned holds the whole proposal.
 
 The feeder takes its own lock before the native explicit-batch lock and drops
 the batch lock before spawning. Registration reauthorizes under that batch
 lock before recording native entry. An armed attempt can be replaced under
 the lock when there is no dispatch or claim evidence, and its original
 booking is archived. Native entry with uncertain evidence holds the attempt.
-Replay of a running owner requires the supervisor handoff acknowledgement.
+Replay of a running owner requires the supervisor handoff acknowledgement;
+that check (`released_owner`) is prepared and not wired into a caller yet.
 
 ## Activity boundaries
 

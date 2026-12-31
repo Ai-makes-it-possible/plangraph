@@ -1,0 +1,32 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ONE-PIPELINE-H1-WHOLE-ROSTER-PICK": {
+      "outcome": "The feeder seals one pick for the whole related roster of a proposal and starts, books and budgets it as one batch.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/batch_admission.rs",
+        "rust/plangraph-cli/src/feeder/launch_text.rs",
+        "rust/plangraph-cli/tests/feeder_dry_decision/picks.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/picks.rs",
+        "rust/plangraph-cli/src/feeder/picks/checks.rs",
+        "rust/plangraph-cli/src/feeder/runtime/pick_command.rs",
+        "rust/plangraph-cli/src/feeder/runtime/pick_command/given.rs",
+        "rust/plangraph-cli/src/feeder/runtime/reads.rs",
+        "rust/plangraph-cli/src/feeder/backoff/pick.rs",
+        "rust/worker-core/src/run/chain_record_pick/booking.rs",
+        "rust/worker-core/src/run/chain_record_pick/booking/dispatch.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "keeper-write-path",
+        "start-budget"
+      ],
+      "estimate_tokens": 120000
+    }
+  }
+}

@@ -102,20 +102,8 @@ fn trial_stores_and_shows_the_pinned_pick() {
         "--once --dry-run --record-shadow --live-facts"
     );
     let feeder = trial_feeder();
-    for file in ["ready.json", "snapshot.json"] {
-        let mut inventory: Value =
-            serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
-        inventory["items"].as_array_mut().unwrap().push(json!({
-            "key":"plangraph:AAA-2","state":"open","priority":10,"review_tier":"high"
-        }));
-        feeder.write(file, inventory.to_string());
-    }
     let tick = response(&mut trial(&feeder));
     assert_eq!(tick["decision"], "would_spawn", "{tick}");
-    assert_eq!(
-        tick["would_start"][0]["item_keys"],
-        json!(["plangraph:AAA-1", "plangraph:AAA-2"])
-    );
     assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
     let stored: Value =
         serde_json::from_slice(&fs::read(feeder.at(STATE).join("waiting-pick")).unwrap()).unwrap();
@@ -136,8 +124,9 @@ fn trial_stores_and_shows_the_pinned_pick() {
     let card = &pick["card"];
     assert_eq!(card["run_kind"], "native-codex");
     assert_eq!(card["writer_cap"], 1);
-    assert_eq!(tick["would_start"][0]["card"]["effort"], "high");
     assert_eq!(card["effort"], "medium");
+    assert_eq!(card["item_keys"], json!(["plangraph:AAA-1"]));
+    assert_eq!(card["batch_reason"], "no-related-ready-item");
     assert_eq!(card["files"], json!(["src/one.rs"]));
     assert_eq!(
         card["batch_steps"],
@@ -168,6 +157,77 @@ fn trial_stores_and_shows_the_pinned_pick() {
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
     assert!(!feeder.at(STATE).join("starts.jsonl").exists());
+}
+
+/// Add a second ready member, with its own landed spec packet, to the related proposal.
+fn add_second_member(feeder: &Feeder) {
+    feeder.write("plan.yaml", "items: [{id: AAA-2, title: Fixture, evidence_after_deploy: fixture, files: [src/two.rs], checks: [{test: 'cargo target fixture::sample', entry: src/two.rs, result: Sample, command: sample}]}]");
+    for suffix in ["md", "card.yaml"] {
+        let _ = fs::remove_file(feeder.at(&format!("docs/specs/AAA-2.{suffix}")));
+    }
+    response(
+        feeder
+            .command()
+            .args(["spec", "start", "plangraph:AAA-2", ".", "plan.yaml"]),
+    );
+    land(feeder);
+    let member = json!({"key":"plangraph:AAA-2","project":"plangraph","state":"open","priority":10,
+        "epoch":10,"updated_at":REVISION,"wish":"WISH-TRIAL-WRITER"});
+    for file in ["ready.json", "snapshot.json"] {
+        let mut inventory: Value =
+            serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
+        inventory["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(member.clone());
+        feeder.write(file, inventory.to_string());
+    }
+    feeder.write(
+        "show-plangraph%3AAAA-2",
+        r#"{"key":"plangraph:AAA-2","risk_tags":[]}"#,
+    );
+}
+
+/// A related proposal is sealed whole: every member is pinned and the card names them all.
+#[test]
+fn a_related_proposal_is_sealed_with_its_whole_roster() {
+    let feeder = trial_feeder();
+    add_second_member(&feeder);
+    let tick = response(&mut trial(&feeder));
+    assert_eq!(tick["decision"], "would_spawn", "{tick}");
+    let keys = json!(["plangraph:AAA-1", "plangraph:AAA-2"]);
+    assert_eq!(tick["would_start"][0]["item_keys"], keys, "{tick}");
+    assert_eq!(tick["waiting_pick"]["items"], keys, "{tick}");
+    let stored: Value =
+        serde_json::from_slice(&fs::read(feeder.at(STATE).join("waiting-pick")).unwrap()).unwrap();
+    let pick = &stored["pick"];
+    assert_eq!(
+        pick["items"],
+        json!([{"key":"plangraph:AAA-1","epoch":10,"revision":REVISION},
+               {"key":"plangraph:AAA-2","epoch":10,"revision":REVISION}])
+    );
+    let card = &pick["card"];
+    assert_eq!(card["item_keys"], keys);
+    assert_eq!(card["files"], json!(["src/one.rs", "src/two.rs"]));
+    assert_eq!(card["batch_reason"], "no-related-ready-item");
+}
+
+/// One member that cannot be pinned holds the whole proposal; no smaller pick is made of it.
+#[test]
+fn a_roster_with_an_unpinnable_member_is_held_whole() {
+    let feeder = trial_feeder();
+    add_second_member(&feeder);
+    let mut snapshot: Value =
+        serde_json::from_slice(&fs::read(feeder.at("snapshot.json")).unwrap()).unwrap();
+    for row in snapshot["items"].as_array_mut().unwrap() {
+        if row["key"] == "plangraph:AAA-2" {
+            row["epoch"] = json!(11);
+        }
+    }
+    feeder.write("snapshot.json", snapshot.to_string());
+    let tick = response(&mut trial(&feeder));
+    assert_eq!(tick["trial_reason"], "item_changed", "{tick}");
+    assert!(tick["waiting_pick"].is_null(), "{tick}");
 }
 
 /// Readback refuses to show a valid-looking selection with a changed sealed field.
@@ -339,6 +399,23 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
         (
             "remote.origin.pushurl",
             "sample@example.invalid:demo/project",
+        ),
+        // The parsed username catches what the authority text does not show.
+        (
+            "remote.origin.url",
+            "https:////sample@example.invalid/demo/project",
+        ),
+        (
+            "remote.origin.pushurl",
+            "https:////sample@example.invalid/demo/project",
+        ),
+        (
+            "remote.origin.url",
+            "https://example.invalid/demo/project?token=sample",
+        ),
+        (
+            "remote.origin.url",
+            "https://example.invalid/demo/project#sample",
         ),
     ] {
         let feeder = trial_feeder();

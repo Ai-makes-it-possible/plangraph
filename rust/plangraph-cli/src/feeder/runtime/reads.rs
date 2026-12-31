@@ -77,16 +77,18 @@ fn read(
     let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (mut admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
     if let Some(pick) = named {
-        let [item] = pick.items.as_slice() else {
+        if pick.items.is_empty() {
             return Err("invalid pick roster".into());
-        };
-        if let Some(skip) = no_spec.iter().find(|row| row["item_key"] == item.key) {
-            return Err(format!("spec revision: {}", skip["reason"]));
+        }
+        for item in &pick.items {
+            if let Some(skip) = no_spec.iter().find(|row| row["item_key"] == item.key) {
+                return Err(format!("spec revision: {}", skip["reason"]));
+            }
         }
         admitted["items"]
             .as_array_mut()
             .ok_or("item_revision_unavailable")?
-            .retain(|row| row["key"] == item.key);
+            .retain(|row| pick.items.iter().any(|item| row["key"] == item.key));
     }
     let pick_policy = (named.is_some() || o.trial_pick && !o.readback).then(|| policy.clone());
     let mut row = decide(

@@ -73,9 +73,11 @@ fn fixture(home: &Path) -> (Receipt<Admission>, Item) {
         ),
         run: RUN.into(),
         status: booking::status_path(home, RUN).unwrap(),
-        epoch: 10,
-        revision: "selection".into(),
-        definition: "fixture".into(),
+        pins: vec![booking::Pin {
+            epoch: 10,
+            revision: "selection".into(),
+            definition: "fixture".into(),
+        }],
         refused: false,
         unsent: false,
     };
@@ -111,14 +113,32 @@ fn named_budget_charges_and_settles_the_bound_grant_once() {
         peer_spent: true,
         ..Keeper::default()
     };
-    assert!(dispatch(&peer, home, home, &grant, &live, end)
-        .unwrap_err()
-        .contains("feeder_hour_limit"));
+    assert!(
+        dispatch(&peer, home, home, &grant, std::slice::from_ref(&live), end)
+            .unwrap_err()
+            .contains("feeder_hour_limit")
+    );
     assert_eq!(peer.calls.borrow().len(), 1);
 
     let keeper = Keeper::default();
-    dispatch(&keeper, home, home, &grant, &live, end).unwrap();
-    assert!(dispatch(&keeper, home, home, &grant, &live, end).is_err());
+    dispatch(
+        &keeper,
+        home,
+        home,
+        &grant,
+        std::slice::from_ref(&live),
+        end,
+    )
+    .unwrap();
+    assert!(dispatch(
+        &keeper,
+        home,
+        home,
+        &grant,
+        std::slice::from_ref(&live),
+        end
+    )
+    .is_err());
     crate::feeder::backoff::reconcile(&keeper, &booking::state(home), &[], None, Some(end));
     assert_eq!(keeper.calls.borrow().len(), 2);
     settle(
@@ -157,19 +177,43 @@ fn named_budget_checks_revision_epoch_and_forced_stop() {
     };
     live.revision = "changed".into();
     assert_eq!(
-        dispatch(&keeper, home, home, &grant, &live, end).unwrap_err(),
+        dispatch(
+            &keeper,
+            home,
+            home,
+            &grant,
+            std::slice::from_ref(&live),
+            end
+        )
+        .unwrap_err(),
         "item_revision_changed"
     );
     live.revision = "granted".into();
     live.epoch = 10;
     assert_eq!(
-        dispatch(&keeper, home, home, &grant, &live, end).unwrap_err(),
+        dispatch(
+            &keeper,
+            home,
+            home,
+            &grant,
+            std::slice::from_ref(&live),
+            end
+        )
+        .unwrap_err(),
         "item_epoch_changed"
     );
     assert!(keeper.calls.borrow().is_empty());
     live.epoch = 11;
     assert_eq!(
-        dispatch(&keeper, home, home, &grant, &live, end).unwrap_err(),
+        dispatch(
+            &keeper,
+            home,
+            home,
+            &grant,
+            std::slice::from_ref(&live),
+            end
+        )
+        .unwrap_err(),
         "kill_switch"
     );
     let calls = keeper.calls.borrow();

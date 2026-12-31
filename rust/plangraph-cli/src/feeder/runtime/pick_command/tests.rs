@@ -6,8 +6,8 @@ use pg_worker_core::run::{
     record_io::atomic_write_private,
 };
 
-fn item(epoch: u64, revision: &str) -> Item {
-    Item {
+fn item(epoch: u64, revision: &str) -> pg_worker_core::run::chain_record_pick::Item {
+    pg_worker_core::run::chain_record_pick::Item {
         key: "demo:ONE".into(),
         epoch,
         revision: revision.into(),
@@ -20,8 +20,8 @@ fn card(id: &str) -> Value {
 
 fn live(epoch: u64, revision: &str) -> Result<checks::Rebuilt, String> {
     Ok(checks::Rebuilt {
-        item: item(epoch, revision),
-        definition: "item".into(),
+        items: vec![item(epoch, revision)],
+        definitions: vec!["item".into()],
     })
 }
 

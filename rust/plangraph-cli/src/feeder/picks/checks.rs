@@ -7,9 +7,10 @@ use pg_worker_core::run::{
     chain_record_pick::{booking::Booking, content_digest},
 };
 
+/// The live roster of a pick and the fingerprint of each member, in pick order.
 pub(in crate::feeder) struct Rebuilt {
-    pub item: Item,
-    pub definition: String,
+    pub items: Vec<Item>,
+    pub definitions: Vec<String>,
 }
 
 /// Report each changed field without showing either value in a refusal.
@@ -63,7 +64,7 @@ pub(in crate::feeder) fn rebuild(
             .unwrap_or("pick_not_startable")
             .into());
     }
-    let draft = select(tick, proposal, &json!(pick.items[0].key), &row["host"]).map_err(refused)?;
+    let draft = select(tick, proposal, &row["host"]).map_err(refused)?;
     let live = draft.pick(pick.id.clone(), pick.made, pick.valid_until);
     let mut fields = Vec::new();
     differences("card", &pick.card, &live.card, &mut fields);
@@ -80,12 +81,19 @@ pub(in crate::feeder) fn rebuild(
         return Err(format!("pick inputs changed: {}", fields.join(", ")));
     }
     let inventory = Prerequisites::read(tick.snapshot)?;
-    let item = inventory
-        .member(&draft.item.key)
-        .ok_or("item_revision_unavailable")?;
+    let definitions = draft
+        .items
+        .iter()
+        .map(|item| {
+            inventory
+                .member(&item.key)
+                .map(definition)
+                .ok_or("item_revision_unavailable")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Rebuilt {
-        item: draft.item,
-        definition: definition(item),
+        items: draft.items,
+        definitions,
     })
 }
 
@@ -130,64 +138,73 @@ pub(in crate::feeder) fn controls(home: &Path, pick: &Pick) -> Result<(), String
     Ok(())
 }
 
-/// Validate the pre-claim item or the newly acquired epoch against the same booking.
+/// Validate the pre-claim roster or the newly acquired epochs against the same booking.
 fn item_check(
     booking: &Booking,
     snapshot: &Value,
     admission: Option<&Receipt<Admission>>,
-) -> Result<Item, String> {
+) -> Result<Vec<Item>, String> {
     let pick = booking.pick();
-    let [item] = pick.items.as_slice() else {
+    if pick.items.is_empty() || booking.pins.len() != pick.items.len() {
         return Err("invalid pick roster".into());
-    };
+    }
+    if admission.is_some_and(|grant| grant.common.items.len() != pick.items.len()) {
+        return Err("invalid pick claim roster".into());
+    }
     let inventory = Prerequisites::read(snapshot)?;
-    let row = inventory
-        .member(&item.key)
-        .ok_or("item_revision_unavailable")?;
-    if let Some(hold) = inventory.parked(row).first() {
-        return Err(format!("prerequisites: {hold}"));
-    }
-    if row["operator"] == true || row["operator"] == 1 || row["waits_on_operator"] == true {
-        return Err("waits_for_owner".into());
-    }
-    let (epoch, revision) = if let Some(admission) = admission {
-        let [claimed] = admission.common.items.as_slice() else {
-            return Err("invalid pick claim roster".into());
+    let mut live = Vec::with_capacity(pick.items.len());
+    for (item, pin) in pick.items.iter().zip(&booking.pins) {
+        let row = inventory
+            .member(&item.key)
+            .ok_or("item_revision_unavailable")?;
+        if let Some(hold) = inventory.parked(row).first() {
+            return Err(format!("prerequisites: {hold}"));
+        }
+        if row["operator"] == true || row["operator"] == 1 || row["waits_on_operator"] == true {
+            return Err("waits_for_owner".into());
+        }
+        let (epoch, revision) = if let Some(admission) = admission {
+            let claimed = admission
+                .common
+                .items
+                .iter()
+                .find(|claimed| claimed.key == item.key)
+                .ok_or("invalid pick claim roster")?;
+            let epoch = pin.epoch.checked_add(1).ok_or("item_epoch_changed")?;
+            if admission.detail.epochs.get(&item.key) != Some(&epoch)
+                || row["state"] != "claimed"
+                || row["claimed_by"] != admission.detail.claimant
+                || row["lease_until"]
+                    .as_str()
+                    .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
+                    .is_none_or(|until| until <= Utc::now())
+            {
+                return Err("item_epoch_changed".into());
+            }
+            (epoch, claimed.revision.as_str())
+        } else {
+            if !matches!(row["state"].as_str(), Some("open" | "ready"))
+                || row["claimed_by"]
+                    .as_str()
+                    .is_some_and(|name| !name.is_empty())
+            {
+                return Err("item_claimed".into());
+            }
+            (pin.epoch, pin.revision.as_str())
         };
-        let epoch = booking.epoch.checked_add(1).ok_or("item_epoch_changed")?;
-        if claimed.key != item.key
-            || admission.detail.epochs.get(&item.key) != Some(&epoch)
-            || row["state"] != "claimed"
-            || row["claimed_by"] != admission.detail.claimant
-            || row["lease_until"]
-                .as_str()
-                .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
-                .is_none_or(|until| until <= Utc::now())
-        {
+        if row["epoch"] != epoch {
             return Err("item_epoch_changed".into());
         }
-        (epoch, claimed.revision.as_str())
-    } else {
-        if !matches!(row["state"].as_str(), Some("open" | "ready"))
-            || row["claimed_by"]
-                .as_str()
-                .is_some_and(|name| !name.is_empty())
-        {
-            return Err("item_claimed".into());
+        if row["updated_at"] != revision || definition(row) != pin.definition {
+            return Err("item_revision_changed".into());
         }
-        (booking.epoch, booking.revision.as_str())
-    };
-    if row["epoch"] != epoch {
-        return Err("item_epoch_changed".into());
+        live.push(Item {
+            key: item.key.clone(),
+            epoch,
+            revision: revision.into(),
+        });
     }
-    if row["updated_at"] != revision || definition(row) != booking.definition {
-        return Err("item_revision_changed".into());
-    }
-    Ok(Item {
-        key: item.key.clone(),
-        epoch,
-        revision: revision.into(),
-    })
+    Ok(live)
 }
 
 /// Recheck the claimant's inputs at the native registration and first release boundaries.
@@ -197,21 +214,20 @@ pub(in crate::feeder) fn owner_check(
     booking: &Booking,
     admission: Option<&Receipt<Admission>>,
     end: Instant,
-) -> Result<Item, String> {
+) -> Result<Vec<Item>, String> {
     let pick = booking.pick();
     controls(home, pick)?;
     let keeper = Keeper { env };
-    let [item] = pick.items.as_slice() else {
-        return Err("invalid pick roster".into());
-    };
-    let (project, _) = item.key.split_once(':').ok_or("invalid pick roster")?;
-    let row = json!({"key":item.key, "project":project});
     let repo = Path::new(pick.card["repo"].as_str().ok_or("card.repo missing")?);
-    let files = serde_json::from_value::<Vec<String>>(pick.card["files"].clone())
-        .map_err(|_| "card.files invalid")?;
-    let (_, spec) = spec_for_item(repo, &keeper, &row, &files, end)
-        .map_err(|reason| format!("spec revision: {reason}"))?;
-    if spec != pick.spec {
+    let mut lead = None;
+    for item in &pick.items {
+        let (project, _) = item.key.split_once(':').ok_or("invalid pick roster")?;
+        let row = json!({"key":item.key, "project":project});
+        let (_, spec) = spec_for_item(repo, &keeper, &row, None, end)
+            .map_err(|reason| format!("spec revision: {reason}"))?;
+        lead.get_or_insert(spec);
+    }
+    if lead.as_ref() != Some(&pick.spec) {
         return Err("spec revision changed".into());
     }
     let (repo_id, addresses) =
@@ -267,9 +283,11 @@ fn first_release_rechecks_the_claim_and_prerequisites() {
         ),
         run: "run-attempt".into(),
         status: "status.txt".into(),
-        revision: "selected".into(),
-        epoch: 10,
-        definition: definition(&row),
+        pins: vec![pg_worker_core::run::chain_record_pick::booking::Pin {
+            epoch: 10,
+            revision: "selected".into(),
+            definition: definition(&row),
+        }],
         refused: false,
         unsent: false,
     };

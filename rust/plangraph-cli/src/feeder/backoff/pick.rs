@@ -25,7 +25,7 @@ pub fn dispatch(
     home: &Path,
     spawner: &Path,
     grant: &Receipt<Admission>,
-    live: &Item,
+    live: &[Item],
     end: Instant,
 ) -> Result<(), String> {
     let state = booking::state(home);
@@ -102,32 +102,39 @@ pub fn check_controls(home: &Path, pick: &Pick) -> Result<(), String> {
     Ok(())
 }
 
-/// Match the granted epoch and revision to the current observation of the booked item.
-fn check_claim(booked: &Booking, grant: &Receipt<Admission>, live: &Item) -> Result<(), String> {
-    let [item] = booked.pick().items.as_slice() else {
-        return Err("invalid pick roster".into());
-    };
-    let [admitted] = grant.common.items.as_slice() else {
-        return Err("invalid pick claim roster".into());
-    };
-    if grant.common.state != "admitted"
-        || admitted.key != item.key
-        || live.key != item.key
-        || grant.detail.epochs.len() != 1
-        || grant
-            .detail
-            .launch_claimed
-            .as_ref()
-            .is_none_or(|keys| keys.len() != 1 || !keys.contains(&item.key))
-    {
+/// Match each granted epoch and revision to the current observation of its booked item.
+fn check_claim(booked: &Booking, grant: &Receipt<Admission>, live: &[Item]) -> Result<(), String> {
+    let items = &booked.pick().items;
+    let roster_wrong = items.is_empty()
+        || booked.pins.len() != items.len()
+        || grant.common.items.len() != items.len()
+        || live.len() != items.len()
+        || grant.detail.epochs.len() != items.len()
+        || grant.common.state != "admitted"
+        || grant.detail.launch_claimed.as_ref().is_none_or(|keys| {
+            keys.len() != items.len() || !items.iter().all(|item| keys.contains(&item.key))
+        });
+    if roster_wrong {
         return Err("invalid pick claim roster".into());
     }
-    let epoch = booked.epoch.checked_add(1).ok_or("item_epoch_changed")?;
-    if grant.detail.epochs.get(&item.key) != Some(&epoch) || live.epoch != epoch {
-        return Err("item_epoch_changed".into());
-    }
-    if admitted.revision.trim().is_empty() || live.revision != admitted.revision {
-        return Err("item_revision_changed".into());
+    for (item, pin) in items.iter().zip(&booked.pins) {
+        let admitted = grant
+            .common
+            .items
+            .iter()
+            .find(|admitted| admitted.key == item.key)
+            .ok_or("invalid pick claim roster")?;
+        let seen = live
+            .iter()
+            .find(|seen| seen.key == item.key)
+            .ok_or("invalid pick claim roster")?;
+        let epoch = pin.epoch.checked_add(1).ok_or("item_epoch_changed")?;
+        if grant.detail.epochs.get(&item.key) != Some(&epoch) || seen.epoch != epoch {
+            return Err("item_epoch_changed".into());
+        }
+        if admitted.revision.trim().is_empty() || seen.revision != admitted.revision {
+            return Err("item_revision_changed".into());
+        }
     }
     Ok(())
 }

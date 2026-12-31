@@ -25,7 +25,8 @@ mod builds {
 
         fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
             let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
-            let mounted = ["build-a", "build-b", "read-only", "unlisted"].contains(&name);
+            let mounted =
+                ["build-a", "build-b", "read-only", "unlisted", "plangraph"].contains(&name);
             Ok((u64::from(mounted), self.inode.get()))
         }
 
@@ -193,6 +194,19 @@ mod builds {
                 valid.display()
             )
         );
+    }
+
+    /// A mount whose top belongs to another account is usable when our own `plangraph` folder in it is writable.
+    #[test]
+    fn build_target_accepts_a_root_owned_mount_with_a_writable_plangraph_folder() {
+        let (temp, mut probe) = fixture();
+        let ours = temp.path().join("read-only");
+        fs::create_dir_all(ours.join("plangraph")).unwrap();
+        probe.mounts.push(ours.clone());
+        let list = join_paths([&ours]).unwrap();
+        let pin = resolve(&probe, Some(&list), None, None).unwrap();
+        assert_eq!(pin.mount.as_ref(), Some(&ours));
+        assert!(pin.skipped.is_empty());
     }
 
     #[test]
