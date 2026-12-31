@@ -200,3 +200,21 @@ fn the_release_check_follows_the_addresses_of_the_page() {
         assert_eq!(published.is_ok(), complete, "{page}: {published:?}");
     }
 }
+
+/// The collector starts with a private inbox, so releases need no inventory migration.
+#[test]
+fn malformed_stale_agent_file_cannot_block_a_healthy_release() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    publish(&site, "one", &files("before"), &go).unwrap();
+    let malformed = site.join("current/agents.json");
+    fs::create_dir(&malformed).unwrap();
+    let mut healthy = files("after");
+    healthy.insert("agents.json".into(), br#"{"hosts":[]}"#.to_vec());
+    assert_eq!(publish(&site, "two", &healthy, &go).unwrap(), None);
+    assert_eq!(served(&site), "<html>after</html>");
+    assert_eq!(
+        fs::read(site.join("current/agents.json")).unwrap(),
+        healthy["agents.json"]
+    );
+}

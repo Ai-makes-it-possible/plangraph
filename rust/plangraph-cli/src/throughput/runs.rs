@@ -1,7 +1,7 @@
 use super::{read_input, timestamp, Arrival, Env, HOUR};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -10,6 +10,7 @@ use std::{
 pub(super) struct Inputs {
     records: BTreeMap<String, Value>,
     pub(super) quota: Option<Value>,
+    pub(super) sessions: Option<super::run_sessions::Sessions>,
 }
 
 #[derive(Default)]
@@ -89,6 +90,18 @@ fn overlap(start: i64, end: i64, hour: i64, cutoff: i64) -> i64 {
 }
 
 impl Inputs {
+    /// Native writer records already have their own usage path.
+    pub(super) fn native_session_ids(&self) -> BTreeSet<String> {
+        self.writers()
+            .filter(|run| {
+                run["role"]
+                    .as_str()
+                    .is_none_or(pg_worker_core::resource_history::harness::writer_role)
+            })
+            .flat_map(super::run_sessions::session_tags)
+            .collect()
+    }
+
     /// Count started review and implement runs for the Keeper project, excluding mirrored receipts.
     pub fn weekly_seats(&self, project: &str, window: &std::ops::Range<i64>) -> (u64, u64) {
         let mut review = 0;

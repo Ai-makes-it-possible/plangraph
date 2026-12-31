@@ -235,7 +235,9 @@ Managed worktrees use `commit-msg --install-managed CHECKOUT`; every
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the
-existing hook. The prepared checkout resolves a relative local origin from the
+existing hook. The policy build holds the host's shared Cargo target lease and releases it once the
+staged policy and its digest exist, so the hook it starts can take the exclusive lease of the same
+target. The prepared checkout resolves a relative local origin from the
 source checkout and keeps Git remote transport addresses unchanged.
 The policy build releases its lease after recording the private executable's
 digest. Preflight can then take the target exclusively. Linux native pushes
@@ -302,6 +304,7 @@ temporary worktree. Cleanup runs after successful checks and failures. The
 pushing checkout's Python interpreter remains available to launch preflight.
 Rust regressions in `pg-policy`'s `pushed_tree` integration target exercise these
 paths by feeding the real hook Git's ref records from isolated repositories.
+The managed hook builds `plangraph` from the protected base beside the policy tool, under the build lease and before the hook clock starts, and passes it as `PLANGRAPH_CI_BIN`; preflight only reads host load and busy facts from it, so a candidate cannot change the policy that judges it.
 
 The `guard-hook` binary wraps effective Claude Code PreToolUse guards with
 a deadline and one incident record per outage. Build and wire it after a

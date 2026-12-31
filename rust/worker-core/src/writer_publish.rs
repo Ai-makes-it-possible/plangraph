@@ -65,6 +65,17 @@ fn build_policy(
     cwd: &Path,
     stage: Option<&Path>,
 ) -> Result<tempfile::TempPath, String> {
+    build_bin(cargo, cwd, MANIFEST, "pg-policy", stage)
+}
+
+/// Build one binary of a manifest and stage a private copy of the executable Cargo reports.
+fn build_bin(
+    cargo: &mut Command,
+    cwd: &Path,
+    manifest: &str,
+    bin: &str,
+    stage: Option<&Path>,
+) -> Result<tempfile::TempPath, String> {
     crate::rust_build::configure_policy_probe(cargo);
     let output = crate::host_command::capture(
         cargo.current_dir(cwd).args([
@@ -72,14 +83,14 @@ fn build_policy(
             "--quiet",
             "--locked",
             "--manifest-path",
-            MANIFEST,
+            manifest,
             "--bin",
-            "pg-policy",
+            bin,
             "--message-format=json",
         ]),
         Duration::from_secs(540),
     )
-    .map_err(|e| format!("build pg-policy: {e}"))?;
+    .map_err(|e| format!("build {bin}: {e}"))?;
     let messages = || {
         output
             .stdout
@@ -92,7 +103,7 @@ fn build_policy(
             .filter_map(|row| row["message"]["rendered"].as_str().map(str::to_owned))
             .collect();
         return Err(format!(
-            "build pg-policy ({}):\n{diagnostics}{}",
+            "build {bin} ({}):\n{diagnostics}{}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
@@ -100,19 +111,19 @@ fn build_policy(
     let executable = messages()
         .find(|row| {
             row["reason"] == "compiler-artifact"
-                && row["target"]["name"] == "pg-policy"
+                && row["target"]["name"] == bin
                 && row["target"]["kind"]
                     .as_array()
                     .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
                 && row["executable"].is_string()
         })
-        .ok_or("Cargo did not report the pg-policy executable")?;
+        .ok_or_else(|| format!("Cargo did not report the {bin} executable"))?;
     let source = Path::new(
         executable["executable"]
             .as_str()
             .expect("checked executable"),
     );
-    stage_executable(source, stage).map_err(|e| format!("stage pg-policy: {e}"))
+    stage_executable(source, stage).map_err(|e| format!("stage {bin}: {e}"))
 }
 
 /// Copy the admitted executable into an independently owned temporary file.
