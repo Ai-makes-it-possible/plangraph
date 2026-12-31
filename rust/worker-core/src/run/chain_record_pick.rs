@@ -94,3 +94,6 @@ impl Sealed {
         }
     }
 }
+
+#[cfg(test)]
+mod receipt_fixture;
