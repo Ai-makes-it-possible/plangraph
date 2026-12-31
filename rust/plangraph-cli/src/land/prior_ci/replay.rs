@@ -16,6 +16,10 @@ use named_failures::named;
 mod guard_step;
 #[path = "replay_moved.rs"]
 mod moved;
+#[path = "replay_rust.rs"]
+mod rust;
+#[cfg(test)]
+use rust::nextest_command;
 #[path = "replay_probe.rs"]
 mod probe;
 
@@ -288,35 +292,24 @@ fn reported(check: &Check, stdout: &str, stderr: &str) -> bool {
     }
 }
 
-/// The nextest command for one binary: only its package and its own test target are built.
-fn nextest_command(manifest: &str, package: &str, binary: &str, filter: &str) -> Command {
-    let target: Vec<&str> = match binary.split_once("::") {
-        None => vec!["--lib"],
-        Some((_, rest)) => match rest.strip_prefix("bin/") {
-            Some(bin) => vec!["--bin", bin],
-            None => vec!["--test", rest],
-        },
-    };
-    let mut cmd = Command::new("cargo");
-    cmd.args(["nextest", "run", "--manifest-path", manifest, "-p", package])
-        .args(target)
-        .args([
-            "--no-tests=fail",
-            "--status-level=pass",
-            "--retries=0",
-            "-E",
-            filter,
-        ]);
-    cmd
-}
-
 /// Run the exact selector and require a reported pass rather than a skip or zero matches.
 fn execute(
     checkout: &Path,
     checks: BTreeSet<Check>,
     python: &dyn Fn() -> Command,
 ) -> Result<(), String> {
-    let all = checks.clone();
+    execute_with(checkout, checks, python, "cargo")
+}
+
+/// `execute` with the Cargo program named.
+fn execute_with(
+    checkout: &Path,
+    checks: BTreeSet<Check>,
+    python: &dyn Fn() -> Command,
+    program: &str,
+) -> Result<(), String> {
+    // The checks still to replay: a skipped check leaves it, so two moved tests cannot skip each other.
+    let mut live = checks.clone();
     for check in checks {
         if let Check::Guard(parts) = &check {
             guard_step::replay(checkout, parts, BUDGET)?;
@@ -328,27 +321,7 @@ fn execute(
                 cmd.args(["-B", "-m", "pytest", "-q", "--color=no", "-rp", "--", node]);
                 cmd
             }
-            Check::Rust(_) | Check::Target(_) => {
-                let (binary, filter) = match &check {
-                    Check::Rust(selector) if train_reds::rust_case(selector).is_some() => {
-                        let (binary, test) = selector.split_once(' ').unwrap();
-                        (binary, format!("binary_id(={binary}) & test(={test})"))
-                    }
-                    Check::Target(binary)
-                        if train_reds::rust_case(&format!("{binary} _")).is_some() =>
-                    {
-                        (binary.as_str(), format!("binary_id(={binary})"))
-                    }
-                    _ => return Err("prior CI: invalid replay selector".into()),
-                };
-                let package = binary.split("::").next().unwrap_or(binary);
-                let manifest = crate::fast_check_packages::packages(checkout, &[], true, false)?
-                    .into_iter()
-                    .find(|entry| entry.name == package)
-                    .ok_or_else(|| format!("prior CI: no Cargo manifest for {package}"))?
-                    .manifest;
-                nextest_command(&manifest, package, binary, &filter)
-            }
+            Check::Rust(_) | Check::Target(_) => rust::launch(checkout, &check, program)?,
             Check::Cargo(args) if valid_cargo(args) => {
                 let mut cmd = Command::new(&args[0]);
                 cmd.args(&args[1..]);
@@ -372,7 +345,8 @@ fn execute(
             _ => None,
         };
         pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
-        if moved::skip(&check, &command, &all) {
+        if moved::skip(&check, &command, &live) {
+            live.remove(&check);
             continue;
         }
         let output = capture(&mut command, BUDGET).map_err(|error| error.to_string())?;
@@ -395,6 +369,9 @@ fn execute(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "replay_moved_tests.rs"]
+mod moved_tests;
 #[cfg(test)]
 #[path = "replay_tests.rs"]
 pub(super) mod tests;

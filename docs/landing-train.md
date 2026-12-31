@@ -347,7 +347,11 @@ passed: an ignored, skipped or missing test refuses. Cargo's rerun hint binds to
 failed cases of its own `Running` target, whether it is printed before or after the
 summary, and a failed-target list names a target whose hint is missing. When a case
 cannot be bound this way, or a hint has no failed case, the whole test binary runs
-and must pass. A failed Windows job
+and must pass. A failed test that is gone from its old binary is skipped only when a sibling
+binary lists it at this head and is itself replayed; two binaries never skip for each
+other. The failed step's log is read up to 16 MiB. A job whose only failed step is
+`repository-guards` replays that command with a plangraph built from a clean
+`origin/main` checkout, with the fetched main commit as base and changelog base. A failed Windows job
 without a named test runs the pinned Cargo `check`, `build`, `clippy` or `fmt`
 command of its step; a `cargo test` step without a named test has no replay,
 and neither has a step whose name the workflow uses twice. The `ci-gate` job

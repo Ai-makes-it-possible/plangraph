@@ -175,6 +175,8 @@ pub(super) fn command(manifest: &Path, cwd: &Path, base: &str, head: &str) -> Co
         .arg(manifest)
         .args(["-p", "plangraph-cli", "--bin", "plangraph", "--"])
         .args(["ci", "repository-guards", "--base", base, "--head", head])
+        // The changelog guard compares with the exact fetched main commit, not a ref this checkout lacks.
+        .env("CHANGELOG_BASE", base)
         .current_dir(cwd);
     command
 }

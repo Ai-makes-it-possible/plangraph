@@ -301,6 +301,8 @@ fn guard_command_builds_the_program_checkout_and_runs_in_the_head_checkout() {
         .collect();
     assert!(args.join(" ").contains("--manifest-path /p/rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci repository-guards --base b --head h"));
     assert_eq!(command.get_current_dir(), Some(Path::new("/h")));
+    let base = command.get_envs().find(|(key, _)| *key == "CHANGELOG_BASE");
+    assert_eq!(base.and_then(|(_, value)| value), Some("b".as_ref()));
 }
 
 /// A replay that finds no passing test keeps its argv, directory, environment names and test list.
