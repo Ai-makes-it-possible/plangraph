@@ -38,11 +38,15 @@ pub struct Host {
 }
 
 impl Host {
-    /// A row names its disks either by `disks` or by the legacy root and temp percentages.
+    /// Validate the authoritative disk observation before the snapshot can change any crossing.
     pub fn validate(&self) -> Result<(), String> {
-        if self.disks.is_none()
-            && (self.root_used_percent.is_none() || self.tmp_used_percent.is_none())
-        {
+        if let Some(samples) = &self.disks {
+            for (index, sample) in samples.iter().enumerate() {
+                sample
+                    .validate()
+                    .map_err(|reason| format!("host {:?}: disks[{index}]: {reason}", self.host))?;
+            }
+        } else if self.root_used_percent.is_none() || self.tmp_used_percent.is_none() {
             return Err(format!(
                 "host {}: needs disks or both root_used_percent and tmp_used_percent",
                 self.host
@@ -52,7 +56,7 @@ impl Host {
     }
 }
 
-/// The disk observation of every snapshot row, in row order.
+/// The disk observation of every validated snapshot row, in row order.
 pub fn observe(hosts: &[Host], names: &Names, state: &Path) -> Vec<Row> {
     hosts
         .iter()

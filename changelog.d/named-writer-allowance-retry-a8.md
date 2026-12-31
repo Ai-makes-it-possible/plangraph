@@ -1,0 +1,1 @@
+Add native writer transport support to park a confirmed mid-turn Codex allowance stop and reserve a single continuation of the same session. The named batch runner still needs to connect its checkpoint and claim verifier to the transport.
