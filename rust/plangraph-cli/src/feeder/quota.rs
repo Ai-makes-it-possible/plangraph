@@ -295,9 +295,11 @@ pub(crate) fn weekly_rows(rows: &Value) -> Value {
     )
 }
 
-/// The second at which the first account of `provider` that is at or below `floor` (or, in the
-/// weekly window, `weekly_floor`) is above it again: the latest reset among that account's
-/// exhausted windows. `None` when no account is exhausted or an exhausted window names no reset.
+/// The earliest second at which an account of `provider` that is at or below `floor` (or, in
+/// the weekly window, `weekly_floor`) is above it again: per account the latest reset among its
+/// exhausted windows. An account that names no reset or only one already past, or that has no
+/// fresh weekly reading when a weekly floor is set, cannot be dated and is left out. `None` when
+/// no account can be dated.
 pub(crate) fn reset_after(
     rows: &Value,
     provider: &str,
@@ -307,7 +309,11 @@ pub(crate) fn reset_after(
     max_age: i64,
 ) -> Option<i64> {
     let mut back: BTreeMap<String, Option<i64>> = BTreeMap::new();
+    let mut weekly_seen = std::collections::BTreeSet::new();
     for window in windows(rows, now, max_age) {
+        if window.provider == provider && window.window == WEEKLY && window.remaining.is_some() {
+            weekly_seen.insert(window.account.clone());
+        }
         let limit = match weekly_floor {
             Some(weekly) if window.window == WEEKLY => weekly,
             _ => floor,
@@ -318,9 +324,9 @@ pub(crate) fn reset_after(
         let entry = back.entry(window.account).or_insert(Some(i64::MIN));
         *entry = (*entry).zip(window.reset).map(|(a, b)| a.max(b));
     }
-    back.into_values()
-        .collect::<Option<Vec<_>>>()?
-        .into_iter()
+    back.into_iter()
+        .filter(|(account, _)| weekly_floor.is_none() || weekly_seen.contains(account))
+        .filter_map(|(_, reset)| reset.filter(|at| *at > now))
         .min()
 }
 

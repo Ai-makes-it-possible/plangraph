@@ -115,18 +115,36 @@ pub(super) fn budget_quota(
     let Some(rows) = rows else {
         return Quota::Unknown;
     };
-    let all = headroom(quota::account_quota(rows, &budget.quota_provider, now, max_age).values());
+    let accounts = quota::account_quota(rows, &budget.quota_provider, now, max_age);
+    let all = headroom(accounts.values());
     let Some(weekly_floor) = budget.weekly_floor_percent else {
         return all;
     };
     let weekly_rows = quota::weekly_rows(rows);
-    let weekly =
-        headroom(quota::account_quota(&weekly_rows, &budget.quota_provider, now, max_age).values());
-    match (all, weekly) {
-        (Quota::Fresh(_), Quota::Fresh(week)) if week <= weekly_floor => Quota::Ceiling,
-        (Quota::Fresh(_), Quota::Fresh(_)) => all,
-        (Quota::Fresh(_), other) => other,
-        (other, _) => other,
+    let weeks = quota::account_quota(&weekly_rows, &budget.quota_provider, now, max_age);
+    let weekly = headroom(weeks.values());
+    // One account must meet both floors: its lowest window and its own fresh week.
+    let fresh = |account: Option<&quota::AccountQuota>| {
+        account.and_then(|a| a.fresh.filter(|_| !a.incomplete))
+    };
+    let mut best: Option<f64> = None;
+    let mut ceiling = false;
+    for (name, account) in &accounts {
+        let (Some(left), Some(week)) = (fresh(Some(account)), fresh(weeks.get(name))) else {
+            continue;
+        };
+        if week <= weekly_floor {
+            ceiling = true;
+        } else {
+            best = Some(best.map_or(left, |b| b.max(left)));
+        }
+    }
+    match (best, ceiling, all, weekly) {
+        (Some(percent), ..) => Quota::Fresh(percent),
+        (None, true, ..) => Quota::Ceiling,
+        (None, false, Quota::Fresh(_), Quota::Fresh(_)) => Quota::Unknown,
+        (None, false, Quota::Fresh(_), other) => other,
+        (None, false, other, _) => other,
     }
 }
 
@@ -138,7 +156,7 @@ pub(super) struct Selection {
 
 impl Selection {
     /// The second at which a model can be above its floor again, only when every model of the
-    /// order stood at a fresh ceiling; one missing or old reading leaves it unknown.
+    /// order stood at a fresh ceiling; the earliest dated reset of any of them.
     pub(super) fn reset_until(
         &self,
         order: &[WriterBudget],
@@ -155,7 +173,7 @@ impl Selection {
         let rows = rows?;
         order
             .iter()
-            .map(|budget| {
+            .filter_map(|budget| {
                 quota::reset_after(
                     rows,
                     &budget.quota_provider,
@@ -165,8 +183,6 @@ impl Selection {
                     max_age,
                 )
             })
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
             .min()
             .map(|at| at as f64)
     }
