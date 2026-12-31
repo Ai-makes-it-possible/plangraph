@@ -75,8 +75,9 @@ fn readback_with(
         ));
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
-    verify_installed(&binary_dir(home), &receipt)?;
-    let controller = super::controller::evidence(&binary_dir(home), &receipt)?;
+    let bin = binary_dir(home);
+    verify_installed(&bin, &receipt)?;
+    let controller = super::controller::evidence(&bin, &receipt)?;
     if handoff {
         if let Some(result) =
             super::rollout_handoff::verify(repo, home, &release, keeper, scope, &receipt)?
@@ -121,8 +122,15 @@ fn readback_with(
         },
     )?;
     // The fleet's read is the one Keeper closes on.
-    let unit_health = matches!(scope, Readback::Artifacts)
-        .then(|| super::receipt_health::observe_host(repo, receipt.activated_head()));
+    let installed_at = restart_plan::modified_ms(&stamp_file)?;
+    let unit_health = matches!(scope, Readback::Artifacts).then(|| {
+        // Publication replaces every binary before it can arm any unit. The stamp is
+        // persisted afterward, so an invocation can belong to the release before that write.
+        let published = receipt.binaries.keys().try_fold(0, |latest, name| {
+            super::receipt_health::published(&bin.join(name)).map(|at| latest.max(at))
+        });
+        super::receipt_health::observe_host(repo, receipt.activated_head(), published)
+    });
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -130,7 +138,8 @@ fn readback_with(
         "build_head": receipt.build_head,
         "activated_head": receipt.activated_head(),
         "rust_tree": tree,
-        "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
+        "installed_at_ms": installed_at,
+        "activation_boot": matches!(scope, Readback::Artifacts).then(super::rollout::boot_id),
         "process_reader_current": process_reader_current,
         "process_reader_artifact_current": process_reader_artifact_current,
         "units": receipt.units,

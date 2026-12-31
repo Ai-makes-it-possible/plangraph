@@ -1,0 +1,35 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  DECISION-CLOSE-NEEDS-FINISHED-DEPENDENCIES:
+    outcome: "Decision-authorized close requires finished ordinary dependencies and preserves the open-train claim exception."
+    read_set:
+      - "src/plangraph/keeper/store_close.py"
+      - "src/plangraph/keeper/store_decision_close.py"
+      - "src/plangraph/keeper/store_review.py"
+      - "src/plangraph/keeper/store_worker_helpers.py"
+      - "rust/plangraph-cli/tests/landing_settlement.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs"
+      - "src/plangraph/keeper/store_ops.py"
+      - "src/plangraph/keeper/store_answer.py"
+      - "src/plangraph/keeper/store_waiver.py"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads/close_dependencies.rs"
+      - "docs-map.d/5705797da57217a7a1f6b635699a4bd3e9feede05284a7fa85f51c0007b3a684.map"
+      - "rust/plangraph-cli/tests/keeper_decision_reads.rs"
+      - "docs/keeper/keeper-decision-close.md"
+      - "capabilities.d/DECISION-CLOSE-NEEDS-FINISHED-DEPENDENCIES.toml"
+      - "changelog.d/DECISION-CLOSE-NEEDS-FINISHED-DEPENDENCIES.md"
+      - "rust/plangraph-cli/tests/keeper_decision_reads/world.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "test -n \"$PLANGRAPH_TEST_PG_DSN\" && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=keeper_decision_reads) & test(=single_verbs_read_before_their_lock)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=landing_settlement) & test(=keeper_claims_from_accepted_open_train_and_releases_on_drop)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

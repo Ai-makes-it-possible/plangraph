@@ -1,5 +1,180 @@
 //! Count adapter reads through a complete native merge index publication.
-use super::{json, Python};
+use super::{delivery::harness::Harness, json, Object, Python};
+use serde_json::Value;
+use std::{collections::BTreeSet, path::Path};
+
+/// Remove an input specific to the net diff after the first pass over the same merge.
+pub(super) fn exercise_landing_diff_reuse(py: &Python) {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-qb", "main"]);
+    git(&["commit", "--allow-empty", "-qm", "Fork"]);
+    git(&["checkout", "-qb", "topic"]);
+    std::fs::write(repo.path().join("work.txt"), "delivered\n").unwrap();
+    git(&["add", "work.txt"]);
+    git(&["commit", "-qm", "Topic\n\nPlan-Item: demo:WORK"]);
+    let topic = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-q", "main"]);
+    std::fs::write(repo.path().join("main.txt"), "first parent only\n").unwrap();
+    git(&["add", "main.txt"]);
+    git(&["commit", "-qm", "Advance main"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let object = loose_object(repo.path(), &tree);
+    let tree_bytes = std::fs::read(&object).unwrap();
+    git(&["merge", "--no-ff", "-qm", "Land topic", "topic"]);
+    let landing = git(&["rev-parse", "HEAD"]);
+    let landing_tree = loose_object(repo.path(), &git(&["rev-parse", "HEAD^{tree}"]));
+    let peer = tempfile::tempdir().unwrap();
+    git(&["clone", "-q", "--local", ".", peer.path().to_str().unwrap()]);
+    let repos = json!({"demo": {"path": repo.path()}, "peer": {"path": peer.path()}});
+    let harness = Harness::new(py, repo.path(), &repos, false);
+    let items = [json!({"key":"demo:WORK", "project":"demo", "state":"open", "kind":"lane"})];
+    let warm = || {
+        harness.warm(&items);
+        harness
+            .store
+            .attr("_warmed")
+            .unwrap()
+            .method("get", &[&py.text("demo").unwrap()])
+            .unwrap()
+    };
+    let delivered = json!(["demo:WORK"]);
+    let before = py.net_diff_reads();
+    assert_eq!(
+        classes(py, &warm())[&landing]["code"],
+        delivered,
+        "cold landing diff"
+    );
+    assert_eq!(py.net_diff_reads() - before, 1, "one cold landing diff");
+    std::fs::remove_file(&object).unwrap();
+    let index = warm();
+    assert_eq!(
+        py.net_diff_reads() - before,
+        1,
+        "warm pass repeated the net-diff read"
+    );
+    assert_eq!(
+        classes(py, &index)[&landing]["code"],
+        delivered,
+        "second pass lost the complete landing diff"
+    );
+
+    let peer_object = loose_object(peer.path(), &tree);
+    std::fs::remove_file(&peer_object).unwrap();
+    let requested = BTreeSet::from([landing.clone()]);
+    assert!(classify(&harness, "peer", &index, &requested)[&landing].is_null());
+    std::fs::write(peer_object, &tree_bytes).unwrap();
+    assert_eq!(
+        classify(&harness, "peer", &index, &requested)[&landing]["code"],
+        delivered
+    );
+
+    py.bind_plain_merge_projects(&harness.store, &json!({
+        "repos": {"demo": {"allow_plain_merge_landing":true, "plain_merge_landing_until":landing}}
+    })).unwrap();
+    assert_eq!(
+        classify(&harness, "demo", &index, &requested)[&landing]["plain"]["early"],
+        delivered
+    );
+    py.bind_plain_merge_projects(&harness.store, &json!({"repos":{}}))
+        .unwrap();
+    assert!(classify(&harness, "demo", &index, &requested)[&landing]["plain"].is_null());
+
+    let pin = py
+        .module("builtins")
+        .unwrap()
+        .method("dict", &[&index])
+        .unwrap();
+    pin.method(
+        "__setitem__",
+        &[&py.text("target").unwrap(), &py.text(&base).unwrap()],
+    )
+    .unwrap();
+    assert!(classify(&harness, "demo", &pin, &requested)[&landing].is_null());
+
+    std::fs::write(&object, &tree_bytes).unwrap();
+    std::fs::write(repo.path().join("next.txt"), "new delivery\n").unwrap();
+    git(&["add", "next.txt"]);
+    git(&["commit", "-qm", "Next landing\n\nPlan-Item: demo:NEXT"]);
+    let next = git(&["rev-parse", "HEAD"]);
+    let fresh = || {
+        py.module("plangraph.keeper.context_sources")
+            .unwrap()
+            .attr("work_index")
+            .unwrap()
+            .call(
+                &[&harness.git, &py.text("demo").unwrap()],
+                &[("fresh", &py.json(&true).unwrap())],
+            )
+            .unwrap()
+    };
+    let index = fresh();
+    std::fs::remove_file(&object).unwrap();
+    let both = BTreeSet::from([landing.clone(), next.clone()]);
+    let reads = py.net_diff_reads();
+    let after = classify(&harness, "demo", &index, &both);
+    assert_eq!(after[&landing]["code"], delivered);
+    assert_eq!(after[&next]["code"], json!(["demo:NEXT"]));
+    assert_eq!(
+        py.net_diff_reads() - reads,
+        1,
+        "only the new landing needs its diff"
+    );
+
+    let landing_tree_bytes = std::fs::read(&landing_tree).unwrap();
+    std::fs::remove_file(&landing_tree).unwrap();
+    let warm_advance = classify(&harness, "demo", &index, &both);
+    assert_eq!(warm_advance[&next]["code"], json!(["demo:NEXT"]));
+    assert_eq!(py.net_diff_reads() - reads, 1, "warm fast-forward landing");
+    std::fs::write(landing_tree, landing_tree_bytes).unwrap();
+
+    git(&["revert", "--no-edit", &topic]);
+    let after_revert = classify(&harness, "demo", &fresh(), &both);
+    assert_eq!(after_revert[&landing]["code"], json!([]));
+    assert_eq!(after_revert[&next]["code"], json!(["demo:NEXT"]));
+}
+
+/// Point at a loose object created by the scratch repository.
+fn loose_object(repo: &Path, sha: &str) -> std::path::PathBuf {
+    let (prefix, suffix) = sha.split_at(2);
+    repo.join(".git/objects").join(prefix).join(suffix)
+}
+
+/// Read classes published on the pinned index by production warming.
+fn classes(py: &Python, index: &Object<'_>) -> Value {
+    index
+        .method("get", &[&py.text("_native_landing_classes").unwrap()])
+        .unwrap()
+        .decode_json()
+        .unwrap()
+}
+
+/// Request the same landing IDs under explicitly changed repository and index conditions.
+fn classify(
+    harness: &Harness<'_>,
+    project: &str,
+    index: &Object<'_>,
+    shas: &BTreeSet<String>,
+) -> Value {
+    let py = harness.py;
+    py.warm_delivery_classes(
+        &harness.store,
+        &harness.git,
+        &py.text(project).unwrap(),
+        index,
+        shas,
+    )
+    .unwrap();
+    classes(py, index)
+}
 
 /// Warm two repositories whose candidates share a single landing in each checkout.
 pub(super) fn repository_reads_are_shared_by_twenty_four_candidates(py: &Python) {

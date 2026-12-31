@@ -1,0 +1,88 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": true
+    }
+  ],
+  "cards": {
+    "SETTLED-BATCH-VOTE-OBSERVATION": {
+      "outcome": "Make one exact settled native batch review available as a replayable informational owner receipt.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/native_writer_registration.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/src/native_writer_review_group.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_host_test_seam.rs",
+        "rust/pg-spawnd/src/review_retry/witness.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/batch_launch_claim.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/src/batch_claim_services.rs",
+        "rust/pg-spawnd/src/step_runner_log.rs",
+        "rust/pg-spawnd/src/step_runner_state.rs",
+        "rust/worker-core/src/batch_steps.rs",
+        "rust/worker-core/src/writer_families.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/worker-core/src/run/chain_record_tests.rs",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "rust/worker-core/src/run/lifecycle_page.rs",
+        "rust/worker-core/src/run/review_signal.rs",
+        "rust/plangraph-cli/src/feeder/picks.rs",
+        "rust/plangraph-cli/src/land_queue/collect.rs",
+        "rust/plangraph-cli/src/land_queue/votes.rs",
+        "rust/plangraph-cli/src/land/queue_admit.rs",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/item_key.py",
+        "docs/writer-feeder.md",
+        "docs/specs/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/native_batch_steps_dispatch.rs",
+        "rust/pg-spawnd/src/native_batch_steps_replay.rs",
+        "rust/pg-spawnd/src/batch_steps_cli.rs",
+        "rust/pg-spawnd/src/step_runner.rs",
+        "rust/pg-spawnd/src/batch_steps_state.rs",
+        "rust/pg-spawnd/src/batch_steps_checkpoint_io.rs",
+        "rust/pg-spawnd/src/batch_steps_vote.rs",
+        "rust/worker-core/src/run/chain_record.rs",
+        "rust/worker-core/src/run/chain_record_write.rs",
+        "rust/worker-core/src/run/chain_record_transport.rs",
+        "rust/pg-spawnd/src/native_batch_steps_vote_fixture.rs",
+        "docs/operations/batch-step-runner-actions.md",
+        "docs/spawner-ps.md",
+        "docs-map.d/8bceb1d8f49dcbda8647085c84dcc70f114d2957a70b7e45c57b130b8722e5cb.map",
+        "docs-map.d/0cb1fb080ec6cb8c05872b44667fa772cf957695d3bcf12fd34074ebcab8facf.map",
+        "capabilities.d/SETTLED-BATCH-VOTE-OBSERVATION.toml",
+        "changelog.d/SETTLED-BATCH-VOTE-OBSERVATION.md"
+      ],
+      "exports": [
+        "chain/vote.json",
+        "settled-observation"
+      ],
+      "forbid_paths": [
+        "rust/plangraph-cli/src/land/",
+        "rust/plangraph-cli/src/land_queue/",
+        "rust/plangraph-cli/src/feeder/"
+      ],
+      "smoke_checks": [
+        "stats=$(git diff --no-renames --numstat refs/heads/main...HEAD -- rust/ docs/operations/batch-step-runner-actions.md docs/spawner-ps.md docs-map.d/ capabilities.d/ changelog.d/ ':(exclude)rust/pg-spawnd/src/native_batch_steps_vote_fixture.rs') && printf '%s\\n' \"$stats\" | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { lines += $1 + $2 } END { print lines+0, \"changed product lines (limit 800, including moves)\"; exit(lines > 800) }'"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd settled_vote_fixture::",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

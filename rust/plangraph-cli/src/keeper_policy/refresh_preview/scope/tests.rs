@@ -5,6 +5,19 @@ mod warming;
 use super::*;
 use crate::keeper_policy::refresh_preview::{daemon::test_support::interpreter_with, Python};
 
+/// Reuse a landing diff across passes through the pinned-index warming path.
+#[test]
+fn closing_pass_reuses_complete_landing_diffs() {
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "closing_pass_reuses_complete_landing_diffs",
+        |_| {},
+    ) else {
+        return;
+    };
+    warming::exercise_landing_diff_reuse(&py);
+}
+
 /// Install the same combination of native Store hooks as the Keeper daemon.
 #[test]
 fn deployment_and_spec_prerequisites_share_original_store_signatures() {

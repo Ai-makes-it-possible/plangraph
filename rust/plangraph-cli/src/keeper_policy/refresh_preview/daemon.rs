@@ -198,6 +198,7 @@ fn run_pass(
     };
     // A failed retry leaves the duty owed and never stops the closes.
     if request.apply {
+        super::release::watch::tick(&session);
         if let Err(error) = py.retry_unresolved_duties(&session.server) {
             eprintln!("keeper: deployment duty retry failed: {error}");
         }
