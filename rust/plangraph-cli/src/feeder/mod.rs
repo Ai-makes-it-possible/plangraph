@@ -8,6 +8,7 @@ mod attempts;
 pub use attempts::Fleet;
 mod backlog;
 mod backoff;
+pub use backoff::pick as pick_start_budget;
 mod capacity;
 mod claim_heartbeat;
 mod deadline;

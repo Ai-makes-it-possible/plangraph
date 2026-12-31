@@ -58,6 +58,9 @@ from the prepared artifact.
 
 ## HTTP compression
 
+The feeder's trial card read distinguishes a missing Keeper card row from an
+unreadable or unavailable response.
+
 The Keeper sends gzip when `Accept-Encoding` permits it. An explicit `gzip;q=0`
 refuses gzip even when a wildcard allows other encodings. Successful snapshot
 responses include `Vary: Accept-Encoding`. Decompression yields the exact bytes

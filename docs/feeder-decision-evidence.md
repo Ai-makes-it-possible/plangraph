@@ -102,6 +102,14 @@ member causes a fresh pick after the feeder releases its remaining claims.
 
 ## Start budget
 
+The named-pick budget adapter uses the same Keeper reservation under its
+booked run ID. It requires the exact admitted singleton and compares the
+current Keeper epoch and revision with the granted values before making a
+budget write. It checks trial mode, the expiry and the stop file again after
+reservation. A stop returns the reservation before dispatch. An unanswered
+dispatch preserves its reservation. The native owner supplies the proven
+outcome for settlement.
+
 Each tick reads the [Keeper's start budget](keeper-operations.md#feeder-start-budget).
 Held items appear under `skipped` with their reason, count, streak and next
 eligible time. The row's `backoff` object carries the limits and, per ready item
