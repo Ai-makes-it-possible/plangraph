@@ -678,6 +678,7 @@ impl Driver for Host {
     }
     /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
+        self.refresh_turn_hooks()?;
         crate::gitconfig_guard::turn::guard(&self.cwd, || {
             session::execute(self, session_id, prompt)
         })
@@ -811,15 +812,12 @@ impl Driver for Host {
         }
         Ok(())
     }
+    /// Publish the reviewed head and perform any lab-specific follow-up.
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
         let Some(target) = self.push_ref.clone() else {
             return Ok(None);
         };
-        let mut guard = self.lock_publication()?;
-        {
-            let _policy = PublicationLeaseScope::enter(&self.record_path, guard.take_policy());
-            self.publish_head(head, &target)?;
-        }
+        self.push_with_publication(head, &target)?;
         if self.lab.enabled {
             let branch = target
                 .strip_prefix("refs/heads/")

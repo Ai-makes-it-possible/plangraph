@@ -484,7 +484,8 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
     let stale = run(false, &input, head.trim());
     assert!(
         stale.status.success()
-            && String::from_utf8_lossy(&stale.stderr).contains("stale protected policy"),
+            && String::from_utf8_lossy(&stale.stderr)
+                .contains(pg_worker_core::writer_publish::PROTECTED_BASE_CHANGED),
         "{stale:?}"
     );
     let retry = run(false, &input, "");

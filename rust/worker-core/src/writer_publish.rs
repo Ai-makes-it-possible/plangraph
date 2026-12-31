@@ -11,13 +11,14 @@ use std::{
 mod items;
 #[path = "writer_publish_protected.rs"]
 mod protected;
+pub use crate::writer_hooks::verify_managed_hooks;
 pub use items::TRAILER_SEPARATOR_CONFIG;
 #[cfg(target_os = "linux")]
 pub(crate) use protected::native_preparation_home;
 pub use protected::{
     check, check_prepared, check_with, default_scrub_words, is_managed_repository,
     prepare_publication, private_remote, publication_git, python_interpreter,
-    resolve_protected_base,
+    resolve_protected_base, PROTECTED_BASE_CHANGED,
 };
 #[cfg(target_os = "linux")]
 pub use protected::{export_native_preparation, NativePreparation};
@@ -48,56 +49,6 @@ pub fn valid_writer_model(model: &str) -> bool {
         && model
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
-}
-
-/// Require the effective Git hooks to be the installed managed pair before a writer runs.
-pub fn verify_managed_hooks(repository: &Path) -> Result<(), String> {
-    let output = publication_git(repository)
-        .args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
-        .output()
-        .map_err(|_| "cannot resolve writer hooks")?;
-    let instruction = "install managed hooks with commit-msg --install-managed CHECKOUT";
-    if !output.status.success() {
-        return Err(instruction.into());
-    }
-    let directory = repository.join(
-        std::str::from_utf8(&output.stdout)
-            .map_err(|_| instruction)?
-            .trim_end(),
-    );
-    if fs::read_to_string(directory.join(".managed-version"))
-        .ok()
-        .as_deref()
-        != Some(MANAGED_HOOK_VERSION)
-    {
-        return Err(instruction.into());
-    }
-    let commit = directory.join("commit-msg");
-    let push = directory.join("pre-push");
-    let contents = fs::read(&commit).map_err(|_| instruction)?;
-    if fs::read(&push).map_err(|_| instruction)? != contents
-        || !contents
-            .windows(MANAGED_HOOK_VERSION.len())
-            .any(|window| window == MANAGED_HOOK_VERSION.as_bytes())
-    {
-        return Err(instruction.into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for hook in [commit, push] {
-            if fs::metadata(hook)
-                .map_err(|_| instruction)?
-                .permissions()
-                .mode()
-                & 0o111
-                == 0
-            {
-                return Err(instruction.into());
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Names the push remote for `plangraph ci writer-gates`; a CLI without the name ignores it.

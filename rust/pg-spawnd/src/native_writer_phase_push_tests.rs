@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     os::unix::fs::symlink,
     path::Path,
     process::{Command, Stdio},
@@ -37,6 +37,7 @@ fn phase_fixture_cli() {
     let args: Vec<_> = arguments.lines().map(str::to_owned).collect();
     let code = match args[0].as_str() {
         "ci" => plangraph_cli::ci_select::run(&args[1..]),
+        "pre-push-open-pr" => plangraph_cli::land::beta_push::gate(&args[1..]),
         "managed-replay" => managed_replay(&args[1..]),
         command => panic!("unexpected fixture CLI command {command}"),
     };
@@ -50,6 +51,7 @@ fn managed_replay(args: &[String]) -> i32 {
     assert!(pg_worker_core::lockfile::try_lock(&control)
         .unwrap()
         .is_none());
+    advance_main(&control, "advance-main-before-staging");
     let base = writer_publish::resolve_protected_base(&repository).unwrap();
     let lock = cargo_cache::lease_lock_path(Path::new(
         &env::var_os("PLANGRAPH_CARGO_TARGET_DIR").unwrap(),
@@ -62,6 +64,16 @@ fn managed_replay(args: &[String]) -> i32 {
     let protected = writer_publish::prepare_publication(&repository, &base, Command::new("cargo"));
     release_primary(contention);
     let protected = protected.unwrap_or_else(|error| panic!("hook policy staging: {error}"));
+    writeln!(
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(control.with_file_name("phase-prepared-bases"))
+            .unwrap(),
+        "{base}"
+    )
+    .unwrap();
+    advance_main(&control, "advance-main-before-legacy");
     let old_hook = env::var_os("PG_PHASE_OLD_COPY").map(|_| hold_primary(&lock, "-s"));
     let output = Command::new(crate::test_python::command().get_program())
         .args(["-E", "-s", "-B"])
@@ -82,6 +94,24 @@ fn managed_replay(args: &[String]) -> i32 {
     fs::write(control.with_file_name("phase-preflight.log"), &report).unwrap();
     eprint!("{report}");
     output.status.code().unwrap_or(1)
+}
+
+/// Update the shared tracking ref exactly once from a sibling checkout.
+fn advance_main(control: &Path, name: &str) {
+    let trigger = control.with_file_name(name);
+    let Ok(sibling) = fs::read_to_string(&trigger) else {
+        return;
+    };
+    fs::remove_file(trigger).unwrap();
+    git_in(
+        Path::new(&sibling),
+        &[
+            "fetch",
+            "-q",
+            "origin",
+            "refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
 }
 
 /// Acquire a real primary lock in another process and signal readiness before staging starts.
@@ -160,10 +190,11 @@ fn phase_tools(host: &mut Host, tools: &Path, pin: &Placement) {
         tools.join("plangraph"),
         format!(
             "#!/bin/sh\ncase \"$1\" in\n\
-             pre-push-open-pr|rust-build|\"\") exit 0 ;;\n\
+             rust-build|\"\") exit 0 ;;\n\
              esac\n{dispatch}"
         ),
     );
+    write_ready_executable(tools.join("gh"), b"#!/bin/sh\nprintf '[]\\n'\n");
     write_ready_executable(
         tools.join("pg-spawnd"),
         format!(
@@ -209,8 +240,11 @@ fn phase_tools(host: &mut Host, tools: &Path, pin: &Placement) {
         tools = tools.display(),
     );
     write_ready_executable(tools.join("install-commit-msg"), &hook);
-    for name in ["commit-msg", "pre-push"] {
-        write_ready_executable(tools.join("managed-hooks").join(name), &hook);
+    if host.cwd == host.repo {
+        let hooks = git_in(&host.cwd, &["rev-parse", "--git-path", "hooks"]);
+        for name in ["commit-msg", "pre-push"] {
+            write_ready_executable(Path::new(&hooks).join(name), &hook);
+        }
     }
     let primary = &pin.primary;
     let lock = cargo_cache::lease_lock_path(primary).unwrap();
@@ -278,6 +312,11 @@ esac
 
 /// Prepare a native phase writer and its locally pinned Cargo target.
 fn phase_fixture(directory: &Path, owned: bool) -> (Host, Placement) {
+    phase_fixture_at(directory, owned, None)
+}
+
+/// Prepare through the native work-root placement rules when a drive is supplied.
+fn phase_fixture_at(directory: &Path, owned: bool, work_root: Option<&Path>) -> (Host, Placement) {
     let mut host = local_base_fixture(directory);
     host.cwd = host.repo.clone();
     host.push_ref = Some(BRANCH.into());
@@ -291,7 +330,16 @@ fn phase_fixture(directory: &Path, owned: bool) -> (Host, Placement) {
             .join(&host.run_id)
             .join("record.json");
         fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
-        host.cwd = host.record_path.with_file_name("worktree");
+        host.cwd = match work_root {
+            Some(root) => pg_worker_core::work_disks::prepare_project_root(
+                root,
+                &pg_worker_core::work_copies::project(&host.repo).unwrap(),
+                pg_worker_core::work_disks::CheckoutKind::Runs,
+            )
+            .unwrap()
+            .join(&host.run_id),
+            None => host.record_path.with_file_name("worktree"),
+        };
         git_in(&host.repo, &["config", "extensions.worktreeConfig", "true"]);
         git_in(
             &host.repo,

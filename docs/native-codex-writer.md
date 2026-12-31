@@ -122,7 +122,9 @@ digest are ready. On Linux the worker keeps that copy and its protected
 checkout in private storage until Git finishes. The hook verifies the live
 publisher, worktree, head, base and executable before reusing the copy for its
 own checks. An invalid handoff stops the push. The worker releases control
-after transport.
+after transport. If the protected base changes before managed replay, the
+publisher releases control and retries once with fresh policy for the
+same reviewed head.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
 process still references the target; without that evidence the target stays for the sweep. The [batch writer](../skills/batch-writer/SKILL.md) sets the workflow; the native worker drives its deployed steps in `rust/pg-spawnd/src/native_writer.rs`. The worker reads the writer's status file for each batch item. A turn that commits

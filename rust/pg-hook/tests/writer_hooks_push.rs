@@ -288,3 +288,87 @@ fn a_native_writer_worktree_installs_hooks_for_itself_only() {
     assert!(setting(&worktree));
     assert!(!setting(&host));
 }
+
+/// The landing hook requirement upgrades an existing linked clone before Git can push it.
+#[test]
+fn landing_hook_requirement_upgrades_an_existing_managed_clone_before_push() {
+    const CHILD: &str = "PG_FIXTURE_LANDING_REGISTRY";
+    if let Some(registry) = std::env::var_os(CHILD) {
+        writer_hooks::require(&std::env::current_dir().unwrap(), Path::new(&registry)).unwrap();
+        return;
+    }
+    let fixture = Fixture::new();
+    let source = fixture.clone("landing-host");
+    let checkout = fixture.linked(&source, "landing");
+    let git_dir = run(&checkout, &["rev-parse", "--absolute-git-dir"]);
+    let hooks = Path::new(&git_dir).join("pg-managed-hooks-old");
+    fs::create_dir(&hooks).unwrap();
+    let previous = "plangraph-managed-writer-hooks/1";
+    fs::write(hooks.join(".managed-version"), previous).unwrap();
+    for hook in ["pre-push", "commit-msg"] {
+        write_ready_executable(
+            hooks.join(hook),
+            format!("#!/bin/sh\n# {previous}\nexit 89\n"),
+        );
+    }
+    let config = |checkout: &Path, args: &[&str]| -> Output {
+        command(checkout).args(args).output().unwrap()
+    };
+    assert!(
+        config(&source, &["config", "extensions.worktreeConfig", "true"])
+            .status
+            .success()
+    );
+    assert!(config(
+        &checkout,
+        &[
+            "config",
+            "--worktree",
+            "core.hooksPath",
+            hooks.to_str().unwrap()
+        ]
+    )
+    .status
+    .success());
+
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    configure(&mut child, &fixture.root);
+    configure_publication_build(&mut child, &fixture.root.join("target"), &fixture.root);
+    let cargo_home = fixture.root.join("cargo-home");
+    let output = child
+        .current_dir(&checkout)
+        .args([
+            "--exact",
+            "landing_hook_requirement_upgrades_an_existing_managed_clone_before_push",
+        ])
+        .env(CHILD, &fixture.registry)
+        .env("PG_PUBLICATION_FIXTURE_CHILD", "1")
+        .env("CARGO_HOME", &cargo_home)
+        .env(
+            "PATH",
+            std::env::join_paths([cargo_home.join("bin"), "/usr/bin".into(), "/bin".into()])
+                .unwrap(),
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+    let current = config(&checkout, &["rev-parse", "--git-path", "hooks"]);
+    assert!(current.status.success());
+    assert_ne!(
+        String::from_utf8_lossy(&current.stdout).trim_end(),
+        hooks.to_str().unwrap()
+    );
+    assert_eq!(
+        config(&source, &["config", "--get", "core.hooksPath"])
+            .status
+            .code(),
+        Some(1)
+    );
+    let pushed = fixture.push(&checkout, "ordinary content\n", "landing-upgrade");
+    assert!(pushed.status.success(), "{pushed:?}");
+    assert!(fixture.published("landing-upgrade"));
+}

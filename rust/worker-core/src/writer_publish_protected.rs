@@ -32,6 +32,9 @@ const LEGACY_HOOK: &str = "tools/hooks/pre-push";
 const SCRUB_RULES: [&str; 2] = ["tools/split/manifest.toml", "tools/split/scrub_ci.toml"];
 const MAIN: &str = "refs/remotes/origin/main";
 const BUDGET: Duration = Duration::from_secs(105);
+/// Signals that the hook needs fresh protected policy because its base moved.
+pub const PROTECTED_BASE_CHANGED: &str =
+    "writer publication: protected origin/main changed during push";
 
 /// Run Git against its real objects and outside any Git environment inherited by a hook.
 pub fn publication_git(repository: &Path) -> Command {
@@ -554,12 +557,11 @@ fn verify_preparation(repository: &Path, base: &str, path: &Path) -> Result<Reco
     let bytes = fs::read(path).map_err(|_| refusal)?;
     let record: Record = serde_json::from_slice(&bytes).map_err(|_| refusal)?;
     if record.repository != git_identity(repository)?
-        || record.base != base
         || record.checkout.join(".git/writer-policy.json") != path
         || git_text(&record.checkout, &["rev-parse", "HEAD"])
             .ok()
             .as_deref()
-            != Some(base)
+            != Some(record.base.as_str())
         || !git_text(
             &record.checkout,
             &["status", "--porcelain", "--untracked-files=no"],
@@ -569,6 +571,9 @@ fn verify_preparation(repository: &Path, base: &str, path: &Path) -> Result<Reco
         || digest(&record.executable).ok().as_ref() != Some(&record.digest)
     {
         return Err(refusal.into());
+    }
+    if record.base != base {
+        return Err(PROTECTED_BASE_CHANGED.into());
     }
     Ok(record)
 }

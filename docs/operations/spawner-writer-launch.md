@@ -65,6 +65,8 @@ an editor with `commit.cleanup=scissors`.
 Host Git settings supply the author and committer. Drivers making their own
 commits supply their explicit trailer.
 
+Before a resumed native turn or a landing push, the launcher refreshes a
+valid older hook pair after verifying ownership and protected inputs.
 Managed writer, batch and spec branch pushes run the trailer checker, new-code
 policy and public scrub from a pinned `origin/main` against the outgoing commit.
 The shim verifies the Linux native worker's private policy copy when present.

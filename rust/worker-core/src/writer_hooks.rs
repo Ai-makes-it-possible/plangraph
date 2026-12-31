@@ -5,8 +5,7 @@ use crate::{
     hosts::HostRegistry,
     writer_publish::{
         is_managed_repository, policy_lease, publication_git, resolve_protected_base,
-        stage_executable, verify_managed_hooks, MANAGED_HOOK_VERSION,
-        PREVIOUS_MANAGED_HOOK_VERSION,
+        stage_executable, MANAGED_HOOK_VERSION, PREVIOUS_MANAGED_HOOK_VERSION,
     },
 };
 use std::{
@@ -20,22 +19,39 @@ use std::{
 #[path = "writer_hooks_tests.rs"]
 mod tests;
 
+#[path = "writer_hooks_native.rs"]
+mod native;
+pub use native::verify_native_checkout;
+
+const REPAIR: &str = "writer hooks missing or unsafe: install managed hooks with commit-msg --install-managed CHECKOUT";
+
 /// The registry that names this host's pinned main checkout.
 pub fn host_registry() -> PathBuf {
     let home = std::env::home_dir().unwrap_or_default();
     crate::host_projection::config_dir(&home).join("hosts.json")
 }
 
-/// Refuse a plangraph worktree that runs neither the managed hooks nor the pinned checkout's.
+/// Require managed or pinned hooks, upgrading an owned prior generation from the host build.
 pub fn require(checkout: &Path, registry: &Path) -> Result<(), String> {
     let Some(root) = plangraph_root(checkout)? else {
         return Ok(());
     };
-    if verify_managed_hooks(&root).is_ok() {
-        return Ok(());
+    if let Ok((_, version)) = managed_generation(&root) {
+        if version == MANAGED_HOOK_VERSION {
+            return Ok(());
+        }
+        let source = pinned_root(registry)?;
+        let mut cargo = Command::new("cargo");
+        if let Some(path) = crate::cargo_bin::managed_hook_path() {
+            cargo.env("PATH", path);
+        }
+        let _lease = policy_lease(&source, &mut cargo)?;
+        let installer = PublicationInstaller::stage(&source, cargo, |path| Command::new(path))?;
+        return installer.refresh(&root, |path| Command::new(path));
     }
     let pinned = pinned_root(registry)?;
-    if effective_hooks(&root)?.canonicalize().ok() == pinned.join("tools/hooks").canonicalize().ok()
+    if canonical(&effective_hooks(&root)?)
+        .is_some_and(|hooks| canonical(&pinned.join("tools/hooks")).as_ref() == Some(&hooks))
     {
         return Ok(());
     }
@@ -147,22 +163,7 @@ impl PublicationInstaller {
         if installed_pair(checkout, &expected)? {
             return Ok(());
         }
-        let base = resolve_protected_base(checkout)?;
-        for path in ["tools/ci_commit_gate.py", "tools/hooks/pre-push"] {
-            let file = checkout.join(path);
-            let protected = bounded(checkout, &["show", &format!("{base}:{path}")])?;
-            if !protected.status.success()
-                || !file
-                    .symlink_metadata()
-                    .is_ok_and(|metadata| metadata.is_file())
-                || !fs::read(&file).is_ok_and(|bytes| bytes == protected.stdout)
-                || file.canonicalize().ok().as_ref() != Some(&file)
-            {
-                return Err(format!(
-                    "prepare writer hooks: unchecked installer input {path}"
-                ));
-            }
-        }
+        verify_install_inputs(checkout)?;
         install_built(checkout, run(&self.executable))?;
         if !installed_pair(checkout, &expected)? {
             return Err(
@@ -173,115 +174,96 @@ impl PublicationInstaller {
     }
 }
 
-/// Recognize an already-armed generation in this worktree's own Git directory.
-pub fn managed_generation(checkout: &Path) -> Result<PathBuf, String> {
-    let hooks = effective_hooks(checkout)?;
-    let git_dir = git(checkout, &["rev-parse", "--absolute-git-dir"])?;
-    let refusal = "writer hooks missing or unsafe: install managed hooks with commit-msg --install-managed CHECKOUT";
-    if hooks.parent() != Some(Path::new(&git_dir))
-        || hooks.canonicalize().ok().as_ref() != Some(&hooks)
+/// Check that both installer inputs came from a single protected revision.
+fn verify_install_inputs(checkout: &Path) -> Result<(), String> {
+    let base = resolve_protected_base(checkout)?;
+    let verify = |revision: &str| {
+        for path in ["tools/ci_commit_gate.py", "tools/hooks/pre-push"] {
+            let file = checkout.join(path);
+            let entry = git(checkout, &["ls-tree", revision, "--", path])?;
+            let protected = bounded(checkout, &["show", &format!("{revision}:{path}")])?;
+            if !protected.status.success()
+                || !(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "))
+                || !file.symlink_metadata().is_ok_and(|meta| meta.is_file())
+                || canonical(&file).as_ref() != Some(&file)
+                || !fs::read(&file).is_ok_and(|bytes| bytes == protected.stdout)
+            {
+                return Err(format!(
+                    "prepare writer hooks: unchecked installer input {path}"
+                ));
+            }
+        }
+        Ok(())
+    };
+    let Err(refusal) = verify(&base) else {
+        return Ok(());
+    };
+    // A writer may still contain the checked hook inputs it inherited before main moved.
+    // Require one unambiguous common ancestor and check both files against that same tree.
+    let inherited = git(checkout, &["merge-base", "--all", &base, "HEAD"])?;
+    if inherited == base || inherited.contains('\n') || inherited.is_empty() {
+        return Err(refusal);
+    }
+    verify(&inherited)
+}
+
+/// Require the current safe managed pair before running Git or a writer turn.
+pub fn verify_managed_hooks(checkout: &Path) -> Result<(), String> {
+    if needs_managed_upgrade(checkout)? {
+        return Err(REPAIR.into());
+    }
+    Ok(())
+}
+
+/// Accept only a complete owned generation and indicate whether it uses the prior protocol.
+pub fn needs_managed_upgrade(checkout: &Path) -> Result<bool, String> {
+    managed_generation(checkout).map(|(_, version)| version == PREVIOUS_MANAGED_HOOK_VERSION)
+}
+
+/// Verify the effective pair and its marker in this checkout's own Git directory.
+fn managed_generation(checkout: &Path) -> Result<(PathBuf, String), String> {
+    let root = canonical(checkout).ok_or(REPAIR)?;
+    let hooks = effective_hooks(&root)?;
+    let git_dir = native::checkout_git_dir(&root).ok_or(REPAIR)?;
+    let marker = hooks.join(".managed-version");
+    let commit = hooks.join("commit-msg");
+    let push = hooks.join("pre-push");
+    if hooks.parent() != Some(git_dir.as_path())
+        || canonical(&hooks).as_ref() != Some(&hooks)
         || !hooks.symlink_metadata().is_ok_and(|meta| meta.is_dir())
-        || [".managed-version", "commit-msg", "pre-push"]
-            .iter()
-            .any(|name| {
-                !hooks
-                    .join(name)
-                    .symlink_metadata()
-                    .is_ok_and(|meta| meta.is_file())
-            })
+        || [&marker, &commit, &push]
+            .into_iter()
+            .any(|path| !path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+        || !crate::env_check::can_execute(&commit)
+        || !crate::env_check::can_execute(&push)
     {
-        return Err(refusal.into());
+        return Err(REPAIR.into());
     }
-    let marker = fs::read_to_string(hooks.join(".managed-version")).map_err(|_| refusal)?;
-    if ![MANAGED_HOOK_VERSION, PREVIOUS_MANAGED_HOOK_VERSION].contains(&marker.as_str()) {
-        return Err(refusal.into());
+    let version = fs::read_to_string(marker).map_err(|_| REPAIR)?;
+    let contents = fs::read(commit).map_err(|_| REPAIR)?;
+    if ![MANAGED_HOOK_VERSION, PREVIOUS_MANAGED_HOOK_VERSION].contains(&version.as_str())
+        || !contents
+            .windows(version.len())
+            .any(|window| window == version.as_bytes())
+        || fs::read(push).map_err(|_| REPAIR)? != contents
+    {
+        return Err(REPAIR.into());
     }
-    Ok(hooks)
+    Ok((hooks, version))
 }
 
 /// Compare both executable files to the checked installer without running either hook.
 fn installed_pair(checkout: &Path, expected: &[u8]) -> Result<bool, String> {
-    let hooks = managed_generation(checkout)?;
-    Ok(verify_managed_hooks(checkout).is_ok()
-        && ["commit-msg", "pre-push"]
-            .iter()
-            .all(|name| fs::read(hooks.join(name)).is_ok_and(|installed| installed == expected)))
+    let (hooks, version) = managed_generation(checkout)?;
+    Ok(version == MANAGED_HOOK_VERSION
+        && fs::read(hooks.join("commit-msg")).is_ok_and(|installed| installed == expected))
 }
 
-/// Check a native run's assigned location and source before changing its Git configuration.
-pub fn verify_native_checkout(
-    source: &Path,
-    checkout: &Path,
-    default: &Path,
-    run_id: &str,
-    merge: bool,
-) -> Result<(), String> {
-    use crate::{
-        work_copies,
-        work_disks::{self, CheckoutKind},
-    };
-    let refusal = "prepare writer hooks: checkout is not owned by this native run";
-    let project = work_copies::project(source).map_err(|_| refusal)?;
-    let roots = work_disks::configured_roots();
-    let assigned = checkout == default
-        || roots
-            .filter_map(|root| work_disks::project_root(&root, &project, CheckoutKind::Runs).ok())
-            .any(|parent| parent.join(run_id) == checkout);
-    if !crate::run::record::valid_run_id(run_id)
-        || !assigned
-        || checkout.canonicalize().ok().as_deref() != Some(checkout)
-        || git(checkout, &["rev-parse", "--show-toplevel"])? != checkout.to_string_lossy()
-    {
-        return Err(refusal.into());
-    }
-    let common = |root: &Path| {
-        git(
-            root,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-    };
-    let source_common = common(source)?;
-    let checkout_common = common(checkout)?;
-    if checkout_common == source_common {
-        let git_dir = PathBuf::from(git(checkout, &["rev-parse", "--absolute-git-dir"])?);
-        let git_file = checkout.join(".git");
-        if git_dir.parent() != Some(Path::new(&source_common).join("worktrees").as_path())
-            || git_dir.canonicalize().ok().as_ref() != Some(&git_dir)
-            || !git_file.symlink_metadata().is_ok_and(|meta| meta.is_file())
-            || !fs::read_to_string(git_dir.join("gitdir")).is_ok_and(|link| {
-                git_dir.join(link.trim_end()).canonicalize().ok().as_ref() == Some(&git_file)
-            })
-        {
-            return Err(refusal.into());
-        }
-        let registered = git(source, &["worktree", "list", "--porcelain", "-z"])?;
-        if registered.split("\0\0").any(|entry| {
-            entry
-                .split('\0')
-                .next()
-                .and_then(|line| line.strip_prefix("worktree "))
-                == checkout.to_str()
-        }) {
-            return Ok(());
-        }
-    }
-    if merge
-        && Path::new(&checkout_common) == checkout.join(".git")
-        && checkout
-            .join(".git")
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_dir())
-    {
-        let base_pin = format!("refs/plangraph/native/{run_id}/base");
-        if git(checkout, &["rev-parse", "--verify", &base_pin])?
-            == git(source, &["rev-parse", "--verify", &base_pin])?
-            && git(checkout, &["remote", "get-url", "origin"])?
-                == git(source, &["remote", "get-url", "origin"])?
-        {
-            return Ok(());
-        }
-    }
-    Err(refusal.into())
+/// Use the canonical spelling Git accepts on this host.
+fn canonical(path: &Path) -> Option<PathBuf> {
+    path.canonicalize()
+        .ok()
+        .map(|path| crate::workspace_launch::git_worktree_path(&path))
 }
 
 /// Run one step of the installation under a time limit.
