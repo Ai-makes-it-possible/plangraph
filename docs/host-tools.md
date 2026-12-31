@@ -574,8 +574,7 @@ nor clears the overflow finding and takes up no line to send. On workers, `plang
 feeder.notice` reads persisted feeder counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions). If the host registry is unreadable,
 `feeder.error` still reports failure events and flags incomplete idle-place coverage. `feeder.silent` and
-`hold.unowned` continue to check the local timer and hold state.
-The oversight sources are kept in `rustfmt` form, which the format check of the pull request enforces.
+`hold.unowned` continue to check the local timer and hold state. The oversight sources are kept in `rustfmt` form, which the format check of the pull request enforces.
 
 `feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
 included. When every recorded tick has ended in an error for 15 minutes it raises
