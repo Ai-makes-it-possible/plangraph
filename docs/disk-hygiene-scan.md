@@ -126,8 +126,10 @@ variables.
 
 ## Idle clone build output
 
-The `rust/target` of a clone in a hand-writer root goes once nothing in the clone has changed for
-24 hours, at any free space, so it is gone long before a build guard's free-space line is near.
+The `rust/target` of a clone in a hand-writer root goes once no file in that build output has
+changed for 24 hours, at any free space, so it is gone long before a build guard's free-space line
+is near. Edits to the clone's sources do not keep it. Clones go oldest first by the newest file in
+their output. Output younger than 24 hours stays once the drive is at its floor.
 Only that folder is removed, never the clone, its sources, commits or logs. A clone stays when any
 process uses it (working directory, executable, open file, `CARGO_TARGET_DIR`, or a path on its
 command line), when a build holds its lease, and under a root or clone named `basic-analysis` or

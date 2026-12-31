@@ -194,7 +194,7 @@ pub fn reclaim_in_order(
                 .is_some_and(|start| start < device.cleanup_floor_bytes);
             if available >= device.cleanup_floor_bytes
                 && item.hand_writer_original.is_none()
-                && !item.idle_clone_target()
+                && !item.idle_clone_target_above_floor()
             {
                 if hot || !item.maintenance {
                     row.reason = Some("floor_met");
@@ -283,7 +283,7 @@ pub fn reclaim_in_order(
                     };
                     if free >= device.cleanup_floor_bytes
                         && item.hand_writer_original.is_none()
-                        && !item.idle_clone_target()
+                        && !item.idle_clone_target_above_floor()
                     {
                         row.reason = Some("floor_met");
                         return Ok(false);

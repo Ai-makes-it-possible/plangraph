@@ -130,7 +130,7 @@ pub(crate) fn push_targets(
             && owned(&target).unwrap_or(false)
             && cargo_target(&target)
         {
-            found.push((target, entry.path()));
+            found.push((target, tree));
         }
     }
     found

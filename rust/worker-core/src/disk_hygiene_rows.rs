@@ -154,7 +154,10 @@ pub(super) fn oldest_first(rows: &mut Vec<(Candidate, Ranked)>) {
     if slots.len() < 2 {
         return;
     }
-    let changed = |n: usize| fs::symlink_metadata(&rows[n].0.path).and_then(|meta| meta.modified());
+    // The newest file in the output: a folder's own date moves only when its direct children do.
+    let changed = |n: usize| {
+        crate::disk_hygiene::scan_until(&rows[n].0.path, &mut |_| true).map(|(_, newest)| newest)
+    };
     let mut by_age = slots.clone();
     by_age.sort_by_key(|&n| (changed(n).ok(), n));
     let mut place: Vec<usize> = (0..rows.len()).collect();

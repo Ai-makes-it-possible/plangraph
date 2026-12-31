@@ -260,6 +260,12 @@ impl Candidate {
         self.hand_writer
     }
 
+    /// An idle clone target that has been idle for a whole day: only that goes above the floor.
+    pub(crate) fn idle_clone_target_above_floor(&self) -> bool {
+        self.idle_clone_target()
+            && self.cutoff <= SystemTime::now() - crate::disk_hygiene::HYGIENE_IDLE
+    }
+
     /// Rebuildable output held back by age alone: a clone's `rust/target` or a stray Cargo
     /// target goes at any free space once it is a day old, not only below the cleanup floor.
     pub(crate) fn idle_clone_target(&self) -> bool {
