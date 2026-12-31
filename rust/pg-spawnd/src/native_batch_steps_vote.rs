@@ -17,7 +17,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     process::Command,
-    time::Duration,
 };
 
 /// Keep one exact-basis result and retry publication within the same review attempt.
@@ -29,31 +28,36 @@ pub(super) fn review(
     previous: Option<&Value>,
 ) -> Result<Value, String> {
     let path = host.reviews.join("vote-pending.json");
-    let saved = retry(|| late_review::read_pending(&path));
+    let saved = retry(|| late_review::read_pending(&path))?;
     let kept = Cell::new(false);
     let keep = |run: &Value| {
         let bytes = json!({"basis":basis,"run":run}).to_string();
-        retry(|| durable_write(&path, bytes.as_bytes()));
-        kept.set(true);
+        let saved = retry(|| durable_write(&path, bytes.as_bytes()));
+        kept.set(saved.is_ok());
+        saved
     };
     let run = if let Some(saved) =
         saved.filter(|saved| saved["basis"] == *basis && saved["run"]["head"] == head)
     {
         let pending = host.basis_pending_path(basis, head);
-        retry(|| late_review::consume_kept(&pending, &saved["run"]));
+        retry(|| late_review::consume_kept(&pending, &saved["run"]))?;
         kept.set(true);
         saved["run"].clone()
     } else {
-        host.review_run(head, previous, Some(&keep))?
+        host.review_run(head, previous, Some(&|run: &Value| {
+            let _ = keep(run);
+        }))?
     };
     if run["status"] == "base_stale" || run["head"] != head {
         return Ok(run);
     }
     if !kept.get() {
-        keep(&run);
+        keep(&run)?;
     }
-    let live = retry(|| publish(host, common.clone(), basis, &run));
-    retry(|| durable_write(&path, b"null"));
+    // A permanent failure leaves the kept result in place for the next resume.
+    let live = retry(|| publish(host, common.clone(), basis, &run))
+        .map_err(|error| format!("vote publication failed; result kept: {error}"))?;
+    retry(|| durable_write(&path, b"null"))?;
     if live {
         Ok(run)
     } else {
@@ -77,14 +81,23 @@ pub(super) fn verdict(run: &Value) -> Option<Verdict> {
     }
 }
 
-/// Retry durable publication without spending a seat or returning a step failure.
-fn retry<T, E: std::fmt::Display>(mut operation: impl FnMut() -> Result<T, E>) -> T {
+/// How long a persistent write fault is retried before it is returned.
+const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(not(test))]
+const PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+#[cfg(test)]
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Retry durable publication without spending a seat; a persistent fault is returned.
+fn retry<T, E: std::fmt::Display>(mut operation: impl FnMut() -> Result<T, E>) -> Result<T, String> {
+    let deadline = std::time::Instant::now() + RETRY_FOR;
     loop {
         match operation() {
-            Ok(result) => return result,
+            Ok(result) => return Ok(result),
+            Err(error) if std::time::Instant::now() >= deadline => return Err(error.to_string()),
             Err(error) => eprintln!("vote_write: {error}"),
         }
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(PAUSE);
     }
 }
 
@@ -101,6 +114,8 @@ fn short_reason(reason: &str) -> String {
 /// Replace a still-live review's public waiting state when the batch records its outcome.
 pub(super) fn refuse_waiting(host: &Host, reason: &str) {
     let Some(mut vote) = retry(|| chain_record::read::<Vote>(&host.state, &host.run_id))
+        .ok()
+        .flatten()
         .filter(|vote| vote.detail.summary.is_some())
     else {
         return;
@@ -113,7 +128,9 @@ pub(super) fn refuse_waiting(host: &Host, reason: &str) {
         vote.common.reason = reason.clone();
     }
     if vote.common.state == "refused" && vote.common.reason == reason {
-        retry(|| chain_record::write(&host.state, &vote));
+        if let Err(error) = retry(|| chain_record::write(&host.state, &vote)) {
+            eprintln!("vote_write: refusal not published: {error}");
+        }
     }
 }
 

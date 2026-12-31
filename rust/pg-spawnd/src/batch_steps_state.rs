@@ -206,6 +206,7 @@ impl Files {
         }
         let binding_path = run_dir.join(INPUTS);
         let intent_path = run_dir.join(INTENT);
+        let vote_pending = run_dir.join("reviews/vote-pending.json");
         let binding = Binding {
             files: self,
             batch_key: args.batch_key.clone(),
@@ -271,7 +272,9 @@ impl Files {
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
                 if let Some(intent) = intent {
-                    settle_intent(&sink.intent_path, &intent, runner.steps())?;
+                    let kept = fs::read(&vote_pending)
+                        .is_ok_and(|bytes| bytes.trim_ascii() != b"null");
+                    settle_intent(&sink.intent_path, &intent, runner.steps(), kept)?;
                 }
                 runner
             }
@@ -322,7 +325,16 @@ fn remove_intent(path: &Path) -> Result<(), String> {
     fs::remove_file(path).map_err(|error| format!("clear step intent {}: {error}", path.display()))
 }
 
-fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
+/// A review intent with a kept evaluated result resumes: publication continues without a new seat.
+fn settle_intent(
+    path: &Path,
+    intent: &Intent,
+    steps: &BatchSteps,
+    kept_review: bool,
+) -> Result<(), String> {
+    if kept_review && intent.step == "review" {
+        return remove_intent(path);
+    }
     // The intent is for the last published row, since a later attempt cannot begin before cleanup.
     if steps.rows.last().is_some_and(|row| {
         needs_intent(&intent.step)

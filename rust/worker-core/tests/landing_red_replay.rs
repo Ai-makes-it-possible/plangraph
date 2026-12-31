@@ -95,6 +95,7 @@ fn accepted(write: &Write, review_run: &str) -> Vote {
             guarded_paths: "none".into(),
         }],
         waiting: vec![],
+        summary: None,
     }
 }
 
