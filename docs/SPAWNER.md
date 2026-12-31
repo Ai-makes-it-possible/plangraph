@@ -57,44 +57,9 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
-Managed writer hooks enforce the admitted item roster and save a rejecting hook's diagnostic in the run. Writer turns and local gates use the shared library directory reported by the Python on the admitted tool PATH when that library exists. The [batch step providers](operations/batch-step-runner-actions.md) describe how the watcher reconciles a partially ended claim roster, as well as branch reservation and saved work. The [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks) covers attribution, build-drive floors and the clone hooks. Overflow review and writer results use the target's full receipt to save a terminal end on the origin. The owner lifecycle page supplies the observed status, and the result transport fetches the review output, served family and publication details.
-Terminal saves dispatch review verdicts to the keeper:
-- `verdict.json` audits outcomes; `verdict.delivered` stops replay.
-- Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.
-- Pre-verifier I/O/import failures retry at most three times; lock failures defer without journal writes.
-- Verifier exit codes govern retries. Configured keeper admission runs before launch and a failed admission refuses the launch. Dry runs leave admission untouched. A sending journal with a bound payload retries that exact decision against the keeper receipt. Historical sending records without a proven payload go to routing recovery.
-- Remove both journal and marker explicitly to requeue after repair.
-- Delivery markers stop retries even when the completion field is absent.
-Spawn records take `item_key` (or the legacy `item` alias) from the card, falling back to `PLANGRAPH_SPAWN_ITEM` only when neither card field supplies a value. Python and `pg-spawnd` require an ASCII `project:ID` key (at most 200 characters total and 180 in the ID); invalid explicit values stay null with a warning rather than falling through to another identity. Prompt mentions never supply an item key. Review/judge records without a key retain a `seat_item_missing` warning event. Main's verdict outbox above is the only automatic posting path; record-derived posting refuses a `--key` that differs from a recorded `item_key`, including null. At launch, item seats record the keeper's epoch, review round, head, and seat run in `request.verdict_binding`. Legacy records without a proven binding remain discoverable for routing recovery. A batch card's `item_keys` (valid keys, at most 50) are stored on the record and shown in local and remote `ps` rows. A landed part's seat is started with `plangraph review --head PART_HEAD --item KEY --item KEY`: the launcher refuses a malformed or oversized list before any route or spawn, deduplicates it in input order, and gives every route and split-seat card the first key as `item`, the whole list as `item_keys` and the resolved head as `diff_ref.head`; the merge close reader then counts that one run for every listed key at that exact head.
 
-Use the [review policy](../skills/batch-writer/SKILL.md#review-policy) to choose independent coverage.
-On the deployed two-seat admission path, the allocator assigns each spare family to one seat.
-It refuses before booking if it cannot fill the requested group.
+See [Writer result finalization](operations/spawner-writer-finalization.md).
 
-A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
-The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
-The writer passes its previous named fast-check failures to that host for replay before the affected suite and retries on its own host when the remote check times out under load.
-
-Python spawn identity removes repeated copies of the same project prefix before launching (for example, `demo:demo:KEY` becomes `demo:KEY`); other colon-qualified IDs remain intact. Record-derived completion SHAs must be exactly 40 hex characters, without trailing newlines; malformed heads refuse immediately rather than entering the persistence retry budget.
-The `evidence.json` manual path also refuses any supplied `item_key` or `key` that differs from `--key`, including null or conflicting aliases, before reading reviewer tokens or posting. Missing-seat events are deduplicated against launch events and remain persisted on dry runs and queue refusals.
-Companion records still bind the target when `evidence.json` is present: missing evidence identity cannot override a record's explicit null or different key, and malformed companion records fail closed. Git-config capture refusals also retain validated identity and launch/missing-seat events. The record-only path checks record identity independently of the evidence builder. Manual invocations always require `--key` (including legacy records); omission exits 2 before reading seat files or tokens. Non-dry completed Python dispatch saves also preserve missing-seat and launch events.
-`worker-core::writer_result::check_result` runs the mandatory Rust file-size
-gate before returning a checked result; export rechecks it before content gates,
-bundle sealing or publication. A refusal returns `HOLD gate file-size: <detail>`
-and no publish/push is attempted. Changed tracked files use the Python CI gate's
-1,000-line rule (D-5840), the tighter 728-line `docs/SPAWNER.md` cap, exemptions, binary
-detection, splitlines counting and baseline ratchet. CI still runs unchanged `tools/check_file_size.py` over all tracked files.
-The adjacent Rust changelog gate in slice S1b uses the run-base merge-base and the CI fragment/skip-trailer rule. It rejects each non-release `CHANGELOG.md` edit, including merge resolutions that lose inherited additions or invent lines (ordinary merges preserving parent edits pass); only a nonempty `Release:` final-paragraph trailer permits that commit to edit the ledger. Failures return `HOLD gate changelog: <detail>` before export or publish/push when an entry is required. Doc-only and empty commits do not require fragments or skip reasons, but the release restriction still applies.
-The S1c Rust docs-map gate reads committed `docs-map.d/` fragments, with a legacy `.docs-map` reader for older heads. Each matching head rule requires an update to one of its listed docs in `merge-base(base, head)..head`. Missing updates and invalid policy return `HOLD gate docs-map:` before export or publication. CI uses the same reader and checks both committed rule sets at the earlier enforcement date. A base that has moved past the branch point is compared with its merge with the head, as in the merge queue. Docs coverage and map validation run against the committed tree.
-
-Plain `ps` and its `--all-hosts` alias share the MCP merged listing, normalize configured host labels, and preserve fixed failure reasons with bounded exception-class and SSH-exit metadata. Doctor checks configured source directories in parallel (see [cross-host ps](spawner-ps.md)).
-`plangraph-spawn ps --local` lists the run records on the current host without querying configured SSH hosts. The feeder uses this option to look for a matching admission within the remaining launch deadline when a launch receipt is unreadable.
-Denied-tool OpenCode reviews exiting 1 preserve exact final verdicts from pending text without a stop frame, but not after an explicit non-stop finish; other transport-completion checks remain strict.
-Isolated OpenCode Go reviews accept credential rows with `active = 1` (legacy)
-or `active IS NULL` (v2 in use), never `active = 0`. Only the most recently updated
-eligible row is copied; ties prefer the most recently created row, then the smallest
-credential ID. This selection also applies to mixed legacy/v2 stores. A failed query or install reports
-`no row / inactive or store error`, not a login instruction; credentials stay out of logs and events.
 ### Doctor host source checks
 
 See [doctor checks](operations/spawner-doctor.md). To check Omnigraph health and read the plangraph project hub, run `python3 -m plangraph.spawner.doctor --memory-probe` with `og-memory` on PATH, `OG_MEMORY_BASE_URL` set to the graph route, and `OG_MEMORY_TOKEN_FILE` set to a private token file. See [queue](operations/spawner-admission-queue.md) for session names, the admission window and the age limit of route evidence, and [land-go](operations/spawner-land-go.md) for landing a batch on a GO row.
@@ -448,99 +413,7 @@ flowchart TD
 
 ## 3. Two-Stage Mathematical Routing Algorithm (`resolver.py`)
 
-Model selection is governed by a unified two-stage lexicographic optimization algorithm that decouples intelligence ramps, protects against price cliffs, prevents throughput distortion, and avoids double-counting prompt caching benefits.
-
-```mermaid
-flowchart TD
-    Candidates["Candidate Models (from SQLite / Combo)"] --> GateContext{"Phase 1 Gate:\nContext >= need_tokens?"}
-    GateContext -- No --> Drop1["Rejected"]
-    GateContext -- Yes --> GateCliff{"Phase 1 Gate:\nneed_tokens * tau_role <= price_cliff?"}
-    GateCliff -- No --> Drop2["Rejected (Price Cliff Buffer Guard)"]
-    GateCliff -- Yes --> GateIntel{"Phase 1 Gate:\nI(M) >= I_min?"}
-    GateIntel -- No --> Drop3["Dropped (or relaxed if empty)"]
-    GateIntel -- Yes --> Stage1["Phase 2: Calculate U_core(M)\nU_intel(M) - Cost(M)*gamma - Burn(M) + W_tier(M)"]
-    Stage1 --> FindMax["Find U_max = max(U_core)"]
-    FindMax --> EquivBand{"Filter Equivalence Band:\nU_max - U_core(M) <= epsilon?"}
-    EquivBand -- No --> RankLower["Ranked in lower priority bands"]
-    EquivBand -- Yes --> TieBreaker["Stage 2 Lexicographic Tie-Breaker:\nSort top candidates by Speed(M) tok/s"]
-    TieBreaker --> Winner["Selected Optimal Model M*"]
-```
-
-### Phase 1: Hard Gating & Price Cliff Trajectory Buffer
-
-Every candidate model $M$ must satisfy three hard gates:
-
-1. **Context Capacity**: $\text{Context}(M) \ge \text{need\_tokens}$
-2. **Multi-Turn Price Cliff Trajectory Buffer**:
-   To prevent multi-turn tool calling loops from crossing catastrophic pricing thresholds (e.g. Anthropic Claude Haiku 100K token price cliff), `need_tokens` is scaled by a role-specific trajectory factor $\tau_{\text{role}}$:
-   $$\text{Trajectory Tokens} = \text{need\_tokens} \times \tau_{\text{role}}$$
-   $$\text{Gate}_{\text{cliff}}(M) = \begin{cases} \text{Pass} & \text{if } M.\text{price\_cliff\_tokens} \text{ is None or } \text{Trajectory Tokens} \le M.\text{price\_cliff\_tokens} \\ \text{Reject} & \text{otherwise} \end{cases}$$
-
-| Role | Trajectory Factor $\tau_{\text{role}}$ | Rationale |
-|---|---|---|
-| `implement` / `worker` | **1.5×** | Multi-turn edit-test-debug loops generate significant cumulative context. |
-| `driver` / `orchestrate` | **1.3×** | Task dispatch and supervision generate moderate multi-turn context. |
-| `review` / `reviewer` | **1.1×** | Reviews read diffs and files with bounded conversation depth. |
-
-*Example*: At 70,000 tokens, Haiku (`price_cliff = 100000`) is rejected for workers ($70\text{k} \times 1.5 = 105\text{k} > 100\text{k}$) while safely admitted for reviewers ($70\text{k} \times 1.1 = 77\text{k} \le 100\text{k}$).
-
-3. **Intelligence Floor**: $I(M) \ge I_{\min}$ for the evaluated risk band.
-
----
-
-### Phase 2: Core Utility Scoring ($U_{\text{core}}$)
-
-The core utility score $U_{\text{core}}(M)$ balances intelligence, cost sensitivity, quota pool burn, and subscription priority:
-
-$$U_{\text{intel}}(M) = \alpha_{\text{role}} \cdot \left(\min\left(I(M) - I_{\min}, I_{\text{target}} - I_{\min}\right) + \max\left(0, I(M) - I_{\text{target}}\right) \cdot \beta_{\text{excess}}\right)$$
-
-$$U_{\text{core}}(M) = U_{\text{intel}}(M) - \text{Cost}(M) \cdot \gamma_{\text{cost}} - \text{Burn}(M) \cdot 1.0 + W_{\text{tier}}(M)$$
-
-#### Decoupled Risk & Competency Parameters
-
-By decoupling $I_{\text{target}} > I_{\min}$, the intelligence ramp rewards models that reach the target competency level while scaling excess capability according to task risk:
-
-| Risk Band | Min Floor $I_{\min}$ | Target Ramp $I_{\text{target}}$ | Cost Weight $\gamma_{\text{cost}}$ | Excess Weight $\beta_{\text{excess}}$ | Tie Equivalence $\epsilon$ | Reviewers |
-|---|---|---|---|---|---|---|
-| `low` | 37.5 | 41.0 | 15.0 | 0.2 | 0.5 | 0–1 |
-| `normal` | 44.0 | 47.0 | 10.0 | 0.4 | 0.5 | 1 |
-| `high` | 46.0 | 50.0 | 4.0 | 0.6 | 0.3 | 2 |
-| `critical` | 50.0 | 54.0 | 4.0 | 0.6 | 0.3 | 2 |
-
-#### Role Multiplier ($\alpha_{\text{role}}$)
-
-Role scaling amplifies intelligence gains above $I_{\min}$ for critical supervisory roles:
-- `implement` / `worker`: $\alpha_{\text{role}} = 1.0$
-- `driver` / `orchestrator`: $\alpha_{\text{role}} = 1.1$
-- `review` / `reviewer`: $\alpha_{\text{role}} = 1.2$
-
-#### Tier Priority Weights ($W_{\text{tier}}$)
-
-Guarantees subscription and free pools are prioritized over paid per-token APIs:
-$$W_{\text{tier}}(M) = \begin{cases} (4 - \text{rung}(M)) \times 3.5 & \text{if } \text{rung}(M) \le 4 \\ -35.0 & \text{otherwise (unknown)} \end{cases}$$
-- `trial` (rung 0): $+14.0$
-- `free` (rung 1): $+10.5$
-- `credit` (rung 2): $+7.0$
-- `subscription` (rung 3): $+3.5$
-- `paid` (rung 4): $0.0$
-
----
-
-### Stage 2: Lexicographic Throughput Tie-Breaker
-
-Linear throughput bonuses in primary utility scoring previously allowed fast models to override up to 18 points of intelligence. Plangraph confines throughput strictly to a **two-stage lexicographic tie-breaker**:
-
-1. Find the highest core utility among surviving candidates:
-   $$U_{\max} = \max_{M \in \mathcal{C}} U_{\text{core}}(M)$$
-2. Collect the equivalence band of candidates whose utility is within $\epsilon$ of $U_{\max}$:
-   $$\mathcal{C}_{\text{top}} = \{ M \in \mathcal{C} \mid U_{\max} - U_{\text{core}}(M) \le \epsilon \}$$
-   *(where $\epsilon = 0.5$ for low/normal risk, $\epsilon = 0.3$ for high/critical risk)*
-3. Resolve ties within $\mathcal{C}_{\text{top}}$ by verified token generation speed:
-   $$M^* = \arg\max_{M \in \mathcal{C}_{\text{top}}} \text{Speed}(M)$$
-
-Candidates with noticeably inferior core utility ($> \epsilon$ points lower) can **never** win solely by virtue of generation speed.
-
----
+See [Two-stage routing algorithm](operations/spawner-routing-algorithm.md).
 
 ### Input Contract, Fail-Closed Rules and Sensitivity
 

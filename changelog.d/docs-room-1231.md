@@ -1,0 +1,1 @@
+Move five self-contained sections out of the three full pages docs/host-tools.md, docs/keeper-operations.md and docs/SPAWNER.md into docs/operations/ pages (text unchanged, relative links adapted), each leaving its heading and one linking line, so every page has more than 100 lines of room again.
