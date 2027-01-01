@@ -126,6 +126,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_finished_answer_survives_a_curl_that_never_reads_its_header() {
         let dir = tempfile::tempdir().unwrap();

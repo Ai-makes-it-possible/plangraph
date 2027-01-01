@@ -246,7 +246,7 @@ JSON argv push hook receiving the same event. No existing push implementation or
 contract, not a claim of live integration. Both hooks must be wired by deployment.
 Without a hook, events wait in a durable queue. Successful channels are
 checkpointed independently. Each standing active identity is suppressed until
-recovery or a new identity; delivery is at-least-once across a crash during acknowledgement. A delivery command that closes its stdin unread is no failure; its exit status decides.
+recovery or a new identity; delivery is at-least-once across a crash during acknowledgement.
 Systemd prevents concurrent ticks of this service; do not run manual concurrent
 instances against its state directory. Routing advances despite pending push;
 the queue retains its head and newest 255 events, reporting overflow on stderr.

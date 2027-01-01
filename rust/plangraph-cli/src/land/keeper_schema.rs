@@ -12,6 +12,7 @@
 use super::git;
 use crate::keeper_deployment_schema as native;
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -50,14 +51,12 @@ pub fn parse_latest(python: &dyn Fn() -> Command, text: &str) -> Result<u32, Str
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("the keeper registry reader is unavailable: {e}"))?;
-    pg_worker_core::host_command::feed_stdin(
-        &mut child
-            .stdin
-            .take()
-            .ok_or("no stdin for the registry reader")?,
-        request.as_bytes(),
-    )
-    .map_err(|e| format!("the keeper registry reader: {e}"))?;
+    child
+        .stdin
+        .take()
+        .ok_or("no stdin for the registry reader")?
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("the keeper registry reader: {e}"))?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());

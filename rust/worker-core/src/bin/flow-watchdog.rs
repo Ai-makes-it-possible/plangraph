@@ -21,7 +21,7 @@ use rules::*;
 use serde::Deserialize;
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::Path,
     process::{Command, Stdio},
 };
@@ -97,9 +97,11 @@ fn deliver(variable: &str, event: &str) -> Result<bool, Box<dyn std::error::Erro
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()?;
-    let mut stdin = child.stdin.take().ok_or("missing stdin")?;
-    let written = pg_worker_core::host_command::feed_stdin(&mut stdin, event.as_bytes());
-    drop(stdin);
+    let written = child
+        .stdin
+        .take()
+        .ok_or("missing stdin")?
+        .write_all(event.as_bytes());
     if !child.wait()?.success() {
         return Ok(false);
     }

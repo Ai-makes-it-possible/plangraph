@@ -1,6 +1,7 @@
 //! Cut a plain branch in a private clone and publish it only after the pinned gate accepts it.
 use super::{cut_gate, cut_ref, git};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -143,11 +144,7 @@ fn with_input(mut command: Command, input: &[u8], step: &str) -> Result<Vec<u8>,
         .stdin
         .take()
         .ok_or_else(|| format!("cut: {step}: missing child input pipe"))?;
-    collect_with_writer(
-        child,
-        move || pg_worker_core::host_command::feed_stdin(&mut stdin, input),
-        step,
-    )
+    collect_with_writer(child, move || stdin.write_all(input), step)
 }
 
 /// Drain the child concurrently with the input writer and collect both results.

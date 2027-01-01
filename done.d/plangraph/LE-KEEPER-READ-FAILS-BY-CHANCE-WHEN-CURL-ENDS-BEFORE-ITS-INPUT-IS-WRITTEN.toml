@@ -6,4 +6,4 @@ proof = "rust/pg-spawnd/src/lane_keeper.rs::tests::a_finished_answer_survives_a_
 [[point]]
 text = "By search: every write_all into a child stdin pipe that returned before the child status is repaired or listed with its reason."
 state = "proved"
-proof = "rust/worker-core/src/host_command_tests.rs::input_to_a_child_that_ended_unread_is_no_failure"
+proof = "changelog.d/keeper-read-curl-header-from-file.md lists every site with its reason; rust/worker-core/src/host_command_tests.rs::input_to_a_child_that_ended_unread_is_no_failure holds the Keeper read rule"

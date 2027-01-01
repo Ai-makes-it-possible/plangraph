@@ -1,5 +1,6 @@
 //! Cheap writer gates against the index and its proposed commit message.
 
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -246,9 +247,12 @@ fn staged_tip(tree: &str, parent: Option<&str>, message: &[u8]) -> Result<String
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let mut stdin = child.stdin.take().ok_or("missing commit-tree stdin")?;
-    pg_worker_core::host_command::feed_stdin(&mut stdin, message).map_err(|e| e.to_string())?;
-    drop(stdin);
+    child
+        .stdin
+        .take()
+        .ok_or("missing commit-tree stdin")?
+        .write_all(message)
+        .map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err("cannot inspect staged commit".into());
