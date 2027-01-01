@@ -192,6 +192,9 @@ fn lane_request_with(
 mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
+#[path = "lane_admit/pick_brief.rs"]
+#[cfg(target_os = "linux")]
+mod pick_brief;
 #[path = "lane_admit/registration.rs"]
 #[cfg(target_os = "linux")]
 mod registration;
