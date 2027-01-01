@@ -123,7 +123,7 @@ The pool's runners share one computer, so a pool job starts `nproc / CI_POOL_RUN
 
 ### Which jobs use the pool
 
-Only merge-group runs use it, and only the jobs `postgres-fixtures-build`, `helper`, `rust` and `rust-spike` may. The `rust-test` shards may not: their tests read `/proc` of other processes and start user scopes, and a pool runner mounts `/proc` with `hidepid=invisible` and its service has no user systemd bus.
+Only merge-group runs use it, and only the jobs `rust` and `rust-spike` are handed out. `postgres-fixtures-build` and `helper` run on GitHub, because a pool run builds them with an empty target folder and four of them broke their 30 minute limit on 2026-12-31; they return to the hand-out when a warm pool build under 15 minutes is proven. The `rust-test` shards may not: their tests read `/proc` of other processes and start user scopes, and a pool runner mounts `/proc` with `hidepid=invisible` and its service has no user systemd bus.
 
 The `runs-on` expressions of the four pool jobs ask for the event, so no output or variable leads a pull request, a push or a dispatch of these jobs to a `plangraph-queue-*` label.
 
