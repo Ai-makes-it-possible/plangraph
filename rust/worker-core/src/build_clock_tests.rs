@@ -108,6 +108,7 @@ fn compiler_outside(dir: &Path, seconds: u32) -> std::process::Child {
 }
 
 /// What a build leaves running in its group is stopped when the build ends.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_descendant_left_in_the_group_is_stopped_when_the_leader_ends() {
     let folder = tempfile::tempdir().unwrap();

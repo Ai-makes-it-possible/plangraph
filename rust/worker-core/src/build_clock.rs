@@ -40,9 +40,16 @@ pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<
     let mut seen = Stamp::default();
     let mut moved = started;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            stop_group(child.id());
-            break status;
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                stop_group(child.id());
+                break status;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                stop(&mut child);
+                return Err(error);
+            }
         }
         let now = Instant::now();
         let stamp = Stamp::of(&child, target.as_deref(), &stdout, &stderr);
@@ -99,13 +106,23 @@ impl Stamp {
 
 /// The target folder the command builds into: its own setting, else this process's.
 fn target_dir(command: &Command) -> Option<PathBuf> {
-    match command
+    let named = match command
         .get_envs()
         .find(|(key, _)| *key == "CARGO_TARGET_DIR")
     {
         Some((_, value)) => value.map(PathBuf::from),
         None => std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
+    }?;
+    // A compiler names its output folder by an absolute path: a relative target is made one
+    // from the command's folder.
+    if named.is_absolute() {
+        return Some(named);
     }
+    let base = command
+        .get_current_dir()
+        .map(Path::to_owned)
+        .or_else(|| std::env::current_dir().ok())?;
+    Some(base.join(named))
 }
 
 /// Processor time, in clock ticks, of every process of the command's group and of every

@@ -298,8 +298,13 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         artifact_row("pg-policy", &artifact),
         artifact_row("plangraph", &ci_artifact)
     );
+    let wrapper = fixture.join("cargo-fixture");
+    crate::executable_test_support::write_executable(
+        &wrapper,
+        "#!/bin/sh\nif [ \"$1\" = -vV ]; then test -z \"$FIXTURE_VV_FAILS\" && echo 'cargo 1.0.0 (fixture)'; exit $?; fi\nexec git \"$@\"\n",
+    );
     let cargo = || {
-        let mut command = Command::new("git");
+        let mut command = Command::new(&wrapper);
         command
             .args([
                 "-c",
@@ -384,6 +389,55 @@ fn writer_provenance_prepares_origin_relative_to_source() {
             fs::read(again.executable).unwrap(),
             b"protected policy artifact"
         );
+        // A lease the caller already holds is handed over and ended on a reuse as on a build,
+        // before the push: the reuse neither builds nor waits for another lease.
+        let ended = std::rc::Rc::new(std::cell::Cell::new(false));
+        struct Held(std::rc::Rc<std::cell::Cell<bool>>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        let mut unused = cargo();
+        unused.env("FIXTURE_EXPECTED", "a-target-that-no-build-uses");
+        let handed = ended.clone();
+        let kept = prepare_with(
+            &root,
+            &base,
+            unused,
+            {
+                let target = target.clone();
+                move |_, cargo| {
+                    // As the caller's lease: it names the target it holds.
+                    cargo
+                        .env("CARGO_TARGET_DIR", &target)
+                        .env("CARGO_BUILD_BUILD_DIR", &target);
+                    Ok(Some(Box::new(Held(handed))))
+                }
+            },
+            true,
+        )
+        .unwrap();
+        assert!(ended.get(), "the held lease outlives the reuse");
+        drop(kept);
+        // The programs sit beside the leased target, not inside it.
+        assert!(fixture.join("writer-publication-programs").is_dir());
+        assert!(!target.join("writer-publication-programs").exists());
+        // A toolchain that does not answer, and every setting that changes the compiler's
+        // output, is another toolchain: nothing is reused and the build (which fails here) runs.
+        for (name, value) in [
+            ("FIXTURE_VV_FAILS", "1"),
+            ("CARGO_BUILD_TARGET", "other-target"),
+            ("RUSTC", "other-rustc"),
+            ("RUSTFLAGS", "-Cdebuginfo=0"),
+            ("CARGO_ENCODED_RUSTFLAGS", "-Cdebuginfo=0"),
+        ] {
+            let mut other = cargo();
+            other.env("FIXTURE_EXPECTED", "a-target-that-no-build-uses");
+            other.env(name, value);
+            let failure = prepare_publication(&root, &base, other).err();
+            assert!(failure.is_some(), "{name} did not change the toolchain");
+        }
     }
     assert_eq!(git(&record.checkout, &["rev-parse", "HEAD"]), base);
     // The legacy preflight gets the CI CLI built here instead of building it cold.
@@ -392,7 +446,7 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         b"protected ci cli artifact"
     );
     // Nothing is kept for this commit any more, so this publication builds and finds no artifact.
-    let _ = fs::remove_dir_all(target.join("writer-publication-programs"));
+    let _ = fs::remove_dir_all(fixture.join("writer-publication-programs"));
     let failure = prepare_publication(&root, &base, cargo()).err().unwrap();
     assert!(failure.contains("stage pg-policy"), "{failure}");
     #[cfg(target_os = "linux")]

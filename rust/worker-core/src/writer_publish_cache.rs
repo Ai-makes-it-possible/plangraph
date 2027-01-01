@@ -6,9 +6,10 @@
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::{
     fs,
-    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 #[cfg(unix)]
@@ -20,8 +21,10 @@ use std::{
 /// The folder beside the writer build target that holds every entry.
 const FOLDER: &str = "writer-publication-programs";
 /// Commits whose programs are kept, the newest used first.
+#[cfg(unix)]
 pub(super) const KEEP: usize = 6;
 /// An entry unused for this long is removed, whatever the number.
+#[cfg(unix)]
 const MAX_AGE: Duration = Duration::from_secs(14 * 86_400);
 
 pub(super) struct Cache {

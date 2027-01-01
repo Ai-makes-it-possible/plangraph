@@ -421,6 +421,14 @@ fn prepare_in(
     // A program built from this very commit by this toolchain is reused after the checks of the
     // cache; only what is missing is built, under the lease.
     let stage = home.map(|_| root.join(".git"));
+    // The caller's lease comes first, on a reuse as on a build: a lease it already holds is
+    // handed over here and ended before the push, and the leased target names the cache.
+    let lease = lease(root, &mut cargo).map_err(|error| {
+        format!(
+            "writer publication: policy lease: {}",
+            crate::redact::redact(&error)
+        )
+    })?;
     let cache = locate_cache(&cargo, root, base);
     let wants_ci = with_ci_cli && root.join(CI_MANIFEST).is_file();
     let kept_policy = cache
@@ -430,16 +438,6 @@ fn prepare_in(
         .as_ref()
         .filter(|_| wants_ci)
         .and_then(|c| c.take(CI_CLI, stage.as_deref()));
-    let lease = if kept_policy.is_none() || (wants_ci && kept_ci.is_none()) {
-        lease(root, &mut cargo).map_err(|error| {
-            format!(
-                "writer publication: policy lease: {}",
-                crate::redact::redact(&error)
-            )
-        })?
-    } else {
-        None
-    };
     cargo
         .env_remove("PG_POLICY_BIN")
         .env("GIT_NO_REPLACE_OBJECTS", "1");
@@ -744,13 +742,15 @@ fn detached_in(
     Ok(directory)
 }
 
-/// The cache of programs for this protected commit and toolchain, beside the writer build target
-/// on the host's work drive. Without a resolved target or a toolchain that names itself there is
-/// none, and everything is built as before.
+/// The cache of programs for this protected commit and toolchain, beside the build target the
+/// caller leased (the one its command names). Without that target or a toolchain that names
+/// itself there is none, and everything is built as before. The toolchain is named by its
+/// `cargo -vV` and by the settings that change what the compiler produces.
 fn locate_cache(cargo: &Command, root: &Path, base: &str) -> Option<cache::Cache> {
     #[cfg(target_os = "linux")]
     {
-        let parent = crate::cargo_build_target::resolve_writer().ok()?.primary;
+        let target = PathBuf::from(setting(cargo, "CARGO_TARGET_DIR")?);
+        let parent = target.parent()?.to_owned();
         let mut version = Command::new(cargo.get_program());
         version.arg("-vV").current_dir(root);
         for (key, value) in cargo.get_envs() {
@@ -761,14 +761,40 @@ fn locate_cache(cargo: &Command, root: &Path, base: &str) -> Option<cache::Cache
         }
         let output =
             host_command::capture_with_environment(&mut version, Duration::from_secs(20)).ok()?;
+        if !output.status.success() {
+            return None;
+        }
         let mut identity = output.stdout;
         identity.extend_from_slice(&output.stderr);
+        for name in [
+            "CARGO_BUILD_TARGET",
+            "RUSTC",
+            "RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "RUSTFLAGS",
+            "CARGO_BUILD_RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+        ] {
+            identity.extend_from_slice(format!("\n{name}=").as_bytes());
+            if let Some(value) = setting(cargo, name) {
+                identity.extend_from_slice(value.as_encoded_bytes());
+            }
+        }
         (!identity.is_empty()).then(|| cache::Cache::new(&parent, base, &identity))
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (cargo, root, base);
         None
+    }
+}
+
+/// A setting of the build: the command's own, else this process's.
+#[cfg(target_os = "linux")]
+fn setting(cargo: &Command, name: &str) -> Option<std::ffi::OsString> {
+    match cargo.get_envs().find(|(key, _)| *key == name) {
+        Some((_, value)) => value.map(ToOwned::to_owned),
+        None => std::env::var_os(name),
     }
 }
 
