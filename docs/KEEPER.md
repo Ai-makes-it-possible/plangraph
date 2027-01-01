@@ -314,6 +314,10 @@ failure. Proposed, not applied: `docs/proposals/keeper-ci-config.md`. The decisi
 
 ## Legacy and decision closes
 
+For a claimed item with Git evidence, `plangraph decision check-claimed-close`
+returns the protected main commit and the matching row together. Use the exact
+decision ID from the log. An unreadable or ambiguous row cannot prove closure.
+
 X7b covers the two ways work leaves the system without ever going through a review: a
 historical commit as proof, and a router decision that closes a whole batch.  Both are
 **router-only and legacy-only** — nothing on the normal `standard`/`high` path changes.
