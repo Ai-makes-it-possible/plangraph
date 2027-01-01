@@ -397,18 +397,13 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
     // younger one stays.
     assert!(!older.exists(), "{report:?}");
     assert!(younger.is_dir());
-    // At 90 GB free the younger target is kept because the floor is met; under pressure
-    // because it is not old enough.
-    let reason = if free == 90 << 30 {
-        "floor_met"
-    } else {
-        "young"
-    };
+    // The younger target is kept as "young" at every free space, also at 90 GB, where the
+    // floor is met: the age check comes before the floor check.
     assert!(
         report
             .kept
             .iter()
-            .any(|row| row.path == younger && row.reason == reason),
+            .any(|row| row.path == younger && row.reason == "young"),
         "{report:?}"
     );
 }
