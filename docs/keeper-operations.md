@@ -702,6 +702,7 @@ lease. A missing or unhealthy deployment does not hold the item open: the close
 records it as a duty, which `plangraph merge-close --undeployed --json` lists.
 When the host registry or the deploy manifest cannot be read, the duty has the
 host and unit `unresolved`, and the next apply pass classifies it again.
+Finished lanes, `Closes:` rows and the router's decision close: [merged close](keeper/merged-close.md), [decision close](keeper/keeper-decision-close.md).
 A Keeper whose database has no duty tables yet keeps the deployment gate, so that
 no duty is lost.
 

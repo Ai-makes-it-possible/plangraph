@@ -35,7 +35,7 @@ pub(super) fn with_keeper(name: &str, test: impl FnOnce(&Keeper)) {
 }
 
 /// The Keeper's tables without PostgreSQL: its migrations, less what SQLite cannot say.
-fn sqlite(py: &Python) -> Object<'_> {
+pub(in crate::keeper_policy::refresh_preview) fn sqlite(py: &Python) -> Object<'_> {
     let sqlite = py.module("sqlite3").unwrap();
     let none = py.module("builtins").unwrap().attr("None").unwrap();
     let conn = sqlite

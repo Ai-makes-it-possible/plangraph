@@ -1,0 +1,6 @@
+item = "plangraph:LE-CLOSE-MERGED-COUNTS-MERGED-OR-SUPERSEDED-LANES-AS-OPEN"
+
+[[point]]
+text = "close-merged on NATIVE-CARGO-COMMAND-LEASE closes with both lanes classified (spec: merged, d6960: superseded); tests cover ancestor, byte-identical, superseded-by-same-Plan-Item and a lane with real unmerged work (still refused)"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/lane_classification/tests.rs::ancestor_and_byte_identical_lanes_are_finished, rust/plangraph-cli/src/keeper_policy/lane_classification/tests.rs::a_later_commit_of_the_same_item_supersedes_an_earlier_revision, rust/plangraph-cli/src/keeper_policy/lane_classification/tests.rs::real_unmerged_work_stays_open, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lane_close_tests.rs::close_guard_refuses_unmerged_work_and_passes_finished_lanes, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lane_close_reply_tests.rs::close_reply_names_each_lane_with_its_class"

@@ -42,6 +42,7 @@ mod host_load;
 mod install_current;
 mod item_review;
 mod keeper;
+mod keeper_routes;
 #[cfg(test)]
 mod keeper_tests;
 mod land_queue;
@@ -101,6 +102,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "integration.unproven",
     "quota.runway",
     "keeper.health",
+    keeper_routes::ID,
     fleet_projection::ID,
     "oversight.stale",
     "oversight.unit",
@@ -212,6 +214,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         land_queue::ID => land_queue::evaluate(ctx),
         ci_waiting::ID => ci_waiting::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
+        keeper_routes::ID => keeper_routes::evaluate(ctx),
         fleet_projection::ID => fleet_projection::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),

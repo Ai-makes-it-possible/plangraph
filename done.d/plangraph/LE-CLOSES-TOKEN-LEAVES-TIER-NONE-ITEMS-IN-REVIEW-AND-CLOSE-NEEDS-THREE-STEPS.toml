@@ -1,0 +1,6 @@
+item = "plangraph:LE-CLOSES-TOKEN-LEAVES-TIER-NONE-ITEMS-IN-REVIEW-AND-CLOSE-NEEDS-THREE-STEPS"
+
+[[point]]
+text = "By test: a merged row with Closes: key closes a tier-none item to done in one md-sync pass, or leaves it flagged with the exact missing code in the sync log (live_evidence_missing, decision evidence); an item that needs seats or a deploy row stays in_review with the reason logged. Merged, CI green."
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_sync_tests.rs::a_named_reason_closes_the_item_in_the_same_pass, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_sync_tests.rs::missing_proof_is_reported_with_its_code_and_nothing_is_added, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_sync_store_tests.rs::a_closes_row_closes_the_stored_item_in_one_pass, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_sync_store_tests.rs::a_stored_item_that_lacks_a_proof_stays_in_review_with_the_reason"

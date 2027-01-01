@@ -7,7 +7,7 @@
 mod apply;
 mod list;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::{
     batch::{invoke, method},

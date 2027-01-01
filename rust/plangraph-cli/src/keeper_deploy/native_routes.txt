@@ -1,0 +1,7 @@
+# Routes the native Keeper service adds to the Python tables on every start.
+# Routes that a setting of the service turns on are not listed: a Keeper may lack them.
+GET feeder_backoff
+POST feeder_backoff
+GET undeployed
+POST review_return
+POST spec_gate

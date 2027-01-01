@@ -1,8 +1,8 @@
 //! Warm hosted lane checks from one repository ref listing at the pinned tip.
-use super::{observations::timeout, Object, Python, Result};
+use super::{observations::timeout, python::lane_close, Object, Python, Result};
 use crate::{
     deploy_manifest::stamp::object_id,
-    keeper_policy::{lane_ancestry, merge_refresh::valid_ref},
+    keeper_policy::{lane_ancestry, merge_refresh::valid_ref, refresh_observations},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,14 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Read evidence for every relevant hosted branch once and fill Keeper's frozen lane cache.
+/// Prove the content of the items' lanes, then read evidence for every relevant hosted branch once
+/// and fill Keeper's frozen lane cache.
 pub(super) fn warm<'py>(
     py: &'py Python,
     scan: &Object<'py>,
     git: &Object<'py>,
     project: &Object<'py>,
     index: &Object<'py>,
-    slugs: &BTreeSet<String>,
+    keys: &[&str],
 ) -> Result<()> {
     let sources = py.module("plangraph.keeper.context_sources")?;
     let repo_ref = sources.method("_repo_ref", &[git, project])?;
@@ -31,37 +32,42 @@ pub(super) fn warm<'py>(
     if !refs.truth()? {
         return Ok(());
     }
-    let names: Vec<String> = refs.tuple_at(0)?.decode_json()?;
-    let remotes = py
-        .module("builtins")?
-        .method("list", &[&refs.tuple_at(1)?])?;
-    let remotes: BTreeSet<String> = remotes.decode_json()?;
-    let shas: BTreeMap<String, String> = refs.tuple_at(2)?.decode_json()?;
-    let branches: Vec<_> = names
-        .iter()
-        .filter_map(|full| {
-            hosted_branch(full, &reference, &remotes, slugs).map(|short| (full, short))
-        })
-        .collect();
-    if branches.is_empty() || !remotes.contains("origin") {
-        return Ok(());
-    }
-    let origin = sources.method(
-        "_ok",
-        &[git, &repo, &py.json(&["remote", "get-url", "origin"])?],
-    )?;
-    let Some(origin): Option<String> = origin.decode_json()? else {
-        return Ok(());
-    };
-    let hosted = sources.method("_github_repo", &[&py.text(origin.trim())?])?;
-    if !hosted.truth()? {
-        return Ok(());
-    }
+    let lane_close::Heads {
+        names,
+        remotes,
+        shas,
+    } = lane_close::heads(py, &refs)?;
     let target: Option<String> = index.method("get", &[&py.text("target")?])?.decode_json()?;
     let target = target
         .as_deref()
         .filter(|sha| object_id(sha))
         .unwrap_or(&reference);
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout(py, 4.)?);
+    let listing = lane_close::Refs {
+        names: &names,
+        remotes: &remotes,
+        shas: &shas,
+        reference: &reference,
+    };
+    py.native(|| lane_close::prove_items(Path::new(&path), &listing, target, keys, deadline));
+    let slugs: BTreeSet<String> = keys
+        .iter()
+        .filter_map(|key| refresh_observations::item_id(key))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let branches: Vec<_> = names
+        .iter()
+        .filter_map(|full| {
+            hosted_branch(full, &reference, &remotes, &slugs).map(|short| (full, short))
+        })
+        .collect();
+    if branches.is_empty() {
+        return Ok(());
+    }
+    let Some(hosted) = lane_close::hosted(py, &sources, git, &repo, &remotes)? else {
+        return Ok(());
+    };
+    let hosted = py.text(&hosted)?;
     let tips: BTreeSet<_> = branches
         .iter()
         .filter_map(|(full, _)| shas.get(*full).cloned())

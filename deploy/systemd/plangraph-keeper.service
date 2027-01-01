@@ -4,8 +4,8 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/code/plangraph/.claude/worktrees/proposal
-Environment=PYTHONPATH=%h/code/plangraph/.claude/worktrees/proposal/src
+WorkingDirectory=%h/code/plangraph
+Environment=PYTHONPATH=%h/code/plangraph/src
 Environment=PG_LANDING_HOSTS=%h/.config/plangraph/hosts.json
 # Keeper threads can retain separate allocator arenas. Two arenas limit memory growth from fragmentation.
 Environment=MALLOC_ARENA_MAX=2

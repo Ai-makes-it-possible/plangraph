@@ -297,6 +297,20 @@ fn body_items(message: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+static TARGET: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)\bThis reverts commit ([0-9a-f]{7,40})\b").unwrap());
+static DROP: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)^Train [0-9]+: drop([ \t]|$)").unwrap());
+
+/// Whether a commit message undoes work: a revert or a historical train drop.
+pub(super) fn cancels(message: &str) -> bool {
+    let subject = message.lines().next().unwrap_or_default();
+    TARGET.is_match(message)
+        || DROP.is_match(subject)
+        || !trailer_values(message, "Dropped-Part").is_empty()
+        || subject.to_ascii_lowercase().starts_with("revert")
+}
+
 struct Revert {
     target: Option<String>,
     names: BTreeSet<String>,
@@ -304,26 +318,17 @@ struct Revert {
 
 impl Revert {
     fn from_message(message: &str, work: &[String]) -> Option<Self> {
-        static TARGET: LazyLock<regex::Regex> = LazyLock::new(|| {
-            regex::Regex::new(r"(?i)\bThis reverts commit ([0-9a-f]{7,40})\b").unwrap()
-        });
         static LEGACY: LazyLock<regex::Regex> = LazyLock::new(|| {
             regex::Regex::new(r"(?i)\brevers(?:e|t)\w* (?:[^\n]*?merge )?([0-9a-f]{7,40})\b")
                 .unwrap()
         });
-        static DROP: LazyLock<regex::Regex> =
-            LazyLock::new(|| regex::Regex::new(r"(?i)^Train [0-9]+: drop([ \t]|$)").unwrap());
+        if !cancels(message) {
+            return None;
+        }
         let subject = message.lines().next().unwrap_or_default();
         let dropped = trailer_values(message, "Dropped-Part");
         let target = TARGET.captures(message);
         let drop = DROP.is_match(subject);
-        if target.is_none()
-            && !drop
-            && dropped.is_empty()
-            && !subject.to_ascii_lowercase().starts_with("revert")
-        {
-            return None;
-        }
         let names: BTreeSet<_> = dropped.into_iter().chain(work.iter().cloned()).collect();
         let target = target.or_else(|| {
             (drop && names.is_empty())

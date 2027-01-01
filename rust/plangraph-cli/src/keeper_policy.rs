@@ -5,10 +5,14 @@ mod claim_activity;
 #[cfg(unix)]
 mod claim_watchdog;
 pub(crate) mod decision_parts;
+#[cfg(unix)]
+mod decision_sync;
 pub mod deploy_hold;
 mod deploy_pending;
 mod deploy_snapshot;
 mod lane_ancestry;
+#[cfg(unix)]
+mod lane_classification;
 mod local;
 mod merge_refresh;
 mod merge_scope;

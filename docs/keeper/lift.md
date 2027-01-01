@@ -50,6 +50,7 @@ listed items were open and marked, in a `messages` row with trace `lift-done`; t
 never takes another mark, so a second run writes no event and leaves a mark set later. An
 answer such as "some" is another option and lifts nothing: write the remaining list as a new
 question for the owner to confirm.
+The lift tests build the real store over SQLite; the decision-sync tests use the same one.
 
 ## Release order
 

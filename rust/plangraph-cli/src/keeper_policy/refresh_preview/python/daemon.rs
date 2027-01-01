@@ -229,6 +229,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
             py.bind_spec_prerequisites(&store)?;
             py.bind_keeper_rules(&store)?;
         }
+        py.bind_direct_decision_close(&store)?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
         py.bind_commit_aliases(&config)?;
         let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
@@ -250,6 +251,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;
         super::pr_list::install(py)?;
+        py.bind_decision_sync()?;
         let settings: Value = settings.decode_json()?;
         if let Some(path) = settings["ready_file"].as_str() {
             let (host, port): (String, u16) = server.attr("server_address")?.decode_json()?;

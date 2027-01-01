@@ -567,7 +567,7 @@ The keeper runs oversight every minute. The [inbox guide](operations/oversight-i
 fleet collection, cause rollups, acknowledging the opening you inspected, deletion candidates and the failed-unit baseline.
 The fleet inbox uses each reporting host’s registry for ownership. Findings stay visible if that lookup fails.
 For `plangraph-keeper.service`, `timer.noisy` reads errors from every journal line. The guide also covers
-`units.service-failed` (one line per failed manifest unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+`units.service-failed` (one line per failed manifest unit), `keeper.waiting` (replaced the Python oversight-check unit) and `keeper.routes` (a route of main that the running Keeper does not serve).
 [`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A failed
 unit of the manifest is named also when its file is gone. `keeper.fleet-projection` checks the complete published snapshot up to 256 MiB. A forced `oversight run --check host.load` neither files
 nor clears the overflow finding and takes up no line to send. On workers, `plangraph oversight run --check

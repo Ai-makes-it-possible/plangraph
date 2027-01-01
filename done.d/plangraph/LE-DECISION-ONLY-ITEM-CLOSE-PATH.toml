@@ -1,0 +1,6 @@
+item = "plangraph:LE-DECISION-ONLY-ITEM-CLOSE-PATH"
+
+[[point]]
+text = "A test defines a decision-only item with review_tier none and evidence_kinds [decision], writes a D-row with the CLOSE token, and the router principal closes it in one close --decision-ref call with no claim; the keeper refusals for a missing token or tier name the missing piece; router-core carries the checklist line. Also (from KEEPER-DECISION-CLOSE): tests: row present/absent, key mismatch refused, non-main ref refused; one real close without a router batch."
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_close_tests.rs::the_router_closes_a_declared_item_from_open_in_one_call, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_close_tests.rs::each_refusal_names_the_missing_piece_and_keeps_the_item_open, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_close_tests.rs::only_a_readable_row_on_origin_main_closes, rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_guard_tests.rs::an_unmerged_row_and_another_role_add_nothing, skills/router-core/SKILL.md::Closing a decision-only item"

@@ -1,0 +1,16 @@
+item = "plangraph:LE-KEEPER-LIVE-TREE-BEHIND-MAIN"
+
+[[point]]
+text = "pg close-merged answers on the live keeper (a refused call names a bad_state or evidence reason, never no route)"
+state = "live"
+proof = "after the host release restarts the Keeper: plangraph close-merged on a finished key prints a bad_state or evidence reason, not no route"
+
+[[point]]
+text = "the keeper unit's PYTHONPATH and WorkingDirectory resolve to the main checkout"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_deploy/route_parity_tests.rs::the_keeper_unit_runs_from_the_main_checkout"
+
+[[point]]
+text = "the route-table check alarms when a route of main is missing (test); merged, CI green, one non-writer review."
+state = "proved"
+proof = "rust/plangraph-cli/src/oversight/checks/keeper_routes_tests.rs::a_missing_route_of_main_alarms_and_a_complete_keeper_does_not, rust/plangraph-cli/src/keeper_deploy/route_parity_tests.rs::a_route_of_main_that_the_keeper_lacks_is_named_per_method"

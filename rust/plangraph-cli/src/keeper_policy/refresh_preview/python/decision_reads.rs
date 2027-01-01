@@ -42,6 +42,8 @@ struct Scope {
     head: Option<String>,
     /// The class of the strict read that just failed, for the lenient read behind it.
     failed: Option<&'static str>,
+    /// The question answer must also use the result of a failed pre-lock read.
+    keep_failed_read: bool,
     armed: bool,
     /// The running attempt has taken the document.
     used: bool,
@@ -59,6 +61,17 @@ thread_local! {
 /// Use the scope of this thread's request, if it has one.
 fn scoped<T>(work: impl FnOnce(&mut Scope) -> T) -> Option<T> {
     SCOPE.with(|scope| scope.borrow_mut().as_mut().map(work))
+}
+
+/// Warm the question's snapshot outside the request lock, before the answer checks its authority.
+pub(super) fn warm_question_answer(py: &Python, store: &Object<'_>) -> Result<()> {
+    if scoped(|scope| scope.keep_failed_read = true).is_none() {
+        return Ok(());
+    }
+    let adapter = store.method("_adapter", &[&py.text("decisions")?])?;
+    let timing = py.module("plangraph.keeper.timing")?;
+    let outside = timing.method("outside_request_lock", &[])?;
+    py.with(&outside, |_| read(py, &adapter))
 }
 
 /// Wrap the request's steps; the Keeper's own code stays as it is.
@@ -184,7 +197,7 @@ fn names_a_decision(py: &Python, verb: &str, body: &Object<'_>) -> Result<bool> 
             }
         }
         "add_evidence" | "add_evidence_router" => says(py, &field(py, body, "kind")?, "decision"),
-        // The other route reads its own row and does not use the shared document.
+        // The decision-ref route reads its own row or opens the question snapshot on demand.
         "close_on_decision" => {
             Ok(field(py, body, "decision_ref")?.value == none.value && named("batch_ref")?)
         }
@@ -197,23 +210,34 @@ fn names_a_decision(py: &Python, verb: &str, body: &Object<'_>) -> Result<bool> 
 }
 
 /// The field of a parsed JSON object; `None` when the value is no object.
-fn field<'py>(py: &'py Python, value: &Object<'py>, name: &str) -> Result<Object<'py>> {
+pub(super) fn field<'py>(py: &'py Python, value: &Object<'py>, name: &str) -> Result<Object<'py>> {
     if !is_a(py, value, "dict")? {
         return py.module("builtins")?.attr("None");
     }
     value.method("get", &[&py.text(name)?])
 }
 
-fn is_a(py: &Python, value: &Object<'_>, kind: &str) -> Result<bool> {
+/// Check the type of a parsed Python value.
+pub(super) fn is_a(py: &Python, value: &Object<'_>, kind: &str) -> Result<bool> {
     let builtins = py.module("builtins")?;
     builtins
         .method("isinstance", &[value, &builtins.attr(kind)?])?
         .truth()
 }
 
-fn says(py: &Python, value: &Object<'_>, text: &str) -> Result<bool> {
+/// Compare a parsed value with a text label in Python.
+pub(super) fn says(py: &Python, value: &Object<'_>, text: &str) -> Result<bool> {
     let operator = py.module("operator")?;
     operator.method("eq", &[value, &py.text(text)?])?.truth()
+}
+
+/// Read an optional string without coercing any other type.
+pub(super) fn text(py: &Python, value: &Object<'_>) -> Result<Option<String>> {
+    if is_a(py, value, "str")? {
+        py.decode(value).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// The adapter every verb of this server reads the decisions through.
@@ -238,11 +262,16 @@ fn leave(py: &Python, handler: &Object<'_>) -> Result<()> {
     handler.delete(SNAPSHOT)
 }
 
-/// Read strictly into the snapshot. A failure is not kept: the verb asks again when it needs it.
+/// Read strictly into the snapshot. A question answer carries a failure into the verb as well.
 fn read(py: &Python, adapter: &Object<'_>) -> Result<()> {
     let rows = adapter.attr("_rows_strict")?;
     if rows.call_preserving_error(&[], || Ok(()))?.is_none() {
         py.clear_exception();
+        scoped(|scope| {
+            if scope.keep_failed_read {
+                scope.failed.get_or_insert(head::UNREAD);
+            }
+        });
     }
     Ok(())
 }

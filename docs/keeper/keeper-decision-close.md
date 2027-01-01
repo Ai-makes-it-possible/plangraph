@@ -3,8 +3,8 @@
 The alternative `close_on_decision(p, key, decision_ref="D-5024", epoch=E)`
 needs no batch file. The router or the **current claimant** may call it; a
 non-router must supply the current claim epoch (a delegate alone is not enough).
-The item must be `claimed` or `in_review`, have tier `none`, and declare exactly
-`evidence_kinds: [decision]`, regardless of item kind. A stored `standard`/`high`
+The item must be `claimed` or `in_review` (the router may also close an `open` one, below), have tier `none`, and declare exactly
+`evidence_kinds: [decision]` for this proof path. A stored `standard`/`high`
 decision-only item closes only through review; claimants still cannot close
 `operator_task` (router or operator answer only). New decision-only declarations
 require the router and tier `none`. Stored reviewed definitions remain readable
@@ -33,7 +33,28 @@ Success sets `state=done`, records the caller as `reviewer`, and appends the
 locking `closed_on_decision` event with `decision_ref`, `decision_ids` and
 `row_sha256` and `decision_commit_sha`; those proof fields are also returned to the caller.
 
-CLI usage (after attaching the matching decision evidence):
+**The router closes an `open` item in one call, with no claim** (the Keeper
+service installs this):
+
+```sh
+pg close demo:A --decision-ref D-5024
+```
+
+No evidence is attached first: the call records it and the close in one
+transaction, and a refusal keeps neither. The row on `origin/main` needs both
+whole tokens, `CLOSE demo:A` and `Closes: demo:A`. The item still needs live
+evidence or its `no deploy needed: <reason>` line, and finished dependencies. Each
+refusal names one missing piece: the token, `review_tier`, `evidence_kinds` or
+the dependency.
+
+For a `kind=question` item, the router can use the same command from `open`,
+`claimed` or `in_review`. Keeper uses the answer workflow and records an
+`answered` event that refers to the decision. The protected decision row must
+name the question in its `Closes:` list. The question does not need a claim
+epoch, a separate `CLOSE` token or pre-attached decision evidence. Keeper still
+checks the question's live evidence or its `no deploy needed: <reason>` line.
+
+CLI usage for a claimed item (after attaching the matching decision evidence):
 
 ```sh
 pg close demo:A --decision-ref D-5024 --epoch 3
@@ -230,3 +251,7 @@ table. The scope check then accepts the key when a part head the row names after
 lies in the row's GO-HEAD and a commit with the key's exact `Plan-Item` trailer lies in that part
 (the GO-HEAD itself never counts as a part). The close evidence records that head as `go_part`.
 A key whose commits lie in no named part still refuses `merged_pr_go_scope_mismatch`.
+
+When a `decision_ref` close routes to the question answer workflow, Keeper warms the question's
+snapshot outside the request lock before the answer checks its authority. An unreadable origin
+refuses the answer from that snapshot without a second fetch under the lock.

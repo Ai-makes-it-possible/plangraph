@@ -141,3 +141,5 @@ effects as new rows. Land the repair and verify a fresh import before enabling t
 log-edit refusal or selecting `keeper`.
 When restoring a backup predating migration 31, select `log` and use the protected
 migration GO to install the ledger schema before selecting `keeper` again.
+
+A `decision_ref` close that answers a question reads the decision row before the request lock. If that read failed, the answer is refused from it and the decisions are not fetched a second time under the lock.
