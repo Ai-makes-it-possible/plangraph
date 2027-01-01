@@ -60,3 +60,13 @@ Readers that use only whole seconds continue to load this request. The feeder
 still evaluates its existing whole-second readiness field.
 
 The `.localhost` cases in the route tests name the target without a user part, so no test literal has the shape of an address.
+
+## Stale readiness finding
+
+`plangraph oversight run --check host.ready_fresh` (every 60 seconds, on every computer) reads
+`~/.local/state/plangraph/host-ready/` and warns, one finding per computer, when the report this
+computer places by is missing, unreadable or older than three sweep intervals (180 seconds: one
+sweep and two missed ones). A worker reads its own report; the Keeper computer reads one for
+every placement host, under the host's id or any alias. A worker whose report stops arriving
+(no push from the Keeper, or its own sweep silent) therefore raises the finding before the
+600 second limit makes the feeder refuse every start.

@@ -87,7 +87,10 @@ fn worker_without_or_with_an_old_reading_gets_the_fresh_one_unchanged() {
     );
     for (home, id) in [(alpha.path(), "alpha"), (beta.path(), "beta")] {
         let ready = readiness(home, &registry, registry.resolve(id).unwrap()).unwrap();
-        assert_eq!(ready.capabilities.checked_at, fresh.timestamp() as u64);
+        assert_eq!(
+            ready.reading.capabilities.checked_at,
+            fresh.timestamp() as u64
+        );
         let names: Vec<_> = fs::read_dir(ready_dir(home))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -260,5 +263,8 @@ fn a_worker_that_knows_itself_by_an_alias_gets_its_report_under_that_name() {
     let outcomes = push(&dir, &registry, local_put(worker.path().into()));
     assert_eq!(outcomes[0].1.as_ref().ok(), Some(&3));
     let ready = readiness(worker.path(), &own, own.resolve("al").unwrap()).unwrap();
-    assert_eq!(ready.capabilities.checked_at, fresh.timestamp() as u64);
+    assert_eq!(
+        ready.reading.capabilities.checked_at,
+        fresh.timestamp() as u64
+    );
 }

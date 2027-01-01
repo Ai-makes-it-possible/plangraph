@@ -72,7 +72,7 @@ pub struct Readiness {
 /// A placement projection paired with the original sweep time at full precision.
 #[derive(Debug)]
 pub struct CheckedReadiness {
-    reading: Readiness,
+    pub(crate) reading: Readiness,
     checked_at: Duration,
 }
 

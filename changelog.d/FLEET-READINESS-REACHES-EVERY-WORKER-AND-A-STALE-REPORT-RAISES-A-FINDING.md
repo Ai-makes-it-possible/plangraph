@@ -1,0 +1,1 @@
+- Raise the finding `host.ready_fresh` when the readiness report a computer places by is missing or older than 180 seconds, so a worker whose report stopped arriving shows it within minutes and not as a feeder that starts nothing for days.

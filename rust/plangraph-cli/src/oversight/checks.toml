@@ -270,6 +270,16 @@ dedup = "host.fleet_share:<host>:<subject>"
 to = ["overseer"]
 
 [[check]]
+id = "host.ready_fresh"
+signal = "a readiness report this computer places by is missing or over two missed sweeps old"
+algorithm = "threshold"
+period = 60
+hosts = ["all"]
+dedup = "host.ready_fresh:<host>:<subject>"
+to = ["overseer"]
+urgent = 2
+
+[[check]]
 id = "item.review"
 signal = "an item in review for 30 minutes without a review run for its head; it starts one review per head and returns the item to open"
 algorithm = "threshold"

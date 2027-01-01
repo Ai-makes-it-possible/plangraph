@@ -1,0 +1,2 @@
+["plangraph oversight run --check host.ready_fresh"]
+documentation = "docs/fleet-readiness-return-route.md#stale-readiness-finding"

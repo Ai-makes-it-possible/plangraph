@@ -387,3 +387,6 @@ The Keeper liveness check reads `GET /v1/health`. The endpoint publishes
 `status: ok` clears the reachability streak. When the response supplies an
 applied `schema_version`, the check compares it with the schema compiled
 into the CLI.
+
+`host.ready_fresh` warns when the readiness report a computer places by is missing or older than
+180 seconds; see [fleet readiness return route](../fleet-readiness-return-route.md#stale-readiness-finding).

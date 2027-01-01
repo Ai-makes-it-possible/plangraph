@@ -38,6 +38,7 @@ mod fleet_projection;
 pub(super) mod friction;
 mod host_fleet_share;
 mod host_load;
+mod host_ready_fresh;
 mod install_current;
 mod item_review;
 mod keeper;
@@ -118,6 +119,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     memory::ID,
     host_load::ID,
     host_fleet_share::ID,
+    host_ready_fresh::ID,
     wsl_interop::ID,
     ci_variables::ID,
     alpha::ID,
@@ -185,6 +187,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         memory::ID => memory::evaluate(ctx),
         host_load::ID => host_load::evaluate(ctx),
         host_fleet_share::ID => host_fleet_share::evaluate(ctx),
+        host_ready_fresh::ID => host_ready_fresh::evaluate(ctx),
         wsl_interop::ID => wsl_interop::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
