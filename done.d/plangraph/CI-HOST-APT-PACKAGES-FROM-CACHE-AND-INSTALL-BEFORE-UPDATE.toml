@@ -1,12 +1,12 @@
 item = "plangraph:CI-HOST-APT-PACKAGES-FROM-CACHE-AND-INSTALL-BEFORE-UPDATE"
 
 [[point]]
-text = "The install steps of protoc and bubblewrap restore ~/apt-archives/<target> from actions/cache keyed by runner image, image version and the hash of .github/ci-apt-sums.txt; the main run saves it on a miss."
+text = "The install steps of protoc and bubblewrap restore ~/apt-archives/<target> from actions/cache keyed by runner image and the hash of .github/ci-apt-sums.txt (no image version: sums pin packages); the main run saves it on a miss."
 state = "proved"
 proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::host_package_steps_take_their_files_from_the_cache"
 
 [[point]]
-text = "Each cached .deb must match a sha256 in that file, else it is dropped."
+text = "Each cached .deb must match a sha256 in that file, else it is dropped and downloaded fresh, the job not failed."
 state = "proved"
 proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::a_cached_file_that_does_not_match_the_list_is_dropped"
 

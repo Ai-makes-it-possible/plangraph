@@ -362,7 +362,7 @@ fn a_cached_file_that_does_not_match_the_list_is_dropped() {
     ] {
         std::fs::write(archives.join(name), body).unwrap();
     }
-    let stub = "command() { return 1; }\ntest() { return 1; }\nsudo() { :; }\n";
+    let stub = "command() { return 1; }\ntest() { return 1; }\nsudo() { echo \"INSTALL-SEES $(cd \"$HOME/apt-archives/protobuf\" && echo *.deb)\"; }\n";
     let output = Command::new("bash")
         .args(["-euo", "pipefail", "-c", &format!("{stub}\n{script}")])
         .env_clear()
@@ -386,6 +386,18 @@ fn a_cached_file_that_does_not_match_the_list_is_dropped() {
         "{stdout}"
     );
     assert!(stdout.contains("forged_1_amd64.deb"), "{stdout}");
+    // The install starts with only the listed file present: the dropped ones are fetched fresh by
+    // apt, and the job does not fail for them.
+    let sees: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with("INSTALL-SEES"))
+        .collect();
+    assert!(!sees.is_empty(), "{stdout}");
+    assert!(
+        sees.iter()
+            .all(|line| *line == "INSTALL-SEES good_1_amd64.deb"),
+        "{sees:?}"
+    );
 }
 
 /// Any other step of the kind is not let through: another path, action, key, condition or extra field.
