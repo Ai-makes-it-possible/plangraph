@@ -1,0 +1,2 @@
+- Base main CI stall decisions on job and step inactivity and refresh the attempt before cancellation.
+- Recheck the workflow attempt after sampling its jobs.

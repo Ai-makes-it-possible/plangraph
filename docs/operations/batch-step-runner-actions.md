@@ -40,4 +40,12 @@ The write and fix steps use the managed staged gates and save outstanding edits 
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.
 
+## Batch review vote
+
+Install compact vote readers on every controller before setting `publish_review_vote = true` in a launcher-admitted Linux writer card's `batch_steps` object. Publication is off by default and the runner uses the existing review path.
+
+When enabled, the review step writes `chain/vote.json` before reporting its result. The 4 KiB wire payload carries the decision, checked head and basis, writer families, seat and finding totals by reader family, and the roster digest. The SHA-256 and, when a seat ran, its run ID identify the private result.
+
+A later decision replaces a waiting vote. If the batch ends first, the runner publishes a refusal with the terminal reason. The runner saves the evaluated result before consuming late review evidence. An interrupted `vote_write` retries within the same review attempt and resumes from the saved result for the same head and basis. If the basis moves before publication, the existing `base_stale` retry runs.
+
 The claim-watch and writer-host request tests record their own process as the former owner and hand the child an idle processor reading, so they give the same result on a host that hides other users processes and on a busy host.

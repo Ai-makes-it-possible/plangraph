@@ -103,9 +103,47 @@ must_not_grow = ["/example/shared"]
 
 Use existing absolute directories or paths starting with `~/`. The
 `must_not_grow` list contains the mount paths whose contents must not grow.
-Setup checks both the named and resolved paths against those boundaries. Use
-the [work places component](setup-components.md#work-places) to populate and
-check the corresponding settings on this computer.
+The [work places component](setup-components.md#work-places) validates the
+declaration before general setup starts repairs. An unreadable site file or
+malformed top-level work-place declaration stops setup. A nested
+`work_places` key in an unrelated table does not select the component.
+Native writers require configured build mounts. For ordered releases, set
+the explicit Cargo target to the first writable mount's output directory.
+Setup refuses a Cargo target that contains another configured build mount.
+General apply reads the site and consumer settings again after other repairs.
+Setup revalidates pending assignments under the settings lock and reports the
+current consumer overrides.
+Setup compares the shared file bytes with its snapshot just before replacement
+and stops if it detects a change. A writer holding the same settings lock
+serializes with setup. An editor that saves without the lock can still write
+between the final comparison and replacement. Dry-run verifies the settings
+directory and lock path when it finds assignments to add. A satisfied file can
+be checked or applied from a read-only directory.
+
+Place the Cargo target and its pool outside hand-writer scan roots. Keep
+the hand-writer root separate from sweep roots, managed seat roots in the
+local host registry, and worktree mount roots from the local profile. For
+interactive builds, the spawner, and the shipped host-sync service, setup
+checks candidate build mounts against the exclusion boundaries. The site
+build root must be among the usable targets
+when mounts are configured. A pinned list uses its first mount. Use one
+spelling per mount, including any trailing slash. The native spawner needs
+a real Cargo pool directory. A mounted primary cannot be a symbolic link.
+For local release builds, `CARGO_TARGET_DIR` in `host-sync.env` must match
+a possible placement for the release service, which can differ from the
+site's writer target. Setup can skip this check if the `build_host` in
+`host-sync.json` supplies verified `plangraph`, `pg-spawnd` and required
+hooks for the cached `origin/main` revision.
+Explicit `PLANGRAPH_CARGO_TARGET_DIR` overrides must already be directories.
+Current disk pressure and free space are evaluated when a build runs.
+
+An empty operator cleaner list disables hand-writer scanning unless a consumer
+has a separate override. Cargo expands operator targets starting with `~/`.
+An operator override of `PLANGRAPH_HAND_WRITER_ROOT` must name an existing
+absolute directory outside `must_not_grow`. Setup reports
+`no-placement-reader` because the setting has no checkout placement consumer.
+The installed service environment and mount identity of legacy directories
+require separate verification.
 
 ## Commands that read it
 
