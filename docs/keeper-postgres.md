@@ -189,6 +189,12 @@ a `CASE`, as in `feeder_backoff/attempt_filter.rs`; two conditions joined by `AN
 not fix it. The guard matches the text, so the writers of the matched fields refuse
 a backslash in them.
 
+The deployment audit table `keeper_deployment_audit` also holds the kinds `install_proof`
+(written with a close made on an install proof) and `install_fault` (one row per such close
+whose watch failed since, written by `INSERT ... WHERE NOT EXISTS`). The statements live in
+`keeper_install_fault.rs`; `tests/keeper_storage_schema/install_fault.rs` runs them on
+PostgreSQL. No migration is needed: `kind` is free text.
+
 ## Hash chain
 
 The keeper hashes canonical JSON (sorted keys, no whitespace, ASCII) over

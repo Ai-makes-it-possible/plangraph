@@ -1,6 +1,8 @@
 expected_roles = ["orchestrator", "overseer"]
 
 # <host> names the runner, <check> names the evaluated check, and <normalized reason> groups events.
+# An audited ownership assignment sets both owner_role and owner_item (a project:item key).
+# The to list subscribes roles to delivery.
 [[check]]
 id = "feeder.error"
 signal = "feeder error:true events"

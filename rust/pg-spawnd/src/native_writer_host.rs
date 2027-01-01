@@ -20,6 +20,7 @@ pub(crate) use publication::{
 use serde_json::{json, Value};
 use std::path::Path;
 use std::{
+    cell::RefCell,
     fs,
     io::{Read, Seek, SeekFrom},
     path::PathBuf,
@@ -112,6 +113,46 @@ struct Host {
     /// families it is reviewed against.
     python_src: Option<PathBuf>,
 }
+
+struct PublicationBuildLease {
+    record: PathBuf,
+    lease: pg_worker_core::writer_publish::Lease,
+}
+
+thread_local! {
+    static PUBLICATION_BUILD_LEASE: RefCell<Option<PublicationBuildLease>> = const { RefCell::new(None) };
+}
+
+/// Hand the pre-acquired build lease to the staging callback during synchronous publication.
+struct PublicationLeaseScope(Option<PublicationBuildLease>);
+
+impl PublicationLeaseScope {
+    /// Bind the lease to the writer whose protected check will consume it.
+    fn enter(record: &Path, lease: pg_worker_core::writer_publish::Lease) -> Self {
+        Self(PUBLICATION_BUILD_LEASE.replace(Some(PublicationBuildLease {
+            record: record.to_owned(),
+            lease,
+        })))
+    }
+
+    /// Transfer ownership once, so preparation releases the lease after private staging.
+    fn take(record: &Path) -> pg_worker_core::writer_publish::Lease {
+        PUBLICATION_BUILD_LEASE.with_borrow_mut(|pending| {
+            pending
+                .as_mut()
+                .filter(|pending| pending.record == record)
+                .and_then(|pending| pending.lease.take())
+        })
+    }
+}
+
+impl Drop for PublicationLeaseScope {
+    /// Release an unused lease on refusal and restore the enclosing scope.
+    fn drop(&mut self) {
+        drop(PUBLICATION_BUILD_LEASE.replace(self.0.take()));
+    }
+}
+
 fn output(command: &mut Command) -> Result<String, String> {
     let result = command.output().map_err(|e| e.to_string())?;
     if !result.status.success() {
@@ -637,6 +678,7 @@ impl Driver for Host {
     }
     /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
+        self.refresh_turn_hooks()?;
         crate::gitconfig_guard::turn::guard(&self.cwd, || {
             session::execute(self, session_id, prompt)
         })
@@ -750,7 +792,7 @@ impl Driver for Host {
                 return run_review_stand_in(self, &argv, head);
             }
         }
-        self.review_run(head, previous)
+        self.review_run(head, previous, None)
     }
     fn small_check_fix(&self, accepted: &str, fixed: &str) -> bool {
         self.check_fix_within_review(accepted, fixed)
@@ -770,12 +812,12 @@ impl Driver for Host {
         }
         Ok(())
     }
+    /// Publish the reviewed head and perform any lab-specific follow-up.
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
         let Some(target) = self.push_ref.clone() else {
             return Ok(None);
         };
-        let _guard = self.lock_publication()?;
-        self.publish_head(head, &target)?;
+        self.push_with_publication(head, &target)?;
         if self.lab.enabled {
             let branch = target
                 .strip_prefix("refs/heads/")

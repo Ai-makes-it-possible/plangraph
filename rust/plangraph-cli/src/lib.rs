@@ -36,6 +36,7 @@ pub mod keeper_define;
 pub mod keeper_deploy;
 pub mod keeper_deployment_schema;
 pub mod keeper_events;
+pub mod keeper_install_fault;
 pub mod keeper_outbox;
 pub mod keeper_policy;
 pub mod land;

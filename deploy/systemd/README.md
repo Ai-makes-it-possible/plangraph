@@ -25,7 +25,7 @@ so an invalid component refuses the whole manifest. See
 - A binary lists its package, bin, host roles and, in `install_paths`, every path a consumer runs it from, each with
   its roles; no list means only `~/.local/bin/<bin>`, and a binary run from two places lists both.
 - Roles come from `PG_HOST_ROLES`, then `~/.config/plangraph/host-roles`, then the local registry entry's `env.PG_HOST_ROLES`.
-- `not_deployed = "<reason>"` is the only way to leave a unit or binary out.
+- `not_deployed = "<reason>"` is the only way to leave a unit or binary out. Test helper and fixture binaries, such as the readiness probe fixture, take it too.
 
 Two commands check it, and both are needed because the first filter matches test names only:
 
@@ -63,7 +63,7 @@ and `sample failed:` with the first line of the reason. The daily report carries
 | pg-snapshot-pull.timer | timer driving pg-snapshot-pull.service every 5 min | reader host |
 | og-memory-copy.service + .timer | Refreshes the private Omnigraph outage copy every 15 min. Check age with `og-memory doctor`. | Linux hosts with Omnigraph configured |
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |
-| pg-fleet-series.service + .timer | Samples the local worker and publishes fleet history and writer placement evidence each minute with a fixed per-host delay | worker and WSL deployment roles |
+| pg-fleet-series.service + .timer | Samples the local worker (the keeper reads the workers only) and publishes fleet history and writer placement evidence each minute with a fixed per-host delay | worker, WSL and keeper deployment roles |
 | pg-host-ssh-link@.service + @.timer | SSH link and outage evidence for each configured worker | coordinator |
 | pg-ci-watch.service + .timer | Rust CI failure scan and keeper fix tasks every 5 min; see [CI watch](../../docs/ci-watch.md) | CI watcher host |
 | pg-merge-close.service + .timer | `plangraph merge-close --keeper-scope` applies eligible merged items every ten minutes through Keeper. The first pass seeds its durable cursors from Keeper evidence. The service uses `PG_URL` and a system `PG_TOKEN_FILE`. See [scheduled Keeper merge close](../../docs/keeper-operations.md#scheduled-keeper-merge-close). | keeper host |
@@ -243,7 +243,9 @@ The dry run shows unit operations from the candidate revision. The
 `keeper` host role includes the Keeper backup binary, and `with_keeper_backup`
 adds it to another host; see [Keeper backup](../../docs/keeper-backup.md#install-keeper-host-after-the-merge).
 Set PATH and the
-pinned Cargo target in `host-sync.env` for the local build fallback.
+pinned Cargo target in `host-sync.env` for the local build fallback. On a host with
+several build drives the build runs in the target of the drive the placement chose, also
+when the pinned target names another listed drive; a target on no listed drive is refused.
 
 If a configured build mount is below the disk floor, a local release build
 runs one cache-only reaper pass and then samples the mounts again. The pass

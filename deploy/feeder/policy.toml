@@ -28,6 +28,14 @@ model = "gpt-6.2-sol"
 quota_provider = "codex"
 remaining_floor_percent = 10.0
 
+# Sonnet writes while Sol stands at its floor, and only while the Claude week is below 45 percent
+# used (`weekly_floor_percent` 55 percent left); every other window keeps the floor of 10 percent.
+[[writer_models]]
+model = "claude-sonnet-5-6"
+quota_provider = "claude"
+remaining_floor_percent = 10.0
+weekly_floor_percent = 55.0
+
 # The names are the ids of the host registry. Former names are read as these ids.
 [max_writers]
 coding-vm = 3

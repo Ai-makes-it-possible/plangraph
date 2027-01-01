@@ -134,6 +134,16 @@ fn writer_provenance_managed_hook_forwards_git_remote() {
 fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
     use std::{fs, io::Write, process::Stdio};
 
+    if let Some(target) = std::env::var_os("PG_FIXTURE_BUILD_TARGET") {
+        #[cfg(target_os = "linux")]
+        assert!(
+            pg_worker_core::cargo_cache::try_exclusive_lease(Path::new(&target))
+                .unwrap()
+                .is_none()
+        );
+        let _ = target;
+        return;
+    }
     if let Some(target) = std::env::var_os("PG_FIXTURE_DELEGATE_TARGET") {
         let record = std::env::var_os(pg_hook::pre_push::MANAGED_POLICY).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
@@ -165,12 +175,11 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
         )
         .status
         .success());
+        // Replay must be able to take the target exclusively while it uses the private policy.
         #[cfg(target_os = "linux")]
-        assert!(
-            pg_worker_core::cargo_cache::try_exclusive_lease(Path::new(&target))
-                .unwrap()
-                .is_none()
-        );
+        let _replay = pg_worker_core::cargo_cache::try_exclusive_lease(Path::new(&target))
+            .unwrap()
+            .expect("staging must release the build lease before delegation");
         let _ = target;
         let event_file = std::env::var_os("PG_FIXTURE_EVENTS").unwrap();
         let before = fs::read(&event_file).unwrap();
@@ -276,7 +285,11 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
     }
     write(
         tools.join("plangraph"),
-        b"#!/bin/sh\nprintf 'plangraph-managed-writer-hooks/1\\n'\n",
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}'\n",
+            pg_worker_core::writer_publish::PREVIOUS_MANAGED_HOOK_VERSION
+        )
+        .as_bytes(),
     );
     write(
         tools.join("cargo"),
@@ -285,6 +298,8 @@ set -eu
 [ "$CARGO_TARGET_DIR" = "$PG_FIXTURE_TARGET" ]
 [ "$CARGO_BUILD_BUILD_DIR" = "$PG_FIXTURE_TARGET" ]
 [ "$PWD" != "$PG_FIXTURE_REPO" ]
+PG_FIXTURE_BUILD_TARGET="$PG_FIXTURE_TARGET" \
+    "$PG_FIXTURE_TEST" --exact writer_provenance_managed_hook_prepares_policy_before_delegation --nocapture >&2
 printf 'build\n' >> "$PG_FIXTURE_EVENTS"
 [ "${PG_FIXTURE_FAIL_BUILD:-0}" = 0 ]
 printf '{"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"]},"executable":"%s"}\n' "$PG_FIXTURE_POLICY"
@@ -385,10 +400,46 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             .unwrap();
         child.wait_with_output().unwrap()
     };
+    let incompatible = run(false, &input, "");
+    assert!(!incompatible.status.success(), "{incompatible:?}");
+    assert!(String::from_utf8_lossy(&incompatible.stderr)
+        .contains("managed pre-push requires the current plangraph CLI"));
+    assert!(!events.exists());
+    // A CLI installed before this change answers version 1 and is accepted as it always was.
+    write(
+        tools.join("plangraph"),
+        b"#!/bin/sh\nprintf 'plangraph-managed-writer-hooks/1\\n'\n",
+    );
     let output = run(false, &input, "");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read_to_string(&events).unwrap(), "build\ndelegate\n");
     assert_eq!(fs::read_to_string(&updates).unwrap(), input);
+    // A spec publication on a plain topic branch takes the same managed path and the same release.
+    let spec = root.join("docs/specs/lease-release.md");
+    fs::create_dir_all(spec.parent().unwrap()).unwrap();
+    fs::write(&spec, "spec\n").unwrap();
+    assert!(git(&root, &["add", "docs/specs"]).status.success());
+    assert!(git(
+        &root,
+        &["-c", "core.hooksPath=/dev/null", "commit", "-qm", "spec"]
+    )
+    .status
+    .success());
+    let spec_head = String::from_utf8(git(&root, &["rev-parse", "HEAD"]).stdout).unwrap();
+    let spec_input = format!(
+        "HEAD {} refs/heads/topic-spec {}\n",
+        spec_head.trim(),
+        "0".repeat(40)
+    );
+    // The delegate checks the lease before any gate and expects the gates to refuse this commit:
+    // it has no Writer trailer and the base is not the pinned one.
+    let output = run(false, &spec_input, head.trim());
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(&updates).unwrap(), spec_input);
+    assert!(git(&root, &["reset", "-q", "--hard", head.trim()])
+        .status
+        .success());
+    fs::write(&events, "build\ndelegate\n").unwrap();
     let output = run(true, &input, "");
     assert!(!output.status.success(), "{output:?}");
     assert_eq!(
@@ -460,7 +511,8 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
     let stale = run(false, &input, head.trim());
     assert!(
         stale.status.success()
-            && String::from_utf8_lossy(&stale.stderr).contains("stale protected policy"),
+            && String::from_utf8_lossy(&stale.stderr)
+                .contains(pg_worker_core::writer_publish::PROTECTED_BASE_CHANGED),
         "{stale:?}"
     );
     let retry = run(false, &input, "");

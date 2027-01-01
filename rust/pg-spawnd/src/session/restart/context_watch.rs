@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod compare_tests;
 #[cfg(target_os = "linux")]
-mod daemon;
+pub(super) mod daemon;
 #[cfg(all(test, target_os = "linux"))]
 mod daemon_tests;
 mod decide;

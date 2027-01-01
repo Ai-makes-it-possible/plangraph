@@ -12,6 +12,11 @@ mod resume_supervisor_tests;
 mod local_resume;
 pub(crate) use local_resume::resume;
 
+#[path = "native_receiver_refusal.rs"]
+mod receiver_refusal;
+pub(super) use receiver_refusal::refuse_start;
+use receiver_refusal::{canonical_receiver_request, fence_receiver_replay, refuse_drive_start};
+
 pub(super) fn read_record(path: &Path) -> Result<Value, String> {
     crate::records::read_record_file(path)
         .map_err(|error| error.into_error_data().message.into_owned())
@@ -159,7 +164,7 @@ impl Host {
     }
 }
 
-/// Start the admitted native writer after reserving its drives under the host lock.
+/// Start the admitted writer under the host lock.
 pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if cfg!(windows) {
         return Err("native writer requires the POSIX overflow transport in slice 1".into());
@@ -184,10 +189,25 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
+    let request_path = Path::new(request_path);
+    let canonical_request = request_path
+        .file_name()
+        .is_some_and(|name| name == "native-request.json");
+    if canonical_request
+        && !canonical_receiver_request(&record_path, request_path, "native-request.json")
+    {
+        return Err("native receiver request does not name its saved run".into());
+    }
     let _owner = crate::writer_control::supervisor_guard(&record_path)?;
+    let retry_build = fence_receiver_replay(&record_path, request_path, &request, &request_digest)?;
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("receiver_capacity_refused");
+        fields.remove("receiver_refusal_adapter");
+        fields.remove(receiver_refusal::BUILD_RETRY_DIGEST);
+    }
     crate::records::bind_writer_paths(&mut record, &request["card"]);
     record["native_request_sha256"] = json!(request_digest);
     let directory = record_path.parent().ok_or("record directory missing")?;
@@ -208,16 +228,14 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if let Err(reason) =
         super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default, true)
     {
-        if crate::native_writer_cpu::reason(&reason).is_some() {
-            refuse_start(
-                record,
-                &record_path,
-                crate::native_writer_cpu::EXIT_CODE,
-                reason.clone(),
-            )?;
-            return Err(reason);
-        }
-        return refuse_start(record, &record_path, 8, reason);
+        return refuse_drive_start(
+            &record_path,
+            request_path,
+            &request,
+            record,
+            reason,
+            retry_build,
+        );
     }
     execute_request(&request, record)
 }
@@ -225,37 +243,6 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
 fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<(), String> {
     record["requested_model"] = json!(super::WRITER_MODEL);
     refuse_start(record, record_path, 5, reason)
-}
-
-/// Publish the end of a run that was refused before its writer started, so that its record
-/// holds no room.
-pub(super) fn refuse_start(
-    mut record: Value,
-    record_path: &Path,
-    exit_code: i32,
-    reason: String,
-) -> Result<(), String> {
-    let state = record_path
-        .ancestors()
-        .nth(3)
-        .ok_or("record_path has no state root")?;
-    // A run that already has a worktree keeps it: a later resume looks for it there.
-    if !record["cwd"].is_string() {
-        record["cwd"] = json!(record_path
-            .parent()
-            .ok_or("record directory missing")?
-            .join("worktree"));
-    }
-    record["status"] = json!("refused");
-    record["exit_code"] = json!(exit_code);
-    record["error"] = json!(reason);
-    record["reason"] = json!(reason);
-    record["ended"] = json!(std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64());
-    pg_worker_core::run::lifecycle::publish(state, record_path, &record)
-        .map_err(|error| error.to_string())
 }
 
 /// Resume an ordinary writer from its verified request and saved placement.

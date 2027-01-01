@@ -2,8 +2,10 @@
 use pg_worker_core::private_words::PrivateWords;
 use serde_json::{json, Value};
 use std::path::Path;
+#[path = "agent_view_harness_wire.rs"]
+pub(crate) mod session_wire;
 
-// Never expose private patterns or source strings in diagnostics.
+/// Mask inventory values without exposing private patterns in diagnostics.
 pub(super) fn mask_words(data: &mut Value, path: &Path) {
     let Some(words) = PrivateWords::read(path) else {
         for host in data["hosts"].as_array_mut().into_iter().flatten() {
@@ -31,6 +33,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
                 disk["name"] = json!(mask(name));
             }
         }
+        session_wire::mask(host, &mask, &mask_item);
         for row in host["agents"].as_array_mut().into_iter().flatten() {
             for (key, value) in row
                 .as_object_mut()
@@ -188,7 +191,7 @@ fn disks(found: &Value) -> Value {
         })
         .collect()
 }
-/// The stored and published form of an inventory: known fields only, in their own shapes.
+/// The stored and published agent inventory excludes the private harness page.
 pub(super) fn project_view(data: &Value) -> Value {
     let hosts: Vec<_> = data["hosts"]
         .as_array()

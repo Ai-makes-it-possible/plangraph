@@ -3,9 +3,10 @@
 //! no workers. Everything else that is not a readable roster stays unknown.
 
 use super::{
-    machine::{check_daemon_roster, names_processes, session_rows},
+    machine::{check_daemon_roster, names_processes},
     HostView,
 };
+use crate::session::restart::lifecycle::session_rows;
 use serde_json::Value;
 use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 
@@ -20,7 +21,7 @@ if c=$(LC_ALL=C cat -- "$f" 2>&1); then printf 'file\n%s\n' "$c"; else case $c i
 const PROBE_MARK: &str = "\n@@plangraph-daemon\n";
 
 /// What says whether background sessions of this computer have workers.
-pub(super) enum Daemon {
+pub(in crate::session::restart) enum Daemon {
     /// The roster's worker map.
     Workers(Value),
     /// No roster and no daemon: there are no background workers.
@@ -32,7 +33,7 @@ pub(super) enum Daemon {
 }
 
 /// Judge this computer by its roster and, when there is none, by its process list.
-pub(super) fn judge(roster: &Path, proc_root: &Path) -> Daemon {
+pub(in crate::session::restart) fn judge(roster: &Path, proc_root: &Path) -> Daemon {
     match check_daemon_roster(roster) {
         Ok(Value::Null) => {}
         Ok(workers) => return Daemon::Workers(workers),

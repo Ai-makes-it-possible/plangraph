@@ -303,6 +303,37 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
     };
     assert_eq!(taken("complete"), "ready=true\n");
 
+    // A helper of another tree, or one that cannot run, fails the job and builds nothing.
+    let refuse = |name: &str, message: &str| {
+        let output = dir.join(name);
+        let out = Command::new("bash")
+            .args(["-c", &take])
+            .current_dir(root())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("RUNNER_TEMP", dir)
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(message),
+            "{out:?}"
+        );
+        assert_eq!(std::fs::read_to_string(output).unwrap_or_default(), "");
+    };
+    let tree = dir.join("fleet-helper/tree");
+    let own_tree = std::fs::read_to_string(&tree).unwrap();
+    std::fs::write(&tree, "another tree\n").unwrap();
+    refuse("other-tree", "built from another tree");
+    std::fs::write(&tree, own_tree).unwrap();
+    let broken = dir.join("fleet-helper/pg-spawnd");
+    let working = std::fs::read_to_string(&broken).unwrap();
+    std::fs::write(&broken, "#!/bin/sh\nexit 3\n").unwrap();
+    refuse("broken", "cannot run on this runner");
+    std::fs::write(&broken, working).unwrap();
+    assert_eq!(taken("restored"), "ready=true\n");
+
     // The fixture compares the helper's time with every Rust source of the checkout.
     let source = dir.join("source.rs");
     std::fs::write(&source, "").unwrap();
@@ -341,7 +372,21 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
     }
     std::fs::rename(&aside, &staged).unwrap();
     std::fs::remove_file(staged.join(PLACEMENT)).unwrap();
-    assert_eq!(taken("incomplete"), "");
+    // A helper that did not arrive whole fails the job: nothing builds in its place.
+    let refused = Command::new("bash")
+        .args(["-c", &take])
+        .current_dir(root())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("RUNNER_TEMP", dir)
+        .env("GITHUB_OUTPUT", dir.join("incomplete"))
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("incomplete")).unwrap_or_default(),
+        ""
+    );
 
     // The Python fixture runs what the action exposed and starts no cargo build of its own.
     run(

@@ -12,6 +12,11 @@ use std::{
 
 pub const SCHEMA: u32 = 1;
 const MAX_BYTES: u64 = 32 * 1024;
+const COMPACT_VOTE_BYTES: u64 = 4 * 1024;
+
+#[path = "chain_record_vote.rs"]
+mod vote;
+pub use vote::{refuse_waiting, ReaderFamily, VoteSummary};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Item {
@@ -49,6 +54,11 @@ pub trait Step: Serialize + DeserializeOwned + PartialEq {
     /// Check the payload's binding to the ordered roster where that binding is required.
     fn valid(&self, _: &Common) -> bool {
         true
+    }
+
+    /// A digest replaces the explicit item roster in a compact vote.
+    fn items_digest(&self) -> Option<&str> {
+        None
     }
 }
 
@@ -130,6 +140,8 @@ pub struct Vote {
     pub basis: Value,
     pub seats: Vec<Seat>,
     pub waiting: Vec<WaitingSeat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<VoteSummary>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -192,7 +204,6 @@ macro_rules! step {
 
 step!(Pick, "pick.json", "picked");
 step!(Write, "write.json", "saved", "checked");
-step!(Vote, "vote.json", "accepted");
 impl Step for Landing {
     const FILE: &'static str = "landing.json";
     const GOOD: &'static [&'static str] = &["handed over"];
@@ -248,12 +259,16 @@ fn validate<T: Step>(receipt: &Receipt<T>, run: &str) -> io::Result<()> {
         .split_once('/')
         .is_some_and(|(owner, name)| slug(owner) && slug(name));
     let mut unique = BTreeSet::new();
-    let items = !row.items.is_empty()
-        && row.items.iter().all(|item| {
-            record::valid_item_key(&item.key)
-                && nonblank(&item.revision)
-                && unique.insert(&item.key)
-        });
+    let items = if receipt.detail.items_digest().is_some() {
+        row.items.is_empty()
+    } else {
+        !row.items.is_empty()
+            && row.items.iter().all(|item| {
+                record::valid_item_key(&item.key)
+                    && nonblank(&item.revision)
+                    && unique.insert(&item.key)
+            })
+    };
     if row.schema != SCHEMA
         || row.writer_run_id != run
         || !record::valid_run_id(run)
@@ -271,6 +286,23 @@ fn validate<T: Step>(receipt: &Receipt<T>, run: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Bind both forms of a vote to the same ordered roster on replacement.
+fn same_items<T: Step>(left: &Receipt<T>, right: &Receipt<T>) -> bool {
+    match (left.detail.items_digest(), right.detail.items_digest()) {
+        (None, None) => left.common.items == right.common.items,
+        (Some(a), Some(b)) => a == b,
+        (Some(digest), None) => digest == VoteSummary::items_digest(&right.common.items),
+        (None, Some(digest)) => digest == VoteSummary::items_digest(&left.common.items),
+    }
+}
+
+/// Compact votes have their own limit within the unchanged chain budget.
+fn size_limit(detail: &impl Step) -> u64 {
+    detail
+        .items_digest()
+        .map_or(MAX_BYTES, |_| COMPACT_VOTE_BYTES)
 }
 
 /// Resolve a chain file using the run directory shared by every step producer.
@@ -300,18 +332,39 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
     let row: Receipt<T> = (bytes.len() as u64 <= MAX_BYTES)
         .then(|| serde_json::from_slice(&bytes))
         .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
+    if bytes.len() as u64 > size_limit(&row.detail) {
+        let mut wire: BTreeMap<String, Value> = serde_json::from_slice(&bytes)?;
+        let provenance = wire.remove("fetched_from");
+        if !provenance
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(nonblank)
+            || serde_json::to_vec(&wire)?.len() as u64 > size_limit(&row.detail)
+        {
+            return Err(io::Error::other("chain record exceeds size limit"));
+        }
+    }
     validate(&row, run)?;
     Ok(Some(row))
 }
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, true, || Ok(()))
+    write_receipt(state, receipt, true, &|| Ok(()))
+}
+
+/// Publish a vote whose live basis must still match just before its atomic rename.
+pub fn write_vote_checked(
+    state: &Path,
+    receipt: &Receipt<Vote>,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    write_receipt(state, receipt, true, &check)
 }
 
 /// Save a timed rollback receipt without waiting for a journal notification.
 pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, false, || Ok(()))
+    write_receipt(state, receipt, false, &|| Ok(()))
 }
 
 /// Persist the receipt and leave its notification pending when the caller must return promptly.
@@ -319,7 +372,7 @@ fn write_receipt<T: Step>(
     state: &Path,
     receipt: &Receipt<T>,
     notify_now: bool,
-    check: impl FnOnce() -> io::Result<()>,
+    check: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
     validate(receipt, run)?;
@@ -333,20 +386,38 @@ fn write_receipt<T: Step>(
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
     check()?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
-    let notify = || {
+    let compact = receipt.detail.items_digest().is_some();
+    let sync = || -> io::Result<()> {
         #[cfg(unix)]
         fs::File::open(&dir)?.sync_all()?;
+        Ok(())
+    };
+    let notify = || {
+        sync()?;
         super::lifecycle::chain_changed(state, run)?;
+        fs::remove_file(&pending)
+    };
+    let publish_vote = |commit: &dyn Fn() -> io::Result<()>| {
+        super::lifecycle::chain_changed_after(state, run, || commit().and_then(|()| sync()))?;
         fs::remove_file(&pending)
     };
     let attempt = if let Some(previous) = read::<T>(state, run)? {
         if &previous == receipt {
             if notify_now && pending.try_exists()? {
-                notify()?;
+                if compact {
+                    publish_vote(check)?;
+                } else {
+                    notify()?;
+                }
+            } else if compact {
+                check()?;
             }
             return Ok(());
         }
-        if !same_identity(&previous.common, &receipt.common) {
+        if previous.common.batch_id != receipt.common.batch_id
+            || previous.common.repository != receipt.common.repository
+            || !same_items(&previous, receipt)
+        {
             return Err(io::Error::other("chain receipt identity changed"));
         }
         previous
@@ -361,26 +432,27 @@ fn write_receipt<T: Step>(
         return Err(io::Error::other("chain receipt needs the next attempt"));
     }
     let bytes = serde_json::to_vec(receipt)?;
-    if bytes.len() as u64 > MAX_BYTES {
+    if bytes.len() as u64 > size_limit(&receipt.detail) {
         return Err(io::Error::other("chain record exceeds size limit"));
     }
     // Keep the notification due across a failed journal write or interrupted publication.
     record_io::atomic_write_private_in_existing_dir(&pending, b"")?;
-    #[cfg(unix)]
-    fs::File::open(&dir)?.sync_all()?;
+    sync()?;
+    if notify_now && compact {
+        return publish_vote(&|| {
+            record_io::atomic_write_private_checked(&dir.join(T::FILE), &bytes, check)
+        });
+    }
     record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
     if notify_now {
         notify()
     } else {
-        #[cfg(unix)]
-        fs::File::open(&dir)?.sync_all()?;
-        Ok(())
+        sync()
     }
 }
 
 #[path = "chain_record_publication.rs"]
 mod publication;
-use publication::same_identity;
 pub use publication::{write_install_checked, Activation, GoalAnswer, Install};
 
 #[path = "chain_record_transport.rs"]
