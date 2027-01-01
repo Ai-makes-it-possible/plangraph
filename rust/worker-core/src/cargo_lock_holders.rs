@@ -7,7 +7,7 @@ pub(crate) fn preflight_refusal(target: &Path) -> String {
     if let Some(pids) =
         linux::holder_pids(Path::new("/proc"), target).filter(|pids| !pids.is_empty())
     {
-        let ids: Vec<_> = pids.iter().map(u32::to_string).collect();
+        let ids: Vec<_> = pids.keys().map(u32::to_string).collect();
         return format!("cache lease held (holder pid {})", ids.join(", "));
     }
     #[cfg(not(target_os = "linux"))]
@@ -22,9 +22,9 @@ pub(crate) fn holder_line(target: &Path) -> String {
     #[cfg(target_os = "linux")]
     if let Some(pids) = linux::holder_pids(Path::new("/proc"), target) {
         if pids.is_empty() {
-            return "no process holds the cache lease, earlier requests are ahead".into();
+            return "no holder process could be confirmed (one this user cannot read may hold the cache lease, or earlier requests are ahead)".into();
         }
-        let ids: Vec<_> = pids.iter().map(u32::to_string).collect();
+        let ids: Vec<_> = pids.keys().map(u32::to_string).collect();
         let age = linux::oldest_process_age(Path::new("/proc"), &pids)
             .map_or_else(String::new, |age| format!(", process running for {age} s"));
         return format!("cache lease held (holder pid {}{age})", ids.join(", "));
@@ -36,21 +36,21 @@ pub(crate) fn holder_line(target: &Path) -> String {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    /// Seconds since the oldest of `pids` started, read from the process table.
-    pub(super) fn oldest_process_age(root: &Path, pids: &BTreeSet<u32>) -> Option<u64> {
+    /// Seconds since the oldest of the holders started: each holder's start time is the one its
+    /// descriptors were confirmed with, so a process that reused a pid is never aged in its place.
+    pub(super) fn oldest_process_age(root: &Path, pids: &BTreeMap<u32, u64>) -> Option<u64> {
         // SAFETY: sysconf reads a constant.
         let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
         let up = fs::read_to_string(root.join("uptime")).ok()?;
         let up: f64 = up.split_whitespace().next()?.parse().ok()?;
-        pids.iter()
-            .filter_map(|&pid| proc_start_time(root, pid))
+        pids.values()
             .map(|start| (up as u64).saturating_sub(start / ticks))
             .max()
     }
 
     use crate::{cargo_cache::lease_lock_path, run::group_unix::proc_start_time};
     use std::{
-        collections::BTreeSet,
+        collections::BTreeMap,
         fs::{self, File},
         io::{BufRead, BufReader},
         os::unix::fs::MetadataExt,
@@ -60,7 +60,7 @@ mod linux {
     type Identity = (u32, u32, u64);
 
     /// Select live flock owners for the lease's exact device and inode.
-    pub(super) fn holder_pids(proc_root: &Path, target: &Path) -> Option<BTreeSet<u32>> {
+    pub(super) fn holder_pids(proc_root: &Path, target: &Path) -> Option<BTreeMap<u32, u64>> {
         let lease = fs::metadata(lease_lock_path(target).ok()?).ok()?;
         let identity = (
             libc::major(lease.dev()),
@@ -73,7 +73,7 @@ mod linux {
                 .lines()
                 .map_while(Result::ok)
                 .filter_map(|line| flock_owner(&line, identity))
-                .filter(|&pid| confirmed(proc_root, pid, identity))
+                .filter_map(|pid| Some((pid, confirmed(proc_root, pid, identity)?)))
                 .collect(),
         )
     }
@@ -96,16 +96,13 @@ mod linux {
         ((major, minor, inode) == wanted).then_some(pid)
     }
 
-    /// Corroborate the snapshot using a live descriptor and a stable process start time.
-    fn confirmed(proc_root: &Path, pid: u32, identity: Identity) -> bool {
-        let Some(start) = proc_start_time(proc_root, pid) else {
-            return false;
-        };
+    /// Corroborate the snapshot using a live descriptor and a stable process start time, which
+    /// it returns for the holder.
+    fn confirmed(proc_root: &Path, pid: u32, identity: Identity) -> Option<u64> {
+        let start = proc_start_time(proc_root, pid)?;
         let fdinfo = proc_root.join(pid.to_string()).join("fdinfo");
-        let Ok(descriptors) = fs::read_dir(fdinfo) else {
-            return false;
-        };
-        descriptors.flatten().any(|fd| {
+        let descriptors = fs::read_dir(fdinfo).ok()?;
+        let held = descriptors.flatten().any(|fd| {
             fs::read_to_string(fd.path()).is_ok_and(|text| {
                 text.lines().any(|line| {
                     line.strip_prefix("lock:")
@@ -113,7 +110,8 @@ mod linux {
                         == Some(pid)
                 })
             })
-        }) && proc_start_time(proc_root, pid) == Some(start)
+        }) && proc_start_time(proc_root, pid) == Some(start);
+        held.then_some(start)
     }
 
     #[cfg(test)]
@@ -157,7 +155,10 @@ mod linux {
                 .unwrap();
             }
             fs::write(proc_root.join("locks"), locks).unwrap();
-            assert_eq!(holder_pids(&proc_root, &target), Some(BTreeSet::from([42])));
+            assert_eq!(
+                holder_pids(&proc_root, &target).map(|pids| pids.into_keys().collect::<Vec<_>>()),
+                Some(vec![42])
+            );
         }
     }
 }

@@ -12,6 +12,9 @@ mod regressions;
 #[path = "preflight_cargo_admission/command_cases.rs"]
 mod command_cases;
 
+#[path = "preflight_cargo_admission/waiting.rs"]
+mod waiting;
+
 use fixture::{script, Fixture};
 use pg_worker_core::cargo_cache;
 use std::{
@@ -193,11 +196,12 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
         )),
         "the wait names the holder and its process age: {detail}"
     );
+    assert_eq!(detail.matches("PREFLIGHT_WAIT").count(), 1, "{detail}");
     assert!(
         detail.contains(&format!(
-            "target busy, cache lease held ({own}, process running for "
+            "pg-policy build: cargo lease unavailable: target busy, cache lease held ({own}, process running for "
         )),
-        "the refusal names the holder: {detail}"
+        "the refusal itself names the holder: {detail}"
     );
     assert!(!detail.contains("cached policy ran"), "{detail}");
     assert!(!fixture.dir.path().join("busy.children").exists());
@@ -211,27 +215,6 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
     );
     assert!(detail.contains("cached policy ran"), "{detail}");
     assert!(!fixture.dir.path().join("reused.children").exists());
-}
-
-/// A busy target is waited for well past five seconds and the step then runs; it never fails for the wait.
-#[test]
-fn a_busy_target_is_waited_for_past_five_seconds_and_the_step_then_runs() {
-    let mut fixture = Fixture::new();
-    fixture.base.clone_from(&fixture.head);
-    let artifact = fixture.cached_policy();
-    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
-    script(&artifact, "echo cached policy ran");
-    let holder = cargo_cache::try_exclusive_lease(&fixture.target())
-        .unwrap()
-        .unwrap();
-    let late = fixture.start("late", "", &fixture.head);
-    late.row_within("wait", "target_busy", Duration::from_secs(4));
-    std::thread::sleep(Duration::from_secs(7));
-    drop(holder);
-    let (status, _rows, detail) = late.finish();
-    assert!(status.success(), "{detail}");
-    assert!(detail.contains("PASS policy"), "{detail}");
-    assert!(!detail.contains("lease_timeout"), "{detail}");
 }
 
 /// Verify compiler intervals at the actual local/lane preflight entry point.
@@ -284,34 +267,6 @@ fn two_preflights_share_one_compiler_without_counting_waiters() {
         assert_eq!(compiler[0]["phase"], "active");
         assert_eq!(compiler[1]["reason"], "completed");
         assert_eq!(compiler[0]["request_id"], compiler[1]["request_id"]);
-    }
-}
-
-/// Three checks for one target run in the order they came, whichever of the waiters polls first.
-#[test]
-fn waiting_checks_get_the_target_in_the_order_they_came() {
-    let fixture = Fixture::new();
-    let first = fixture.start("first", "build", &fixture.head);
-    first.row("active", "spawned");
-    let second = fixture.start("second", "build", &fixture.head);
-    second.row("wait", "target_busy");
-    let third = fixture.start("third", "build", &fixture.head);
-    third.row("wait", "target_busy");
-    fixture.release("first");
-    first.row("terminal", "completed");
-    second.row("active", "spawned");
-    assert!(
-        third.rows.recv_timeout(Duration::from_millis(400)).is_err(),
-        "the later check went first"
-    );
-    fixture.release("second");
-    second.row("terminal", "completed");
-    third.row("active", "spawned");
-    fixture.release("third");
-    third.row("terminal", "completed");
-    for check in [first, second, third] {
-        let (status, _rows, detail) = check.finish();
-        assert!(status.success(), "{detail}");
     }
 }
 

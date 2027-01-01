@@ -31,32 +31,51 @@ pub fn is_spent(failure: &str) -> bool {
     failure.contains(&format!("{SPENT}: cargo lease unavailable"))
 }
 
+/// How a request takes its place while the lease is busy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// Join the line before the first attempt and try only when the turn has come, so no newcomer
+    /// passes the waiters that came first.
+    Line,
+    /// Try again at every poll: a request that can share the lease is not held back by waiters.
+    Open,
+}
+
 /// Retry `acquire` while it reports `WouldBlock`, for at most `bound`. `waiting` hears the holder
 /// before every retry and ends the wait by returning an error, for a stopped run. No attempt
 /// follows the deadline. The refusal names the holder that was still there, and after a real wait
-/// it starts with `cargo_lease_timeout`. The first attempt is made at once; after it failed, the
-/// waiters for one target try in the order they came (`cargo_lease_turn`).
+/// it starts with `cargo_lease_timeout`. A request in the `Line` takes its place in the line of
+/// its target before anything else (`cargo_lease_turn`) and makes no attempt before its turn.
 pub fn wait_for_lease<T>(
     target: &Path,
+    order: Order,
     bound: Duration,
     mut acquire: impl FnMut() -> io::Result<T>,
     mut waiting: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<T> {
     let deadline = Instant::now() + bound;
-    let mut line = None;
-    let mut attempt = acquire();
+    let mut line = (order == Order::Line && !bound.is_zero())
+        .then(|| crate::cargo_lease_turn::Turn::join(target));
     loop {
+        let attempt = if line.as_mut().is_none_or(|line| line.ready()) {
+            acquire()
+        } else {
+            Err(io::ErrorKind::WouldBlock.into())
+        };
         let busy = match attempt {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
             outcome => return outcome,
         };
         let holder = crate::disk_runtime::lease_holder(target);
         let left = deadline.saturating_duration_since(Instant::now());
-        let mut turn = true;
         if !left.is_zero() {
             waiting(&holder)?;
-            let line = line.get_or_insert_with(|| crate::cargo_lease_turn::Turn::join(target));
-            turn = line.wait(left.min(POLL));
+            match line.as_mut() {
+                Some(line) => {
+                    line.wait(left.min(POLL));
+                }
+                None => std::thread::sleep(left.min(POLL)),
+            }
         }
         if Instant::now() >= deadline {
             let typed = if bound.is_zero() {
@@ -72,7 +91,6 @@ pub fn wait_for_lease<T>(
                 ),
             ));
         }
-        attempt = if turn { acquire() } else { Err(busy) };
     }
 }
 
@@ -103,6 +121,7 @@ mod tests {
         let mut seen = Vec::new();
         wait_for_lease(
             &target,
+            Order::Line,
             Duration::from_secs(30),
             || shared(&target),
             |holder| {
@@ -116,7 +135,13 @@ mod tests {
         assert!(seen[0].contains(&own), "{seen:?}");
 
         let _held = try_exclusive_lease(&target).unwrap().unwrap();
-        let spent = wait_for_lease(&target, Duration::ZERO, || shared(&target), |_| Ok(()));
+        let spent = wait_for_lease(
+            &target,
+            Order::Line,
+            Duration::ZERO,
+            || shared(&target),
+            |_| Ok(()),
+        );
         let Err(refusal) = spent else {
             panic!("the bound stays");
         };
@@ -139,6 +164,7 @@ mod tests {
 
         let late = wait_for_lease(
             &target,
+            Order::Line,
             bound,
             || shared(&target),
             |_| {
@@ -154,7 +180,13 @@ mod tests {
         assert!(is_spent(&refusal.to_string()), "{refusal}");
         assert!(held.is_none());
         let at_once = try_exclusive_lease(&target).unwrap().unwrap();
-        let refused = wait_for_lease(&target, Duration::ZERO, || shared(&target), |_| Ok(()));
+        let refused = wait_for_lease(
+            &target,
+            Order::Line,
+            Duration::ZERO,
+            || shared(&target),
+            |_| Ok(()),
+        );
         let Err(refused) = refused else {
             panic!("no wait, so no lease");
         };
@@ -179,6 +211,7 @@ mod tests {
                     scope.spawn(move || {
                         let lease = wait_for_lease(
                             target,
+                            Order::Line,
                             Duration::from_secs(30),
                             || {
                                 try_exclusive_lease(target)?
@@ -217,6 +250,7 @@ mod tests {
             move || {
                 wait_for_lease(
                     &target,
+                    Order::Line,
                     Duration::from_millis(1500),
                     || {
                         try_exclusive_lease(&target)?
@@ -231,6 +265,7 @@ mod tests {
         let begun = Instant::now();
         wait_for_lease(
             &target,
+            Order::Open,
             Duration::from_secs(5),
             || shared(&target),
             |_| Ok(()),

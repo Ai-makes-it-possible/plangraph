@@ -2,7 +2,11 @@
 //! a worktree step needs before `writer-control.lock`, so `writer-stop` is never refused while a
 //! lease wait runs.
 use super::Host;
-use pg_worker_core::{cargo_lease_wait, lockfile::LockGuard, run::lifecycle};
+use pg_worker_core::{
+    cargo_lease_wait::{self, Order},
+    lockfile::LockGuard,
+    run::lifecycle,
+};
 use serde_json::{json, Value};
 use std::{any::Any, io, path::Path, process::Command, time::Duration};
 
@@ -149,21 +153,23 @@ impl Host {
     ) -> io::Result<T> {
         let mut waited: Option<Value> = None;
         let bound = bound();
-        let outcome = cargo_lease_wait::wait_for_lease(target, bound, acquire, |holder| {
-            crate::writer_control::stop_requested(&self.record_path).map_err(io::Error::other)?;
-            if waited.as_ref().is_none_or(|row| row["holder"] != holder) {
-                eprintln!(
-                    "native writer {} waits for a Cargo lease: {holder}",
-                    self.run_id
-                );
-                let since = chrono::Utc::now().to_rfc3339();
-                let row = json!({"status":"waiting", "holder":holder, "since":since,
+        let outcome =
+            cargo_lease_wait::wait_for_lease(target, Order::Open, bound, acquire, |holder| {
+                crate::writer_control::stop_requested(&self.record_path)
+                    .map_err(io::Error::other)?;
+                if waited.as_ref().is_none_or(|row| row["holder"] != holder) {
+                    eprintln!(
+                        "native writer {} waits for a Cargo lease: {holder}",
+                        self.run_id
+                    );
+                    let since = chrono::Utc::now().to_rfc3339();
+                    let row = json!({"status":"waiting", "holder":holder, "since":since,
                         "contention_observed":true, "wait_budget_ms":bound.as_millis() as u64});
-                self.record_lease_wait(&row);
-                waited = Some(row);
-            }
-            Ok(())
-        });
+                    self.record_lease_wait(&row);
+                    waited = Some(row);
+                }
+                Ok(())
+            });
         if let Some(mut row) = waited {
             row["status"] = json!(if outcome.is_ok() {
                 "acquired"

@@ -226,13 +226,14 @@ impl Admission {
         // Every step waits its turn for the bound the fleet states for a Cargo lease; a request
         // deadline that falls inside that wait ends it with the holder named.
         let end = Instant::now() + pg_worker_core::cargo_lease_wait::bound();
-        let mut line: Option<pg_worker_core::cargo_lease_turn::Turn> = None;
-        let mut my_turn = true;
+        // The place in the line is taken before the first attempt, so a newcomer never passes a
+        // waiter that came first.
+        let mut line = pg_worker_core::cargo_lease_turn::Turn::join(target);
+        let mut waiting = false;
         loop {
             if let Some(reason) = self.stop_reason() {
                 return Err(failure(reason, "Cargo admission stopped"));
             }
-            let waiting = line.is_some();
             if waiting && Instant::now() >= end {
                 return Err(failure(
                     "lease_timeout",
@@ -256,7 +257,7 @@ impl Admission {
                     format!("Cargo deadline expired before spawn{held}"),
                 ));
             }
-            if my_turn {
+            if line.ready() {
                 match cargo_cache::try_preflight_lease(target, pin) {
                     Ok(Some(lease)) => return Ok(lease),
                     Ok(None) => (),
@@ -269,9 +270,15 @@ impl Admission {
                 }
             }
             if !waiting {
+                waiting = true;
                 self.emit("wait", "target_busy", None);
+                let how = if pg_worker_core::cargo_lease_turn::ORDERED {
+                    "waiting in order"
+                } else {
+                    "waiting, this host keeps no order"
+                };
                 eprintln!(
-                    "PREFLIGHT_WAIT cargo target busy, {}, waiting in order",
+                    "PREFLIGHT_WAIT cargo target busy, {}, {how}",
                     pg_worker_core::disk_runtime::lease_holder_line(target)
                 );
             }
@@ -279,9 +286,7 @@ impl Admission {
                 end.min(self.request.deadline)
                     .saturating_duration_since(Instant::now()),
             );
-            my_turn = line
-                .get_or_insert_with(|| pg_worker_core::cargo_lease_turn::Turn::join(target))
-                .wait(slice);
+            line.wait(slice);
         }
     }
 

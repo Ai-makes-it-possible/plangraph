@@ -1,192 +1,313 @@
-//! First come, first served order among the waiters of one Cargo lease, kept by the kernel.
+//! First come, first served order among the waiters of one Cargo lease, kept as tickets in a folder.
 //!
-//! A waiter that found the lease busy takes a blocking lock on a second file next to the lease
-//! file. The kernel grants that lock to waiters in the order they asked, releases it when the
-//! owner exits, and the file is one inode however the path is spelled. Only the owner of the
-//! turn retries the lease, so a shared request is never held back by a waiter that is not
-//! queued yet: the first try is always made without a turn.
+//! A waiter joins by creating a numbered ticket file in a folder next to the lease file and keeps
+//! an exclusive lock on it for as long as it waits. The number is given under a short lock on the
+//! folder, so the place in the line is fixed when `join` returns. A waiter holds the turn once
+//! no ticket with a smaller number is still locked by a live process. A ticket whose owner has
+//! gone is removed by the next waiter that finds it, and dropping a `Turn` removes its ticket at
+//! once. The folder and its tickets are opened without following links and must belong to the
+//! caller; they do not share a name with any lease file.
 use std::{path::Path, time::Duration};
 
-#[cfg(unix)]
-use std::{
-    fs::{File, OpenOptions},
-    os::fd::AsRawFd,
-    path::PathBuf,
-    sync::mpsc,
-};
+/// Whether this host keeps the line; elsewhere every waiter retries at once.
+pub const ORDERED: bool = cfg!(target_os = "linux");
 
 /// The place of one waiter in the line of a target.
 pub struct Turn {
-    #[cfg(unix)]
-    state: State,
-}
-
-#[cfg(unix)]
-enum State {
-    /// The lock is still being waited for by a helper thread.
-    Queued(mpsc::Receiver<File>),
-    /// This waiter owns the turn until it is dropped.
-    Mine(File),
-    /// The line could not be kept: every waiter just retries.
-    Unordered,
-}
-
-#[cfg(unix)]
-fn line_file(target: &Path) -> Option<PathBuf> {
-    let parent = target.parent()?;
-    std::fs::create_dir_all(parent).ok()?;
-    let mut name = target.file_name()?.to_os_string();
-    name.push(".line.plangraph-lock");
-    Some(std::fs::canonicalize(parent).ok()?.join(name))
-}
-
-#[cfg(unix)]
-fn unlock(file: &File) {
-    // SAFETY: the descriptor is owned by `file`; flock retains no pointers.
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    #[cfg(target_os = "linux")]
+    ticket: Option<linux::Ticket>,
+    /// The turn has come and is kept until the value is dropped.
+    mine: bool,
 }
 
 impl Turn {
-    /// Join the line for `target`; the turn comes when every earlier waiter has left.
-    #[cfg(unix)]
+    /// Join the line for `target`; the place is taken before this returns.
     pub fn join(target: &Path) -> Self {
         Self {
-            state: Self::queue(target).map_or(State::Unordered, State::Queued),
+            #[cfg(target_os = "linux")]
+            ticket: linux::Ticket::join(target),
+            mine: false,
         }
     }
 
-    #[cfg(unix)]
-    fn queue(target: &Path) -> Option<mpsc::Receiver<File>> {
-        let path = line_file(target)?;
-        let file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(&path)
-            .or_else(|_| File::open(&path))
-            .ok()?;
-        let (send, receive) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("cargo-lease-turn".into())
-            .spawn(move || {
-                let fd = file.as_raw_fd();
-                loop {
-                    // SAFETY: `file` owns the descriptor for the whole wait.
-                    if unsafe { libc::flock(fd, libc::LOCK_EX) } == 0 {
-                        break;
-                    }
-                    if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                        return;
-                    }
-                }
-                // A waiter that left in the meantime hands the turn on at once.
-                if let Err(mpsc::SendError(file)) = send.send(file) {
-                    unlock(&file);
-                }
-            })
-            .ok()?;
-        Some(receive)
+    /// True once every earlier waiter has left. Without a kept line every waiter is ready.
+    pub fn ready(&mut self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(ticket) = &self.ticket {
+            if !self.mine {
+                self.mine = ticket.first();
+            }
+            return self.mine;
+        }
+        true
     }
 
-    /// On a host that cannot keep the line every waiter retries at once.
-    #[cfg(not(unix))]
-    pub fn join(_: &Path) -> Self {
-        Self {}
-    }
-
-    /// Wait at most `slice` for the turn. True when the waiter may try the lease now: then the
-    /// call took the whole slice, so a caller that retries in a loop does not spin.
+    /// Wait at most `slice` for the turn. True when the waiter may try the lease now: a waiter
+    /// that already has the turn sleeps the whole slice first, so a caller that retries in a loop
+    /// does not spin.
     pub fn wait(&mut self, slice: Duration) -> bool {
-        #[cfg(unix)]
-        match &self.state {
-            State::Queued(line) => match line.recv_timeout(slice) {
-                Ok(file) => {
-                    self.state = State::Mine(file);
-                    return true;
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => return false,
-                Err(mpsc::RecvTimeoutError::Disconnected) => self.state = State::Unordered,
-            },
-            State::Mine(_) | State::Unordered => (),
+        let end = std::time::Instant::now() + slice;
+        if !self.mine && self.ready() {
+            return true;
+        }
+        while !self.mine {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(25)));
+            if self.ready() {
+                return true;
+            }
         }
         std::thread::sleep(slice);
         true
     }
 }
 
-#[cfg(unix)]
-impl Drop for Turn {
-    fn drop(&mut self) {
-        // Closing alone leaves the lock held if a forked child inherited the descriptor.
-        if let State::Mine(file) = &self.state {
-            unlock(file);
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::{
+        ffi::{CString, OsStr},
+        fs::File,
+        io,
+        os::{
+            fd::{AsRawFd, FromRawFd, OwnedFd},
+            unix::ffi::OsStrExt,
+        },
+        path::Path,
+    };
+
+    /// The folder that holds every line of one parent folder.
+    const FOLDER: &str = ".plangraph-cargo-line";
+    const DIGITS: usize = 20;
+
+    pub struct Ticket {
+        folder: OwnedFd,
+        parent: OwnedFd,
+        line: CString,
+        name: CString,
+        number: u64,
+        /// Held for the life of the ticket: the lock on it says the waiter is alive.
+        _file: File,
+    }
+
+    fn c(text: &str) -> CString {
+        CString::new(text).unwrap_or_default()
+    }
+
+    fn check(code: libc::c_int) -> io::Result<libc::c_int> {
+        if code < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(code)
+        }
+    }
+
+    /// Open a folder below `parent` without following a link; it is made on the first use and
+    /// must belong to this user.
+    fn folder(parent: &OwnedFd, name: &CString, make: bool) -> io::Result<OwnedFd> {
+        // SAFETY: plain system calls on descriptors and NUL-ended names that live for the call.
+        unsafe {
+            if make {
+                let made = libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700);
+                if made < 0 && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            let fd = check(libc::openat(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            ))?;
+            let folder = OwnedFd::from_raw_fd(fd);
+            owned_by_caller(&folder, libc::S_IFDIR)?;
+            Ok(folder)
+        }
+    }
+
+    fn owned_by_caller(fd: &OwnedFd, kind: libc::mode_t) -> io::Result<()> {
+        // SAFETY: `stat` is written by the call and read only after it succeeded.
+        let stat = unsafe {
+            let mut stat: libc::stat = std::mem::zeroed();
+            check(libc::fstat(fd.as_raw_fd(), &mut stat))?;
+            stat
+        };
+        // SAFETY: geteuid has no arguments and cannot fail.
+        if stat.st_mode & libc::S_IFMT == kind && stat.st_uid == unsafe { libc::geteuid() } {
+            Ok(())
+        } else {
+            Err(io::Error::other("not a file of this user"))
+        }
+    }
+
+    fn lock(fd: &impl AsRawFd, how: libc::c_int) -> bool {
+        loop {
+            // SAFETY: the descriptor stays open for the call; flock keeps no pointers.
+            if unsafe { libc::flock(fd.as_raw_fd(), how) } == 0 {
+                return true;
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return false;
+            }
+        }
+    }
+
+    fn entries(folder: &OwnedFd) -> Vec<(u64, std::ffi::OsString)> {
+        let Ok(listing) = std::fs::read_dir(format!("/proc/self/fd/{}", folder.as_raw_fd())) else {
+            return Vec::new();
+        };
+        listing
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let text = name.to_str()?;
+                let number = text.get(..DIGITS)?.parse().ok()?;
+                Some((number, name))
+            })
+            .collect()
+    }
+
+    fn unlink(folder: &OwnedFd, name: &OsStr) {
+        if let Ok(name) = CString::new(name.as_bytes()) {
+            // SAFETY: both arguments are valid for the call.
+            unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), 0) };
+        }
+    }
+
+    impl Ticket {
+        pub fn join(target: &Path) -> Option<Self> {
+            let parent = target.parent()?;
+            std::fs::create_dir_all(parent).ok()?;
+            let parent = std::fs::canonicalize(parent).ok()?;
+            let hex: String = target
+                .file_name()?
+                .as_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            let (line, top) = (c(&hex), c(FOLDER));
+            let parent_fd = OwnedFd::from(File::open(&parent).ok()?);
+            // A line folder that another waiter removed between our steps is made again.
+            for _ in 0..4 {
+                let attempt = folder(&parent_fd, &top, true)
+                    .and_then(|top| folder(&top, &line, true))
+                    .and_then(|folder| Self::take(folder, &parent_fd, &line));
+                match attempt {
+                    Ok(ticket) => return Some(ticket),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                    Err(_) => return None,
+                }
+            }
+            None
+        }
+
+        fn take(folder: OwnedFd, parent: &OwnedFd, line: &CString) -> io::Result<Self> {
+            if !lock(&folder, libc::LOCK_EX) {
+                return Err(io::Error::last_os_error());
+            }
+            let number = entries(&folder)
+                .iter()
+                .map(|(number, _)| *number)
+                .max()
+                .map_or(1, |last| last + 1);
+            let name = c(&format!("{number:0DIGITS$}-{}", std::process::id()));
+            // SAFETY: the name and the descriptor are valid for the call.
+            let fd = check(unsafe {
+                libc::openat(
+                    folder.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_RDWR
+                        | libc::O_CREAT
+                        | libc::O_EXCL
+                        | libc::O_NOFOLLOW
+                        | libc::O_NONBLOCK
+                        | libc::O_CLOEXEC,
+                    0o600,
+                )
+            })?;
+            // SAFETY: the call returned a descriptor nothing else owns.
+            let file = unsafe { File::from_raw_fd(fd) };
+            let locked = lock_nonblocking(&file);
+            lock(&folder, libc::LOCK_UN);
+            if !locked {
+                return Err(io::Error::other("a fresh ticket could not be locked"));
+            }
+            Ok(Self {
+                folder,
+                parent: OwnedFd::try_clone(parent)?,
+                line: line.clone(),
+                name,
+                number,
+                _file: file,
+            })
+        }
+
+        /// True when no earlier ticket belongs to a live waiter; dead ones are removed.
+        pub fn first(&self) -> bool {
+            if !lock(&self.folder, libc::LOCK_EX) {
+                return true;
+            }
+            let mut first = true;
+            for (number, name) in entries(&self.folder) {
+                if number >= self.number {
+                    continue;
+                }
+                if alive(&self.folder, &name) {
+                    first = false;
+                    break;
+                }
+                unlink(&self.folder, &name);
+            }
+            lock(&self.folder, libc::LOCK_UN);
+            first
+        }
+    }
+
+    fn lock_nonblocking(file: &File) -> bool {
+        // SAFETY: the descriptor is owned by `file` for the call.
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+    }
+
+    /// A ticket counts as alive while some process holds its lock; one that is no regular file
+    /// of this user, or cannot be opened, never holds the line back.
+    fn alive(folder: &OwnedFd, name: &OsStr) -> bool {
+        let Ok(name) = CString::new(name.as_bytes()) else {
+            return false;
+        };
+        // SAFETY: the name and the descriptor are valid for the call; the open cannot block.
+        let fd = unsafe {
+            libc::openat(
+                folder.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return false;
+        }
+        // SAFETY: the call returned a descriptor nothing else owns.
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        if owned_by_caller(&owned, libc::S_IFREG).is_err() {
+            return false;
+        }
+        // SAFETY: the descriptor is owned for the call.
+        let free = unsafe { libc::flock(owned.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0;
+        !free
+    }
+
+    impl Drop for Ticket {
+        fn drop(&mut self) {
+            unlink(&self.folder, OsStr::from_bytes(self.name.to_bytes()));
+            // An empty line folder goes too; a waiter that joins meanwhile makes it again.
+            if let Ok(top) = folder(&self.parent, &c(FOLDER), false) {
+                // SAFETY: both arguments are valid for the call; it fails while tickets remain.
+                unsafe { libc::unlinkat(top.as_raw_fd(), self.line.as_ptr(), libc::AT_REMOVEDIR) };
+            }
         }
     }
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    const SLICE: Duration = Duration::from_millis(50);
-
-    fn target(root: &Path) -> std::path::PathBuf {
-        root.join("cargo-target")
-    }
-
-    /// The kernel serves the waiters in the order they asked, round after round.
-    #[test]
-    fn waiters_get_their_turn_in_the_order_they_joined() {
-        let root = tempfile::tempdir().unwrap();
-        let target = target(root.path());
-        for round in 0..8 {
-            let first = Turn::join(&target);
-            let order = Mutex::new(Vec::new());
-            std::thread::scope(|scope| {
-                for name in 0..5 {
-                    let (target, order) = (&target, &order);
-                    scope.spawn(move || {
-                        let mut turn = Turn::join(target);
-                        while !turn.wait(SLICE) {}
-                        order.lock().unwrap().push(name);
-                        std::thread::sleep(Duration::from_millis(20));
-                    });
-                    std::thread::sleep(Duration::from_millis(60));
-                }
-                drop(first);
-            });
-            assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3, 4], "round {round}");
-        }
-    }
-
-    /// One inode keeps one line, whichever way the parent folder is spelled.
-    #[test]
-    fn a_link_to_the_folder_joins_the_same_line() {
-        let root = tempfile::tempdir().unwrap();
-        let real = root.path().join("real");
-        std::fs::create_dir(&real).unwrap();
-        std::os::unix::fs::symlink(&real, root.path().join("link")).unwrap();
-        let mut first = Turn::join(&real.join("cargo-target"));
-        assert!(first.wait(SLICE));
-        let mut second = Turn::join(&root.path().join("link").join("cargo-target"));
-        assert!(!second.wait(Duration::from_millis(200)));
-        drop(first);
-        assert!(second.wait(Duration::from_secs(5)));
-    }
-
-    /// A waiter that gave up hands its place on as soon as it would have come.
-    #[test]
-    fn a_waiter_that_left_does_not_hold_the_line() {
-        let root = tempfile::tempdir().unwrap();
-        let target = target(root.path());
-        let mut first = Turn::join(&target);
-        assert!(first.wait(SLICE));
-        let gone = Turn::join(&target);
-        let mut last = Turn::join(&target);
-        drop(gone);
-        assert!(!last.wait(Duration::from_millis(200)));
-        drop(first);
-        assert!(last.wait(Duration::from_secs(5)));
-    }
-}
+#[path = "cargo_lease_turn_tests.rs"]
+mod tests;
