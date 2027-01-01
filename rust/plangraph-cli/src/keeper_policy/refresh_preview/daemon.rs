@@ -218,6 +218,8 @@ fn run_pass(
     let position = (request.apply && !request.full && request.scheduled)
         .then(|| portion::Position::beside(&settings.cursor_state));
     let mut resumed = Next::default();
+    // Where this pass takes up the list: keys up to it belong to earlier portions.
+    let started_at = position.as_ref().and_then(|position| position.read());
     if position.is_some() {
         if let Some(scope) = scope.as_mut() {
             scope.use_memory(refusals::Memory::load(&refusals::Memory::beside(
@@ -278,6 +280,10 @@ fn run_pass(
                 &report.closed,
                 &report.pending,
                 options.bootstrap,
+                |key| {
+                    started_at.as_deref().is_none_or(|start| key > start)
+                        && resumed.after.as_deref().is_none_or(|end| key <= end)
+                },
             )?;
         } else {
             let proven_pending = report

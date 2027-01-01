@@ -293,6 +293,7 @@ fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Objec
             &BTreeSet::from(["demo:NEW".into()]),
             &BTreeSet::new(),
             false,
+            |_| true,
         )
         .unwrap();
     let latest = Ledger::read(&path).unwrap();

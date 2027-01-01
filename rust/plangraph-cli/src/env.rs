@@ -18,13 +18,8 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
             || key.as_bytes()[0].is_ascii_digit()
         {
-            // Arbitrary text before the first `=` can be a pasted credential: name only a key
-            // that reads as a plain identifier, else give the line number alone.
-            return Err(if plain_identifier(key) {
-                format!("invalid env key on line {} ({key})", i + 1)
-            } else {
-                format!("invalid env key on line {}", i + 1)
-            });
+            // Text before the first `=` that is no key can be a pasted credential: name the line only.
+            return Err(format!("invalid env key on line {}", i + 1));
         }
         if !key.ends_with("_FILE")
             && (["TOKEN", "SECRET", "PASSWORD", "API_KEY"]
@@ -51,18 +46,6 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
         }
     }
     Ok(values)
-}
-
-/// A short word of letters, digits and underscores in one case, not starting with a digit: the
-/// shape of a variable name, never of an encoded secret (those mix cases and run long).
-fn plain_identifier(key: &str) -> bool {
-    let bytes = key.as_bytes();
-    (1..=48).contains(&bytes.len())
-        && !bytes[0].is_ascii_digit()
-        && bytes
-            .iter()
-            .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
-        && !(bytes.iter().any(u8::is_ascii_uppercase) && bytes.iter().any(u8::is_ascii_lowercase))
 }
 
 pub fn load(
@@ -205,16 +188,14 @@ mod tests {
             ("Zx9Qk2Lm".repeat(4) + "=="),
             ("Tq7Wv3Yd".repeat(4) + "="),
             "Abc9Def8=tail".to_owned(),
+            "lowercasecredential=tail".to_owned(),
             "12345secret=x".to_owned(),
             "with space=x".to_owned(),
         ] {
             let error = parse(&format!("GOOD=1\n{pasted}\n")).unwrap_err();
             assert_eq!(error, "invalid env key on line 2", "{pasted}");
         }
-        assert_eq!(
-            parse("lower=1").unwrap_err(),
-            "invalid env key on line 1 (lower)"
-        );
+        assert_eq!(parse("lower=1").unwrap_err(), "invalid env key on line 1");
     }
 
     #[test]

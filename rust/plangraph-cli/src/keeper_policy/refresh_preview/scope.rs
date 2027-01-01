@@ -285,6 +285,8 @@ impl Selection {
     }
 
     /// Commit only scopes the pass verified and retain keys without a successful close receipt.
+    /// A repository that is new to the ledger drops a key only when this pass looked at it: a key
+    /// the portion did not reach stays owed. Returns every key the settled ledger keeps open.
     pub(super) fn settle_applied(
         self,
         ledger: &Ledger,
@@ -292,23 +294,25 @@ impl Selection {
         closed: &BTreeSet<String>,
         pending: &BTreeSet<String>,
         bootstrap: bool,
+        looked_at: impl Fn(&str) -> bool,
     ) -> Result<BTreeSet<String>> {
         let mut pins = self.pins;
         for (project, (_, _, scope)) in &mut pins {
             let initializing = bootstrap && !ledger.repositories().contains_key(project);
             scope
                 .keys
-                .retain(|key| !closed.contains(key) && (!initializing || pending.contains(key)));
+                .retain(|key| stays_open(key, closed, pending, initializing, &looked_at));
         }
         ledger.commit(
             path,
             pins.iter()
                 .map(|(project, (_, _, scope))| (project.as_str(), scope)),
         )?;
-        // Every key the ledger now keeps open, whichever portion left it so.
-        Ok(pins
+        // Whatever repository a key belongs to, and whichever portion left it open.
+        Ok(Ledger::read(path)?
+            .repositories()
             .values()
-            .flat_map(|(_, _, scope)| scope.keys.iter().cloned())
+            .flat_map(|cursor| cursor.unresolved.iter().cloned())
             .collect())
     }
 
@@ -379,3 +383,45 @@ pub(super) use full::settle_full;
 
 #[cfg(test)]
 pub(super) mod tests;
+
+/// Whether a key of a repository stays unresolved in the ledger after a pass. A repository that is
+/// new to the ledger drops the keys the pass looked at and did not refuse; a key the pass did not
+/// reach is never dropped, so a later portion still owes it.
+fn stays_open(
+    key: &str,
+    closed: &BTreeSet<String>,
+    pending: &BTreeSet<String>,
+    initializing: bool,
+    looked_at: &impl Fn(&str) -> bool,
+) -> bool {
+    !closed.contains(key) && (!initializing || pending.contains(key) || !looked_at(key))
+}
+
+#[cfg(test)]
+mod settlement_tests {
+    use super::*;
+
+    /// A repository that first appears in a resumed portion keeps the keys outside the portion's
+    /// range: the portion never looked at them.
+    #[test]
+    fn a_new_repository_keeps_the_keys_the_portion_did_not_reach() {
+        let set = |keys: &[&str]| {
+            keys.iter()
+                .map(|key| (*key).to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let (closed, pending) = (set(&["b:CLOSED"]), set(&["b:REFUSED"]));
+        let looked_at = |key: &str| key > "b:M" && key <= "b:S";
+        let open =
+            |key: &str, initializing| stays_open(key, &closed, &pending, initializing, &looked_at);
+        // Before the start and after the end: not looked at, kept.
+        assert!(open("b:EARLY", true) && open("b:TAIL", true));
+        // Looked at and not refused: the first scan's baseline drops it.
+        assert!(!open("b:N", true));
+        // Refused in the range: kept. Closed: dropped wherever it lies.
+        assert!(open("b:REFUSED", true));
+        assert!(!open("b:CLOSED", true) && !open("b:CLOSED", false));
+        // A repository the ledger already knows keeps everything not closed.
+        assert!(open("b:N", false));
+    }
+}

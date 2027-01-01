@@ -191,7 +191,7 @@ fn an_installed_profile_leaves_a_file_the_reader_accepts() {
         ),
         (
             "UNRELATED=keep\nlower=private-value\n",
-            "invalid env key on line 2 (lower)",
+            "invalid env key on line 2",
         ),
     ] {
         fs::write(&env, text).unwrap();
