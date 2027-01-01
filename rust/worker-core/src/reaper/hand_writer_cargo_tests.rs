@@ -1,4 +1,7 @@
 //! Scheduled Cargo cleanup with isolated process readers and a controlled pass clock.
+#[path = "hand_writer_cargo_race_tests.rs"]
+mod races;
+
 use super::{reap_hand_writers_at, Mode};
 use crate::{cargo_cache, executable_test_support::write_ready_script};
 use serde_json::{json, Value};
@@ -104,28 +107,11 @@ impl Fixture {
 
     /// Run with a reader that can change its observations between probes.
     fn run_with_reader(&self, reader: &Path, apply: bool) -> (ExitStatus, Value) {
-        let path = std::env::var_os("PATH").unwrap();
-        let dirs = std::iter::once(self.tools.clone()).chain(std::env::split_paths(&path));
-        let (_, module) = module_path!().split_once("::").unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!("{module}::run_scheduled_pass"),
-                "--nocapture",
-            ])
-            .current_dir(self.temp.path())
-            .env("HOME", &self.state)
-            .env("XDG_CONFIG_HOME", &self.state)
-            .env_remove("XDG_STATE_HOME")
-            .env_remove("XDG_DATA_HOME")
-            .env("PATH", std::env::join_paths(dirs).unwrap())
-            .env("PG_PINS", self.state.join("pins.json"))
-            .env("PLANGRAPH_SPAWN_STATE", &self.state)
-            .env("PLANGRAPH_HAND_WRITER_ROOTS", self.state.join("writers"))
+        let output = self
+            .command("run_scheduled_pass")
             .env("PLANGRAPH_HAND_WRITER_APPLY", if apply { "1" } else { "0" })
             .env("PG_PROCESS_INVENTORY", "reader")
             .env("PG_PROCESS_CWD_READER", reader)
-            .env(CLOCK_HOURS, self.clock_hours.to_string())
             .output()
             .unwrap();
         let stdout = std::str::from_utf8(&output.stdout).unwrap();
@@ -135,6 +121,27 @@ impl Fixture {
             .unwrap_or_else(|| panic!("missing timer report: {output:?}"));
         let report = serde_json::from_str(payload).unwrap();
         (output.status, report)
+    }
+
+    /// Give a fixture subprocess private home, config, state, and tools.
+    fn command(&self, test: &str) -> Command {
+        let path = std::env::var_os("PATH").unwrap();
+        let dirs = std::iter::once(self.tools.clone()).chain(std::env::split_paths(&path));
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+            .current_dir(self.temp.path())
+            .env("HOME", &self.state)
+            .env("XDG_CONFIG_HOME", &self.state)
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env("PATH", std::env::join_paths(dirs).unwrap())
+            .env("PG_PINS", self.state.join("pins.json"))
+            .env("PLANGRAPH_SPAWN_STATE", &self.state)
+            .env("PLANGRAPH_HAND_WRITER_ROOTS", self.state.join("writers"))
+            .env(CLOCK_HOURS, self.clock_hours.to_string());
+        command
     }
 }
 

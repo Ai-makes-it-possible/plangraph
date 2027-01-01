@@ -254,11 +254,13 @@ check requires a nonempty inventory read to completion. A working directory,
 open file, or path argument from any readable process protects the output it
 names. The reader resolves relative arguments from the process's working directory,
 translates mount aliases in any namespace, and reports distinct existing paths
-within the configured writer roots. Arguments containing
+within the configured writer roots. An argument naming output at its vacant
+original path remains evidence during the parked check. Arguments containing
 `..` protect both their lexical and filesystem destinations. An unresolved
 `..` argument keeps the output. If the argument reply would exceed 1 MiB, an
-overflow flag keeps build output and the timer still writes its report. The report's
-`unreadable_own_processes` counts unreadable tasks excluding those known to
+overflow flag keeps Cargo output and the timer still writes its report. The
+checkout-wide checks continue for ignored `node_modules` and finished clones.
+The report's `unreadable_own_processes` counts unreadable tasks excluding those known to
 belong to another account. Other cleanup in the pass uses the checkout-wide
 process rules, including the existing exemptions for session helpers.
 
@@ -275,6 +277,9 @@ receipt records the start of deletion before contents are
 unlinked. That receipt can resume Cargo deletion even after the marker is gone.
 Disk-hygiene passes also keep intact parked Cargo output when the original name is occupied.
 An unreadable Cargo candidate fails the pass after other clones are considered.
+The pass skips a Cargo candidate when a metadata probe, directory open, or
+directory iteration reports a missing path. An interrupted walk cannot authorize
+removal.
 A regular file at an intermediate Cargo path leaves that candidate absent.
 Recovery applies the current protection globs to each parked
 descendant at its original path. A match leaves the output intact or parked.

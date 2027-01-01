@@ -18,21 +18,30 @@ use std::{
     io::{self, Read as _},
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{Instant, UNIX_EPOCH},
 };
+
+type ProcessReader<'a> = dyn Fn(Instant, &[PathBuf]) -> io::Result<HygieneInventory> + 'a;
 
 pub(super) struct Scan<'a> {
     roots: &'a [PathBuf],
+    read: &'a ProcessReader<'a>,
     rows: io::Result<HygieneInventory>,
     stopped: Cell<bool>,
 }
 
 impl<'a> Scan<'a> {
     /// Read the initial inventory before any scheduled removal can proceed.
-    pub(super) fn new(pass: &Pass<'_>, roots: &'a [PathBuf], report: &mut Report) -> Self {
+    pub(super) fn new(
+        pass: &Pass<'_>,
+        roots: &'a [PathBuf],
+        report: &mut Report,
+        read: &'a ProcessReader<'a>,
+    ) -> Self {
         let scan = Self {
             roots,
-            rows: disk_runtime::scheduled_cargo_references(pass.cleanup.end, roots),
+            read,
+            rows: read(pass.cleanup.end, roots),
             stopped: Cell::new(false),
         };
         if let Ok(rows) = &scan.rows {
@@ -54,11 +63,6 @@ impl<'a> Scan<'a> {
         })
     }
 
-    /// Stop subsequent removals when a complete argument inventory cannot be carried.
-    pub(super) fn stopped(&self) -> bool {
-        self.stopped.get()
-    }
-
     /// Preserve the version 1 reply's ownership accounting when arguments overflow.
     fn check_overflow(&self, rows: &HygieneInventory) -> io::Result<()> {
         if rows.argument_overflow {
@@ -70,7 +74,7 @@ impl<'a> Scan<'a> {
         Ok(())
     }
 
-    /// Use the legacy policy for a version 1 reader and leave other output with that policy.
+    /// Leave non-Cargo output with the legacy policy, even when argument evidence overflowed.
     pub(super) fn inspect(
         &self,
         pass: &Pass<'_>,
@@ -81,6 +85,9 @@ impl<'a> Scan<'a> {
     ) -> io::Result<bool> {
         if pending.is_some_and(|(original, _)| original.ends_with("node_modules")) {
             return Ok(false);
+        }
+        if self.stopped.get() {
+            return Ok(true);
         }
         if !self.initial()?.has_argument_scan() {
             return Ok(false);
@@ -94,10 +101,13 @@ impl<'a> Scan<'a> {
                     .map(|(_, path)| (path.clone(), path)),
             )
         {
-            if let Err(error) = reclaim(pass, root, clone, &original, &path, self, report) {
-                super::keep(report, &original, error);
+            match reclaim(pass, root, clone, &original, &path, self, report) {
+                Err(error) if !error.get_ref().is_some_and(|cause| cause.is::<Vanished>()) => {
+                    super::keep(report, &original, error);
+                }
+                _ => (),
             }
-            if self.stopped() {
+            if self.stopped.get() {
                 break;
             }
         }
@@ -114,6 +124,64 @@ fn note_unreadable(rows: &HygieneInventory, report: &mut Report) {
 /// Fail the pass if the tree or safety evidence could not be read.
 fn tree_error(error: io::Error) -> io::Error {
     super::unavailable("cleanup tree unavailable", error)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Cargo output vanished during inspection")]
+struct Vanished;
+
+/// Keep a vanished candidate distinct from an unavailable probe.
+fn candidate_error(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::NotFound {
+        io::Error::new(io::ErrorKind::NotFound, Vanished)
+    } else {
+        tree_error(error)
+    }
+}
+
+/// A changed walk can be skipped when a measured name is gone and the rest remain readable.
+fn changed_tree(
+    proof: &FinalProof,
+    original: &Path,
+    location: &Path,
+    identity: (u64, u64),
+    end: Instant,
+    message: &'static str,
+) -> io::Error {
+    let changed = || tree_error(io::Error::other(message));
+    if Instant::now() >= end {
+        return tree_error(io::ErrorKind::TimedOut.into());
+    }
+    match location.symlink_metadata() {
+        Ok(meta) if meta.is_dir() && (meta.dev(), meta.ino()) == identity => (),
+        Ok(_) => return changed(),
+        Err(error) => return candidate_error(error),
+    }
+    let mut missing = false;
+    for path in proof.measured_paths() {
+        if Instant::now() >= end {
+            return tree_error(io::ErrorKind::TimedOut.into());
+        }
+        let relocated;
+        let path = if path == original {
+            continue;
+        } else if original == location {
+            path
+        } else {
+            relocated = location.join(path.strip_prefix(original).expect("measured below root"));
+            &relocated
+        };
+        match path.symlink_metadata() {
+            Ok(_) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing = true,
+            Err(error) => return tree_error(error),
+        }
+    }
+    if missing {
+        candidate_error(io::ErrorKind::NotFound.into())
+    } else {
+        changed()
+    }
 }
 
 /// Keep regular safety refusals distinct from filesystem errors at the candidate boundary.
@@ -185,7 +253,7 @@ fn cargo_tag(path: &Path) -> io::Result<bool> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(tag)
-        .map_err(tree_error)?;
+        .map_err(candidate_error)?;
     if !file.metadata().map_err(tree_error)?.is_file() {
         return Ok(false);
     }
@@ -272,7 +340,7 @@ fn build_locks(proof: &FinalProof) -> io::Result<Vec<CacheLease>> {
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                 .open(path)
-                .map_err(tree_error)?;
+                .map_err(candidate_error)?;
             if !file.metadata().map_err(tree_error)?.is_file() {
                 return Err(io::Error::other("build lock is not a regular file"));
             }
@@ -321,6 +389,14 @@ fn reclaim(
     match cleanup.directory_metadata(root, path) {
         // A regular file at an intermediate component leaves no candidate to inspect.
         Err(error) if !recovery && error.kind() == io::ErrorKind::NotADirectory => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(match path.symlink_metadata() {
+                Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
+                    candidate_error(missing)
+                }
+                _ => filesystem_error(error),
+            });
+        }
         result => result.map_err(filesystem_error)?,
     };
     cleanup.check_ownership(clone)?;
@@ -330,14 +406,14 @@ fn reclaim(
         .check_relocated(original, path, Some(clone), end)
         .map_err(filesystem_error)?;
     require_drive_size(disk_runtime::disk_space(clone))?;
-    let device = path.metadata().map_err(tree_error)?.dev();
+    let device = path.symlink_metadata().map_err(candidate_error)?.dev();
     let held = crate::disk_pressure::held_below_limit(cleanup.state, device).map_err(tree_error)?;
     let cutoff = pass.now - if held { OUTPUT } else { FINISHED_OUTPUT };
     let cutoff_since_epoch = cutoff
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
     let mut item =
-        Candidate::new(path.to_path_buf(), root.to_path_buf(), cutoff).map_err(tree_error)?;
+        Candidate::new(path.to_path_buf(), root.to_path_buf(), cutoff).map_err(candidate_error)?;
     let identity = item.identity;
     item.hand_writer = true;
     item.lease_root = original.to_path_buf();
@@ -396,7 +472,7 @@ fn reclaim(
         // The original name is vacant while the output is parked: an argument into it still counts.
         let mut roots = scan.roots.to_vec();
         roots.push(original.to_path_buf());
-        let fresh = disk_runtime::scheduled_cargo_references(cleanup.end, &roots)
+        let fresh = (scan.read)(cleanup.end, &roots)
             .map_err(|error| super::unavailable("process inventory unavailable", error))?;
         note_unreadable(&fresh, report);
         scan.check_overflow(&fresh)?;
@@ -404,13 +480,18 @@ fn reclaim(
     };
     disk_runtime::with_cleanup_fds(locks.iter().map(CacheLease::file), || {
         refresh(path)?;
+        if !proof.unchanged(cleanup.end) {
+            return Err(changed_tree(
+                &proof,
+                path,
+                path,
+                identity,
+                cleanup.end,
+                "Cargo output changed during inspection",
+            ));
+        }
         if !deleting && !cargo_tag(path)? {
             return Err(io::Error::other("missing or invalid Cargo cache tag"));
-        }
-        if !proof.unchanged(cleanup.end) {
-            return Err(tree_error(io::Error::other(
-                "Cargo output changed during inspection",
-            )));
         }
         if pass.apply {
             cleanup_policy::remove_until(
@@ -435,9 +516,14 @@ fn reclaim(
                             check_git(pass, clone, original, true)?;
                             refresh(parked)?;
                             if !proof.unchanged_after_rename(parked, cleanup.end) {
-                                return Err(tree_error(io::Error::other(
+                                return Err(changed_tree(
+                                    &proof,
+                                    path,
+                                    parked,
+                                    identity,
+                                    cleanup.end,
                                     "parked Cargo output changed during inspection",
-                                )));
+                                ));
                             }
                             cleanup.refresh_ownership(clone)
                         },

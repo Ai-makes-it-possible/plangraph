@@ -206,6 +206,10 @@ pub(in crate::disk_runtime) fn place(
 }
 
 #[cfg(test)]
+#[path = "disk_runtime_inventory_paths/tests/parked_argument.rs"]
+mod parked_argument;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};

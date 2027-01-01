@@ -197,7 +197,12 @@ impl Cleanup<'_> {
             now,
         };
         if mode == Mode::ClonesAndTargets && !roots.is_empty() {
-            let scan = cargo::Scan::new(&pass, roots, report);
+            let scan = cargo::Scan::new(
+                &pass,
+                roots,
+                report,
+                &crate::disk_runtime::scheduled_cargo_references,
+            );
             pass.inspect_with(roots, mode, Some(&scan), report);
         } else {
             pass.inspect(roots, mode, report);
@@ -344,9 +349,6 @@ impl Pass<'_> {
                 }
             }
         }
-        if cargo.is_some_and(cargo::Scan::stopped) && (has_target || pending.is_some()) {
-            return Ok(());
-        }
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
             return Ok(());
         }
@@ -360,7 +362,7 @@ impl Pass<'_> {
             },
             None => false,
         };
-        if cargo.is_some_and(cargo::Scan::stopped) || (cargo_handled && pending.is_some()) {
+        if cargo_handled && pending.is_some() {
             return Ok(());
         }
         let proof = CloneProof::new(self, root, clone)?;
