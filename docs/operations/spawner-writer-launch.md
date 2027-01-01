@@ -45,6 +45,7 @@ function from its host repository. `plangraph land-train push`, `plangraph land-
 the native review push refuse a worktree that runs neither the managed hooks nor
 the pinned checkout's runnable `tools/hooks`, and print the command that
 installs them. A launch or push from a directory where Git fails is refused.
+The `commit-msg` build runs under the publication build clock (fifteen minutes without progress, one hour at most), not a fixed limit.
 
 ## Managed Git hooks
 

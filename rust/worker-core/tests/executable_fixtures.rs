@@ -83,6 +83,16 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
             line.trim() == ".set_permissions(fs::Permissions::from_mode(0o755))?;"
         }
         "pg-spawnd/src/session/storage.rs" => line.trim() == ".mode(0o700)",
+        // The private program copy the publication cache keeps and stages: a production writer.
+        "worker-core/src/writer_publish_cache.rs" => line.trim() == ".mode(0o700)"
+            || line.trim()
+                == "fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o700)).ok()?;",
+        // These tests set the mode of a kept program or folder to see it refused.
+        "worker-core/src/writer_publish_cache_tests.rs" => {
+            line.contains("set_permissions(&file,")
+                || line.contains("set_permissions(folder,")
+                || line.contains("set_permissions(&dir,")
+        }
         // The oversight inbox creates private directories, not executables.
         "plangraph-cli/src/oversight/inbox.rs" => line.trim() == "builder.mode(0o700);",
         // OpenHands repairs directory permissions and exercises that repair on an exposed directory.

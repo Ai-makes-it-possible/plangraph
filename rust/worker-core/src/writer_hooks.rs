@@ -71,7 +71,19 @@ pub fn install(
         "commit-msg",
         "--message-format=json-render-diagnostics",
     ]);
-    let built = finished(&mut cargo, Duration::from_secs(540))?;
+    // The build clock counts a build that stands still, not the compiling of a cold target.
+    let built = crate::build_clock::run(
+        &mut cargo,
+        crate::build_clock::IDLE,
+        crate::build_clock::HARD,
+    )
+    .map_err(|error| format!("prepare writer hooks: {error}"))?;
+    if !built.status.success() {
+        return Err(format!(
+            "prepare writer hooks: {}",
+            crate::redact::redact(String::from_utf8_lossy(&built.stderr).trim())
+        ));
+    }
     let installer = built
         .stdout
         .split(|byte| *byte == b'\n')

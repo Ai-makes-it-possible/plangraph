@@ -12,8 +12,7 @@ const TOOLCHAIN: &[u8] = b"cargo 1.90.0\nhost: x86_64-unknown-linux-gnu\n";
 
 fn program(folder: &Path, bytes: &[u8]) -> std::path::PathBuf {
     let path = folder.join("built");
-    fs::write(&path, bytes).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_test_support::write_executable(&path, bytes);
     path
 }
 
@@ -81,7 +80,7 @@ fn a_link_a_second_name_or_an_open_mode_is_not_used() {
     let cache = kept(parent.path(), COMMIT);
     let file = cache.dir.join("pg-policy");
     let copy = parent.path().join("elsewhere");
-    fs::copy(&file, &copy).unwrap();
+    fs::write(&copy, COMMIT).unwrap();
 
     fs::hard_link(&file, cache.dir.join("second-name")).unwrap();
     assert_eq!(bytes(&cache), None, "second name");
@@ -169,4 +168,34 @@ fn an_entry_unused_for_two_weeks_is_removed() {
     kept(parent.path(), "1111111111111111111111111111111111111111");
     assert!(!old.dir.exists());
     assert!(recent.dir.exists());
+}
+
+/// An entry unused for more than two weeks is not reused, though nothing has pruned it yet.
+#[test]
+fn a_reuse_of_an_entry_older_than_two_weeks_is_refused() {
+    let parent = tempfile::tempdir().unwrap();
+    let old = kept(parent.path(), COMMIT);
+    fs::File::open(&old.dir)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(15 * 86_400))
+        .unwrap();
+    assert_eq!(bytes(&old), None);
+}
+
+/// An entry that `KEEP` newer ones have passed is not reused either.
+#[test]
+fn a_reuse_of_an_entry_beyond_the_number_is_refused() {
+    let parent = tempfile::tempdir().unwrap();
+    let old = kept(parent.path(), COMMIT);
+    fs::File::open(&old.dir)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3_600))
+        .unwrap();
+    let root = parent.path().join(FOLDER);
+    for n in 0..KEEP {
+        let dir = root.join(format!("{n:0>40}-0000000000000000"));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    assert_eq!(bytes(&old), None);
 }

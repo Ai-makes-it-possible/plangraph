@@ -1,6 +1,7 @@
 use super::run;
 use std::{
     io::ErrorKind,
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -61,4 +62,71 @@ fn a_failed_build_returns_its_status_and_both_streams() {
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(output.stdout, b"out\n");
     assert_eq!(output.stderr, b"err\n");
+}
+
+/// A compiler that works outside the group, under the build's target, keeps a silent build alive.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_compiler_outside_the_group_for_this_target_is_progress() {
+    let target = tempfile::tempdir().unwrap();
+    let mut outside = compiler_outside(&target.path().join("deps"), 7);
+    let mut command = shell("sleep 4; echo done");
+    command.env("CARGO_TARGET_DIR", target.path());
+    let result = run(&mut command, SECOND, FAR);
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert!(String::from_utf8_lossy(&result.unwrap().stdout).contains("done"));
+}
+
+/// A compiler that writes elsewhere is another build's work and gives no progress here.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_compiler_outside_the_group_for_another_target_is_not_progress() {
+    let target = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let mut outside = compiler_outside(&other.path().join("deps"), 7);
+    let mut command = shell("sleep 30");
+    command.env("CARGO_TARGET_DIR", target.path());
+    let error = run(&mut command, SECOND, FAR).unwrap_err();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+}
+
+/// A process of its own group that computes for `seconds` and carries `--out-dir <dir>`.
+#[cfg(target_os = "linux")]
+fn compiler_outside(dir: &Path, seconds: u32) -> std::process::Child {
+    use std::os::unix::process::CommandExt;
+    let script =
+        format!("end=$(( $(date +%s) + {seconds} )); while [ $(date +%s) -lt $end ]; do :; done");
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", &script, "rustc", "--out-dir"])
+        .arg(dir)
+        .process_group(0);
+    command.spawn().unwrap()
+}
+
+/// What a build leaves running in its group is stopped when the build ends.
+#[test]
+fn a_descendant_left_in_the_group_is_stopped_when_the_leader_ends() {
+    let folder = tempfile::tempdir().unwrap();
+    let pid_file = folder.path().join("pid");
+    let script = format!("sleep 60 & echo $! > {}; echo left", pid_file.display());
+    let output = run(&mut shell(&script), SECOND, FAR).unwrap();
+    assert!(output.status.success());
+    let pid = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let gone = || {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |text| {
+            text.rsplit_once(") ").is_some_and(|r| r.1.starts_with('Z'))
+        })
+    };
+    let until = Instant::now() + Duration::from_secs(5);
+    while !gone() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(gone(), "process {pid} still runs");
 }

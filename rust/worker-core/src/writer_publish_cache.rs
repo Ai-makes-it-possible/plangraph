@@ -45,7 +45,10 @@ impl Cache {
     pub(super) fn take(&self, name: &str, prefix: &str) -> Option<tempfile::TempPath> {
         let private_dir = |path: &Path| fs::symlink_metadata(path).ok().filter(own_folder);
         private_dir(&self.root)?;
-        private_dir(&self.dir)?;
+        let folder = private_dir(&self.dir)?;
+        if !self.within_limits(folder.modified().ok()?) {
+            return None;
+        }
         let file = self.dir.join(name);
         let listed = fs::symlink_metadata(&file).ok().filter(own_file)?;
         let side = self.dir.join(format!("{name}.sha256"));
@@ -80,6 +83,27 @@ impl Cache {
             let _ = folder.set_modified(SystemTime::now());
         }
         Some(staged.into_temp_path())
+    }
+
+    /// Whether this entry, last used at `used`, is young enough and among the `KEEP` most recently
+    /// used: the limits `prune` applies, checked on every reuse too.
+    #[cfg(unix)]
+    fn within_limits(&self, used: SystemTime) -> bool {
+        if SystemTime::now()
+            .duration_since(used)
+            .is_ok_and(|age| age > MAX_AGE)
+        {
+            return false;
+        }
+        let newer = fs::read_dir(&self.root).map_or(0, |entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path() != self.dir)
+                .filter_map(|entry| fs::symlink_metadata(entry.path()).ok().filter(own_folder))
+                .filter(|meta| meta.modified().is_ok_and(|other| other > used))
+                .count()
+        });
+        newer < KEEP
     }
 
     /// Keep a copy of a program just built from this commit, and remove the entries past the
