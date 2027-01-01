@@ -163,6 +163,7 @@ fn start_unit(
         "XDG_STATE_HOME",
         "PLANGRAPH_HOST",
         "PLANGRAPH_SPAWN_ITEM",
+        "PLANGRAPH_CARGO_TARGET_CAP_GB",
     ] {
         if let Ok(value) = env::var(key) {
             unit_command.arg(format!("--setenv={key}={value}"));

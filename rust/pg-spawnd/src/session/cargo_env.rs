@@ -25,7 +25,10 @@ pub(super) fn writer_slot(cwd: &Path, predecessor: Option<&str>) -> Result<Write
     WriterSlot::acquire_session(
         cwd,
         &state,
-        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        // An empty value is no request: the fleet writer gets its default target.
+        std::env::var_os("CARGO_TARGET_DIR")
+            .filter(|value| !value.is_empty())
+            .as_deref(),
         predecessor,
     )
     .map_err(|error| error.to_string())
@@ -99,7 +102,8 @@ pub(super) fn retry_stop(state: &Path, run: &str) -> bool {
             .args(["stop", job])
             .current_dir(cwd)
             .env("PATH", tool_path)
-            .env_remove("FLEET_FORWARDED"),
+            .env_remove("FLEET_FORWARDED")
+            .stdin(std::process::Stdio::null()),
         None,
         std::time::Duration::from_secs(5),
     )

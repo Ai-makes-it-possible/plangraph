@@ -361,7 +361,7 @@ pub(super) fn local(
     }) {
         Ok(sid) => sid,
         Err(detail) => {
-            if let Some(job) = identity::background_job_id(&stdout).filter(|_| peers.is_none()) {
+            if let Some(job) = identity::background_job_id(&stdout) {
                 let stopped = process::capture(
                     Command::new(argv[0])
                         .args(["stop", job])

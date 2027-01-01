@@ -211,7 +211,7 @@ fn a_new_run_takes_an_idle_pool_slot_itself_without_copying() {
     use std::os::unix::fs::MetadataExt;
     let tmp = tempfile::tempdir().unwrap();
     let primary = tmp.path().join("target");
-    let slot = cargo_pool::pool_root(&primary).unwrap().join("slot-1");
+    let slot = cargo_pool::pool_root(&primary).unwrap().join("slot-2");
     warm(&slot);
     let inode = fs::metadata(slot.join("debug/deps/libdep.rlib"))
         .unwrap()
@@ -226,6 +226,17 @@ fn a_new_run_takes_an_idle_pool_slot_itself_without_copying() {
         "the same file, not a copy"
     );
     assert!(!slot.exists(), "the slot left the pool");
+}
+
+/// The reserved check slot stays in the pool: a run never renames it away.
+#[test]
+fn a_new_run_never_takes_the_reserved_check_slot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let slot = cargo_pool::pool_root(&primary).unwrap().join("slot-1");
+    warm(&slot);
+    let _run = acquire_run_target(&primary, "run-keeps-check", u64::MAX).unwrap();
+    assert!(slot.join("debug/deps/libdep.rlib").is_file());
 }
 
 /// A leased pool slot stays where it is, and the run starts with an empty folder.

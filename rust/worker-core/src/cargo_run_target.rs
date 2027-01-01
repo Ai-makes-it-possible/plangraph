@@ -184,7 +184,12 @@ fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>>
 /// The slot's lease and Cargo's own build locks must be free.
 fn adopt(primary: &Path, dir: &Path) -> bool {
     for slot in cargo_pool::existing_pool_slots(primary) {
-        if slot == primary || slot.is_symlink() || cargo_pool::is_review_slot(&slot) {
+        // `slot-1` is the warm slot owned fast checks reserve: a two-slot host keeps it.
+        if slot == primary
+            || slot.is_symlink()
+            || cargo_pool::is_review_slot(&slot)
+            || slot.ends_with("slot-1")
+        {
             continue;
         }
         let Ok(Some(lease)) = try_exclusive_lease(&slot) else {
@@ -194,10 +199,12 @@ fn adopt(primary: &Path, dir: &Path) -> bool {
             continue;
         };
         if fs::rename(&slot, dir).is_ok() {
-            drop(lease);
+            // The receipt goes while the lease is still held: a fast check that recreates the
+            // numbered slot after the release publishes a receipt of its own, which stays.
             if let Ok(lock) = cargo_pool::lease_file_path(&slot) {
                 let _ = fs::remove_file(lock);
             }
+            drop(lease);
             return true;
         }
     }

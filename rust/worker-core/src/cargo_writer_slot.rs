@@ -92,7 +92,13 @@ impl Checkout {
             }
             cargo_build_target::native_directory(primary)?;
         }
-        let requested = requested.or_else(|| session.then_some(binding.pin.primary.as_os_str()));
+        let own = [
+            binding.pin.primary.clone(),
+            self.target_path(&binding.pin, false)?,
+            self.target_path(&binding.pin, true)?,
+        ];
+        let requested = ambient_kept(requested, binding.pin.mount.is_some(), &own)
+            .or_else(|| session.then_some(binding.pin.primary.as_os_str()));
         let inherited = if let (Some(predecessor), Some(requested)) = (predecessor, requested) {
             let path = Path::new(requested);
             (path == self.target_path(&binding.pin, false)?
@@ -354,3 +360,17 @@ pub(crate) fn bound_owner(dir: &Path) -> io::Result<Option<String>> {
         Err(error) => Err(error),
     }
 }
+
+/// A mounted placement replaces an ambient `CARGO_TARGET_DIR` with the admitted target, so only a
+/// path of the binding's own pool is kept as a request.
+fn ambient_kept<'a>(
+    requested: Option<&'a OsStr>,
+    mounted: bool,
+    own: &[PathBuf],
+) -> Option<&'a OsStr> {
+    requested.filter(|path| !mounted || own.iter().any(|own| own.as_os_str() == *path))
+}
+
+#[cfg(test)]
+#[path = "cargo_writer_slot_tests.rs"]
+mod tests;
