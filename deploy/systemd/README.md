@@ -225,6 +225,9 @@ throughput, critical-path and quota observer environment files. Provision
 the site values on the host. Host releases publish the current `og-memory` CLI
 alongside its snapshot timer.
 
+Host sync builds its artifacts under the admission of the source checkout's drive: a hold on
+that drive or on the target's drive refuses the build, and a hold elsewhere does not.
+
 Host sync preserves operator-disabled timers and leaves masked families' files
 and activation untouched, including template timers. The receipt retains
 explicit copy requests withheld by a mask. `merge-close.off` under

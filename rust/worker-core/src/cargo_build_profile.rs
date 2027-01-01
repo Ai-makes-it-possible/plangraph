@@ -114,7 +114,7 @@ pub(super) fn resolve_unheld() -> io::Result<Placement> {
 }
 
 fn resolve_unheld_with(
-    mut config: BuildConfig,
+    config: BuildConfig,
     percent: Option<&OsStr>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {

@@ -123,6 +123,8 @@ It stops at the cap. Candidates must be idle over one hour; recent, unknown and 
 `pg-disk-hygiene --repo` also checks the main checkout's own `rust/target` once
 idle for 24 hours, identified by Cargo's `CACHEDIR.TAG` or `.rustc_info.json`.
 The cap triggers reclamation. Protected artifacts may keep usage above it.
+The startup writability probe resolves the target without taking a round-robin turn and
+without passing over a held drive.
 When the configured target moves, hygiene also checks the original
 `~/.cache/plangraph/cargo-target` and its pool with the same per-slot leases.
 The timer checks each candidate's owning path against process references and

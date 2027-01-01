@@ -175,7 +175,13 @@ fn build_admission_reads_the_named_checkout_and_not_the_working_directory() {
         assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
     }
     // A legacy placement has no device of its own: its folder's drive counts, no other hold.
-    record(&state, 200, [(here + 1, 4 * GB), (here, 40 * GB)].into(), limits).unwrap();
+    record(
+        &state,
+        200,
+        [(here + 1, 4 * GB), (here, 40 * GB)].into(),
+        limits,
+    )
+    .unwrap();
     let legacy = Placement::legacy(root.clone());
     assert!(admit_placement_with(&lookup, &legacy, None).is_ok());
 }

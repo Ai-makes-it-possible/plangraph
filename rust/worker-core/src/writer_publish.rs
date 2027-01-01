@@ -180,7 +180,8 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
     #[cfg(target_os = "linux")]
     if checkout.join(MANIFEST).is_file() {
         use crate::{cargo_build_target, cargo_cache};
-        let build = cargo_build_target::resolve_writer(checkout).map_err(|error| error.to_string())?;
+        let build =
+            cargo_build_target::resolve_writer(checkout).map_err(|error| error.to_string())?;
         command
             .env("CARGO_TARGET_DIR", &build.primary)
             .env("CARGO_BUILD_BUILD_DIR", &build.primary);

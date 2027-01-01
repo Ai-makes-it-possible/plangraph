@@ -23,7 +23,8 @@ pub(super) fn launch_env(home: &Path, cwd: &Path) -> Result<(CargoEnv, Option<Pl
     let vars = if std::env::var_os(PIN_ENV).is_some()
         || std::env::var_os(BUILD_MOUNTS).is_some_and(|value| !value.is_empty())
     {
-        let pin = cargo_build_target::resolve_child_in(Some(cwd)).map_err(|error| error.to_string())?;
+        let pin =
+            cargo_build_target::resolve_child_in(Some(cwd)).map_err(|error| error.to_string())?;
         let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
         let target = pin.primary.clone().into_os_string();
         return Ok((

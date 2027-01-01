@@ -32,6 +32,8 @@ write that file's hand-writer root, cleaner roots, and shared Cargo target
 from the site's directory choices.
 If the settings file is unreadable or malformed, the command reports the error
 before emitting Cargo settings.
+A build-drive hold refuses the command only when the clone's drive or the admitted target's
+drive is held.
 
 The selected user home is HOME, with USERPROFILE as a fallback. The env-file path
 is PLANGRAPH_ENV_FILE or `<home>/.config/plangraph/plangraph.env`.
