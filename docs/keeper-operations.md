@@ -623,7 +623,7 @@ The deploy smoke requires `keeper: native merge refresh installed` in the journa
 for the restarted invocation. Verify that record before comparing scan counts.
 For landing-train job list reuse, see the [GitHub answer store](land-queue.md#state).
 
-`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
+`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential. A scheduled apply looks at pages for 90 seconds, stores the last key beside the cursor state and goes on there in the next pass; the report counts closed, refused and not yet looked at.
 Its apply waits out [a merge index refresh](keeper/merged-close.md#scheduled-close-during-a-refresh)
 and records [installation watch](keeper/merged-close.md#installation-watches)
 evidence on the controller. The watch stays pending until the authoritative
