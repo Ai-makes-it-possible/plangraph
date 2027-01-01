@@ -199,7 +199,10 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     if proof.is_some() || duplicate.is_some() || schedule_idle {
         selected = [false; 8];
     }
+    let wide = affected_fit::widen(root, event, changed.as_deref(), &mut selected, affected);
+    // The tree guards follow the diff of the pull request, not the wider test plan.
     let guard_mode = guards::mode(root, args.get("event"), base, head, affected);
+    let affected = affected && !wide;
     if guard_mode == "required" {
         selected[0] = true;
     }
@@ -212,12 +215,11 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     }
     let packages = if let Some(packages) = queue_packages {
         packages
-    } else if base.is_empty() {
+    } else if base.is_empty() || wide {
         Vec::new()
     } else {
         selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
     };
-    let affected = affected_fit::keeps_affected(root, changed.as_deref(), selected, affected);
     let mut report = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
     if schedule_idle {
         eprintln!("Scheduled full suite skipped: main is unchanged since its last green full run ({head})");

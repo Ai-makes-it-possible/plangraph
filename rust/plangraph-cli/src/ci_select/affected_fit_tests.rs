@@ -1,20 +1,23 @@
-use super::affected_fit::{keeps_affected, plan_fits, AFFECTED_PROGRAM_LIMIT};
-use crate::fast_checks::program_count;
+use super::affected_fit::{plan_fits, widen, AFFECTED_PROGRAM_LIMIT};
+use crate::fast_checks::unit_programs;
 use std::path::Path;
 
-fn command(text: &str) -> Vec<String> {
-    text.split_whitespace().map(String::from).collect()
-}
-
 #[test]
-fn programs_are_the_named_tests_and_one_per_unit_step() {
-    let plan = vec![
-        command("cargo test -p a --no-fail-fast --test one --test two"),
-        command("cargo test -p a --no-fail-fast --lib --bins -- filter"),
-        command("cargo build -p a --bin a"),
-    ];
-    assert_eq!(program_count(&plan), 3);
-    assert_eq!(program_count(&[]), 0);
+fn a_unit_step_counts_the_library_and_each_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(unit_programs(dir.path()), 0);
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(src.join("bin/tool")).unwrap();
+    for file in [
+        "lib.rs",
+        "main.rs",
+        "bin/one.rs",
+        "bin/tool/main.rs",
+        "bin/notes.txt",
+    ] {
+        std::fs::write(src.join(file), "").unwrap();
+    }
+    assert_eq!(unit_programs(dir.path()), 4);
 }
 
 #[test]
@@ -26,13 +29,22 @@ fn a_plan_over_the_limit_or_unreadable_is_not_run_serially() {
 }
 
 #[test]
-fn affected_is_cleared_only_for_a_rust_run_whose_plan_cannot_be_counted() {
+fn only_a_pull_request_with_a_selected_rust_suite_and_an_unreadable_plan_is_widened() {
     let root = Path::new("/srv/t/no-checkout");
     let paths = vec!["rust/plangraph-cli/src/lib.rs".to_string()];
-    let mut rust = [false; 8];
-    rust[2] = true;
-    assert!(!keeps_affected(root, Some(&paths), rust, true));
-    assert!(!keeps_affected(root, None, rust, true));
-    assert!(keeps_affected(root, Some(&paths), [false; 8], true));
-    assert!(!keeps_affected(root, Some(&paths), rust, false));
+    let run = |event: &str, key: usize, paths: Option<&[String]>, affected: bool| {
+        let mut selected = [false; 8];
+        selected[key] = true;
+        (widen(root, event, paths, &mut selected, affected), selected)
+    };
+    // The worker and spike suites count like the workspace suite.
+    for key in [2, 3, 4] {
+        let (wide, selected) = run("pull_request", key, Some(&paths), true);
+        assert!(wide && selected[1] && selected[2] && selected[3] && selected[4]);
+    }
+    assert!(run("pull_request", 2, None, true).0);
+    assert!(!run("push", 2, Some(&paths), true).0);
+    assert!(!run("workflow_dispatch", 2, Some(&paths), true).0);
+    assert!(!run("pull_request", 0, Some(&paths), true).0);
+    assert!(!run("pull_request", 2, Some(&paths), false).0);
 }

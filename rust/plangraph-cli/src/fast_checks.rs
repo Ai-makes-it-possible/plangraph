@@ -36,7 +36,7 @@ mod readiness;
 #[path = "fast_check_selector.rs"]
 mod selector;
 #[cfg(test)]
-pub(crate) use selector::program_count;
+pub(crate) use selector::unit_programs;
 pub(crate) use selector::{lint_commands, rust_test_programs};
 #[path = "fast_check_snapshot.rs"]
 mod snapshot;

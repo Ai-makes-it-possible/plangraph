@@ -1,5 +1,4 @@
-use super::{jobs, needs, shared_helper::condition::holds, step_named, steps, workflow};
-use std::collections::BTreeMap;
+use super::{jobs, needs, step_named, steps, workflow};
 
 /// An ordinary PR needs the repository guards even when Rust is unselected or CI reuses a result.
 #[test]
@@ -51,8 +50,11 @@ fn pull_request_body_and_title_edits_do_not_start_the_required_workflow() {
 
 /// A plan over the program limit leaves `affected` unset: the archive, its three shards, the doc tests,
 /// the Windows core job and the worker jobs then run, and the serial step does not.
+#[cfg(unix)]
 #[test]
 fn a_wide_affected_plan_runs_the_archive_the_shards_the_doc_tests_and_the_worker_jobs() {
+    use super::shared_helper::condition::holds;
+    use std::collections::BTreeMap;
     let wf = workflow();
     let jobs = jobs(&wf);
     let values: BTreeMap<String, String> = [

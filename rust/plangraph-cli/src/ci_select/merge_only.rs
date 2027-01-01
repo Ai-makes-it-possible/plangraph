@@ -49,7 +49,8 @@ fn lines(report: &str) -> String {
     };
     JOBS.iter()
         .filter(|(_, outputs, full_only)| {
-            !outputs.iter().any(|key| set(key)) || (*full_only && !set("full"))
+            // The shards and the worker admission guard run in a full run and when `affected` is cleared.
+            !outputs.iter().any(|key| set(key)) || (*full_only && !set("full") && set("affected"))
         })
         .map(|(name, ..)| format!("- outside this PR selection: {name}\n"))
         .collect()

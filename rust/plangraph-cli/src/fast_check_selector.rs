@@ -180,17 +180,12 @@ pub(crate) fn lint_commands(root: &Path, paths: &[String]) -> Result<Vec<Vec<Str
     Ok(steps.into_iter().map(|step| step.args).collect())
 }
 
-/// The affected Cargo argv for hosted CI, which owns its execution environment.
-fn rust_test_commands(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>> {
+/// Print affected Cargo argv for hosted CI, which owns its execution environment.
+pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
     let packages = packages(root, paths, true, false)?;
     let references = affected_rust::references(root, paths)?;
     let steps = affected_cargo_steps(root, paths, &references, &packages);
-    Ok(steps.into_iter().map(|step| step.args).collect())
-}
-
-/// Print affected Cargo argv for hosted CI, which owns its execution environment.
-pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
-    let commands = rust_test_commands(root, paths)?;
+    let commands = steps.into_iter().map(|step| step.args).collect::<Vec<_>>();
     println!(
         "{}",
         serde_json::to_string(&commands).map_err(|e| e.to_string())?
@@ -198,20 +193,36 @@ pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> 
     Ok(())
 }
 
-/// Test programs the affected plan starts: one per `--test` target and one per unit-test step.
-pub(crate) fn program_count(commands: &[Vec<String>]) -> usize {
-    commands
-        .iter()
-        .map(|args| {
-            let named = args.iter().filter(|arg| *arg == "--test").count();
-            named + usize::from(args.iter().any(|arg| arg == "--bins"))
-        })
-        .sum()
+/// Cargo test programs a unit-test step of the crate in `dir` starts: its library and each binary.
+pub(crate) fn unit_programs(dir: &Path) -> usize {
+    let src = dir.join("src");
+    let bins = std::fs::read_dir(src.join("bin")).map_or(0, |entries| {
+        entries
+            .flatten()
+            .filter(|entry| {
+                let path = entry.path();
+                path.extension().is_some_and(|ext| ext == "rs") || path.join("main.rs").is_file()
+            })
+            .count()
+    });
+    usize::from(src.join("lib.rs").is_file()) + usize::from(src.join("main.rs").is_file()) + bins
 }
 
-/// Test programs the affected plan for `paths` starts; an unreadable plan is an error.
+/// Test programs the affected plan for `paths` starts: one per named integration target and, for a
+/// package with unit tests, its library and binaries. The count reads manifests and sources as data and
+/// never runs a script of the checkout, so the trusted selector may call it on a pull request; it leaves
+/// out the tests that only a reference lookup (`tools/preflight.py`) would add. An unreadable plan is an error.
 pub(crate) fn rust_test_programs(root: &Path, paths: &[String]) -> Result<usize> {
-    rust_test_commands(root, paths).map(|commands| program_count(&commands))
+    let mut programs = 0;
+    for package in packages(root, paths, true, false)? {
+        let owner = package.manifest.trim_end_matches("/Cargo.toml");
+        let selection = affected_rust::targets(root, owner, paths.iter());
+        programs += selection.integration.len();
+        if !selection.unit.is_empty() {
+            programs += unit_programs(&root.join(owner)).max(1);
+        }
+    }
+    Ok(programs)
 }
 
 /// Project checkout selection into repository lint and test steps.

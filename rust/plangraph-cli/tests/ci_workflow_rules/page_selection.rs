@@ -35,7 +35,9 @@ fn succeed(command: &mut Command) -> String {
 fn candidate(changed: &[&str]) -> (tempfile::TempDir, String, String) {
     let dir = tempfile::tempdir().unwrap();
     git(dir.path(), &["init", "-q"]);
-    let base = commit(dir.path(), &[("README", "base\n")]);
+    // A workspace with no crate: the affected Rust plan of any change is countable and empty.
+    let workspace = ("rust/Cargo.toml", "[workspace]\nmembers = []\n");
+    let base = commit(dir.path(), &[("README", "base\n"), workspace]);
     let files: Vec<_> = changed.iter().map(|path| (*path, "change\n")).collect();
     let head = commit(dir.path(), &files);
     (dir, base, head)

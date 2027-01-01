@@ -112,7 +112,8 @@ fn ci_select_ui_is_selected_for_an_unknown_path_and_for_a_labelled_full_run() {
 
     let affected = pull(&base, &unknown, "[]");
     assert_eq!(affected["ui"], "true");
-    assert_eq!(affected["affected"], "true");
+    // The fixture has no Cargo manifest: its plan cannot be counted, so the full archive runs.
+    assert!(!affected.contains_key("affected"), "{affected:?}");
     assert_eq!(queued(&base, &unknown)["ui"], "true");
 
     assert_eq!(pull(&unknown, &docs, "[]")["ui"], "false");
