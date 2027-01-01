@@ -966,23 +966,15 @@ fn missing_bound_verdict_retries_once_and_reports_the_first_cause() {
 /// A claim that the done-point gate refuses reaches no seat, so no approval can come out of it.
 #[test]
 fn a_refused_done_point_claim_reaches_no_seat() {
-    // With a snapshot the claim is judged also in a repository that holds no proof folder yet.
-    for folder in [true, false] {
-        refused_done_point_claim(folder);
-    }
-}
-
-fn refused_done_point_claim(folder: bool) {
-    let (tmp, work, _, base) = init_repo_with_origin();
-    let added = if folder {
-        "done.d/demo/OLD.toml"
-    } else {
-        "work.txt"
-    };
-    let path = work.join(added);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, "").unwrap();
-    git(&work, &["add", added]);
+    let (tmp, work, _, _) = init_repo_with_origin();
+    // The gate is on when the base holds the proof folder's README.
+    fs::create_dir_all(work.join("done.d")).unwrap();
+    fs::write(work.join("done.d/README.md"), "proofs\n").unwrap();
+    git(&work, &["add", "done.d/README.md"]);
+    git(&work, &["commit", "-qm", "adopt"]);
+    let base = git(&work, &["rev-parse", "HEAD"]);
+    fs::write(work.join("work.txt"), "").unwrap();
+    git(&work, &["add", "work.txt"]);
     let committed = Command::new("git")
         .current_dir(&work)
         .env("GIT_COMMITTER_DATE", "2027-01-01T00:00:00Z")
