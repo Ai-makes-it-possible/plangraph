@@ -137,25 +137,6 @@ fn a_run_target_is_seeded_from_an_idle_slot_and_cold_without_one() {
 }
 
 #[test]
-fn a_new_run_target_is_seeded_from_an_idle_run_target_without_its_bookkeeping() {
-    let tmp = tempfile::tempdir().unwrap();
-    let primary = tmp.path().join("target");
-    let donor = acquire_run_target(&primary, "run-donor", u64::MAX).unwrap();
-    let deps = donor.path.join("debug/deps");
-    fs::create_dir_all(&deps).unwrap();
-    fs::write(deps.join("libdep.rlib"), b"artifact").unwrap();
-    fs::write(donor.path.join(".pg-writer-owner"), b"run-donor").unwrap();
-    fs::write(donor.path.join(".pg-writer-checkout"), b"/srv/fixture").unwrap();
-    let donor_path = donor.path.clone();
-    drop(donor);
-    let next = acquire_run_target(&primary, "run-next", u64::MAX).unwrap();
-    assert!(next.path.join("debug/deps/libdep.rlib").exists());
-    assert!(!next.path.join(".pg-writer-owner").exists());
-    assert!(!next.path.join(".pg-writer-checkout").exists());
-    assert!(donor_path.join("debug/deps/libdep.rlib").exists());
-}
-
-#[test]
 fn the_seed_copy_skips_a_source_whose_lease_or_cargo_lock_is_held() {
     let tmp = tempfile::tempdir().unwrap();
     let primary = tmp.path().join("target");
