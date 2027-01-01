@@ -1,6 +1,5 @@
 //! `execute` with a stand-in `cargo` that lists and runs one test per binary.
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 const CARGO: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
@@ -51,8 +50,7 @@ fn fixture(having: &[&str]) -> Fixture {
     .unwrap();
     let tools = tempfile::tempdir().unwrap();
     let cargo = tools.path().join("cargo");
-    std::fs::write(&cargo, CARGO).unwrap();
-    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    pg_worker_core::executable_test_support::write_executable(&cargo, CARGO);
     for binary in having {
         std::fs::write(tools.path().join(format!("has-{binary}")), "").unwrap();
     }
