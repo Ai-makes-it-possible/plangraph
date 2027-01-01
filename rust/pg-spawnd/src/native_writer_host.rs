@@ -832,18 +832,14 @@ impl Driver for Host {
                 &format!("Lab writer {}", self.run_id),
                 "Held-out checks passed. Human review and merge required.",
                 || {
+                    use pg_worker_core::publication_gate::{proof, require, tests, Evidence};
                     let record = commands::read_record(&self.record_path)?;
-                    pg_worker_core::publication_gate::require(
-                        pg_worker_core::publication_gate::Evidence {
-                            proof: pg_worker_core::publication_gate::proof(
-                                &self.cwd,
-                                &self.base_ref,
-                                head,
-                            ),
-                            review: crate::native_writer::head_accepted(&record, &self.cwd, head),
-                            tests: pg_worker_core::publication_gate::tests(&self.cwd, head),
-                        },
-                    )
+                    let review = crate::native_writer::head_accepted(&record, &self.cwd, head);
+                    require(Evidence {
+                        proof: proof(&self.cwd, &self.base_ref, head),
+                        review,
+                        tests: tests(&self.cwd, head),
+                    })
                 },
                 |args| {
                     output(
