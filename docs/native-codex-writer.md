@@ -655,4 +655,6 @@ The lane publication helper validates a green stamp for the exact head and
 prepares the destination ref and designated receipt ref for an atomic push.
 The caller supplies the remote endpoint and owns the publication attempt.
 
+The request tests hand the isolated writer child an idle processor reading, so the CPU admission result does not depend on the load of the machine that runs them.
+
 The managed hook protocol stays at version 1 until every host runs the CLI that answers version 2, so an older CLI keeps being accepted during the rollout.

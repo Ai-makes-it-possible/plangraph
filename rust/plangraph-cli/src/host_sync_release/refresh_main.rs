@@ -1,4 +1,5 @@
-use super::{git, readback, rollout, state_path, Env, InstallHost};
+use super::rollout_handoff::manual_activate;
+use super::{git, readback, ready_set, rollout, state_path, BuildRelease, Env, InstallHost};
 use rollout::restore::Snapshot;
 use std::{ffi::OsString, fs, io, path::Path};
 
@@ -68,6 +69,37 @@ pub(super) fn fetch_main_with(git: impl Fn(&[&str]) -> io::Result<String>) -> io
     unreachable!("every last fetch attempt returns its result")
 }
 
+/// Retain the rollout lock and recover an interrupted manual transaction before direct install.
+pub(super) fn install_current(
+    repo: &Path,
+    home: &Path,
+    xdg_config: Option<&Path>,
+    keeper: bool,
+    host: &str,
+) -> io::Result<()> {
+    let state = state_path(home);
+    fs::create_dir_all(&state)?;
+    let _guard = crate::atomic::try_lock(&state.join("host-rollout"))?;
+    let pending = state.join("rollout-restore.json");
+    recover_manual(repo, home, xdg_config, &pending)?;
+    let head = git(repo, &["rev-parse", "HEAD"])?;
+    let set = ready_set::for_manual(repo, home, xdg_config, &head, keeper)?;
+    let source = set.as_ref().map(ready_set::Set::release);
+    manual_activate(
+        repo,
+        home,
+        &head,
+        &head,
+        keeper,
+        host,
+        &pending,
+        source.as_ref(),
+        || Ok(()),
+    )?
+    .ok_or_else(|| io::Error::other("candidate CLI disappeared from release"))?;
+    Ok(())
+}
+
 /// Activate an exact landed release or restore the checkout and installed files after failure.
 fn refresh(
     repo: &Path,
@@ -86,8 +118,10 @@ fn refresh(
     let expected = fetch_main(repo)?;
     let base = git(repo, &["rev-parse", "HEAD"])?;
     git(repo, &["merge-base", "--is-ancestor", &base, &expected])?;
+    let set = ready_set::for_manual(repo, home, xdg_config, &expected, keeper)?;
+    let source = set.as_ref().map(ready_set::Set::release);
     let env = Env::from_process();
-    if let Some(tree) = super::rollout_handoff::manual_activate(
+    if let Some(tree) = manual_activate(
         repo,
         home,
         &base,
@@ -95,6 +129,7 @@ fn refresh(
         keeper,
         env.host_name.as_deref().unwrap_or("local"),
         &pending,
+        source.as_ref(),
         || verify_current(repo, &expected),
     )? {
         return Ok((expected, tree));
@@ -103,7 +138,14 @@ fn refresh(
     let mut snapshot =
         Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, None)
             .map_err(io::Error::other)?;
-    match activate(repo, home, keeper, &expected, &mut snapshot) {
+    match activate(
+        repo,
+        home,
+        keeper,
+        &expected,
+        source.as_ref(),
+        &mut snapshot,
+    ) {
         Ok(tree) => {
             snapshot.finish().map_err(io::Error::other)?;
             Ok((expected, tree))
@@ -149,6 +191,7 @@ fn activate(
     home: &Path,
     keeper: bool,
     expected: &str,
+    source: Option<&BuildRelease<'_>>,
     snapshot: &mut Snapshot,
 ) -> io::Result<String> {
     let env = Env::from_process();
@@ -158,7 +201,7 @@ fn activate(
         expected,
         &host,
         keeper,
-        None,
+        source,
         &[],
         snapshot,
         |_| {},

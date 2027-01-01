@@ -27,6 +27,8 @@ mod markers;
 mod preflight;
 #[path = "rollout_preview.rs"]
 mod preview;
+#[path = "rollout_ready.rs"]
+mod ready;
 #[path = "rollout_revert.rs"]
 mod revert;
 #[path = "rollout_unit_evidence.rs"]
@@ -40,8 +42,8 @@ pub(super) use unit_retry::{boot_id, invocation};
 
 #[path = "rollout_config.rs"]
 mod config;
-pub(super) use config::check_mirrors;
 use config::Config;
+pub(super) use config::{check_mirrors, identity};
 
 /// Leave provider liveness failures to the scheduled probe and Oversight.
 fn default_non_release_health_units() -> Vec<String> {
@@ -80,6 +82,7 @@ impl Cycle<'_> {
             return Ok(None);
         }
         mirrors::sync(self)?;
+        super::ready_set::settle(self.home, &self.config.host, &self.sha);
         let reader_current = receipt["process_reader_current"] == true;
         if let Err(error) = oversight::release_recovered(
             self.home,

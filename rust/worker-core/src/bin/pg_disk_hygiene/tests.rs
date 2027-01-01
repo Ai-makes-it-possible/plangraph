@@ -305,7 +305,7 @@ fn writer_age_and_diagnostics_under_moderate_pressure() {
     writer_age_and_diagnostics(2 * 60, 15 << 30);
 }
 
-/// Healthy drives keep both targets and classify them at the 24-hour age boundary.
+/// Even on a healthy drive a clone target idle for a day goes and a younger one stays.
 #[test]
 fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
     writer_age_and_diagnostics(24 * 60, 90 << 30);
@@ -337,6 +337,11 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
         "--apply",
     ]
     .map(str::to_owned);
+    // The disk watermark reads the real disk, not the sample below. With the crossing of the
+    // fixture's filesystem on record as reported, a nearly full computer raises no alarm here.
+    let device = home.metadata().unwrap().dev();
+    let reported = format!(r#"{{"{device}":{{"free":0,"total":1,"directories":[]}}}}"#);
+    fs::write(home.join("disk-watermarks.json"), reported).unwrap();
     let inventory = serde_json::json!({
         "version": 1, "cwds": [home.as_os_str().as_encoded_bytes()],
         "open_paths": [], "cargo_targets": [], "own_processes_complete": true
@@ -393,19 +398,12 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
         assert!(older.is_dir() && younger.is_dir(), "{healthy:?}");
     }
     let report = run(free);
-    if free == 90 << 30 {
-        assert!(older.is_dir(), "{report:?}");
-        assert!(
-            report
-                .kept
-                .iter()
-                .any(|row| row.path == older && row.reason == "floor_met"),
-            "{report:?}"
-        );
-    } else {
-        assert!(!older.exists(), "{report:?}");
-    }
+    // A clone target idle for a whole day goes at any free space, even on a healthy drive; a
+    // younger one stays.
+    assert!(!older.exists(), "{report:?}");
     assert!(younger.is_dir());
+    // The younger target is kept as "young" at every free space, also at 90 GB, where the
+    // floor is met: the age check comes before the floor check.
     assert!(
         report
             .kept

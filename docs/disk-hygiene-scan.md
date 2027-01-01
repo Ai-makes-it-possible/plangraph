@@ -42,7 +42,9 @@ strict proof.
 A probe, inventory, Git read or scan that ran out of time keeps its path as `run_budget` (in
 discovery `discovery_budget`). It is no failure: it sets no error and no process-reader fault,
 and the pass goes on with what it can. Every other error behaves as a fault. An item whose final
-check did not finish is not removed.
+check did not finish is not removed. A clone count that ran out of time keeps its unreached targets as
+`count_budget`; that reason does not make the pass partial, so a pass that freed nothing still
+fails with the zero-progress error.
 
 The report row has:
 
@@ -51,6 +53,7 @@ The report row has:
 | `partial` | a time or listing limit left work for the next pass |
 | `not_reached` | at most 50 of those paths with their reason, largest known first |
 | `not_reached_count` | how many there are |
+| `counted_targets` | measured or reusable allocated sizes of idle `target` and `rust/target` folders in writer and review clones |
 
 A partial pass exits 0 unless a real error occurred. A partial pass that freed nothing below the
 cleanup floor queues its alert as a complete one does, without the zero-progress error. A
@@ -98,12 +101,15 @@ Kept paths and cleanup targets belong to their innermost configured mount.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was
-made; and the cursor, the last path of the other candidates it began to measure. A dry run reads
-the file and writes nothing. A file that cannot be read counts as empty and is replaced.
+made. The target rounds record the paths they settled. The other candidates resume after the last
+settled path in path order. A dry run only reads the file. A damaged position is reported as
+`scan state reset` and the scan starts at the beginning.
 
 - A complete size is reused while device, inode and modification time are unchanged and it is
   younger than 24 hours. An older stored size only orders the targets.
-- The next pass measures the other candidates from after the cursor, in path order, and wraps.
+- A completed measurement, reusable size or definitive exclusion settles a path for the current
+  round. An unmeasured floor skip, incomplete process inventory or interrupted measurement leaves
+  it pending. The target rounds wrap when every target has had a turn.
 - Entries of paths that are gone are dropped. Concurrent passes keep the last write.
 
 Stored sizes only order the work. A removal needs the full proof, the lease and the process
@@ -117,3 +123,19 @@ again.
 The proof of a clone ends at the pass deadline and within the 30 s limit of one Git read; a read
 past it is `TimedOut` and the clone stays. Its Git calls take nothing from the caller's `GIT_*`
 variables.
+
+## Idle clone build output
+
+The `rust/target` of a clone in a hand-writer root goes once no file in that build output has
+changed for 24 hours, at any free space, so it is gone long before a build guard's free-space line
+is near. Edits to the clone's sources do not keep it. Clones go oldest first by the newest file in
+their output. Output younger than 24 hours stays once the drive is at its floor.
+Only that folder is removed, never the clone, its sources, commits or logs. A clone stays when any
+process uses it (working directory, executable, open file, `CARGO_TARGET_DIR`, or a path on its
+command line), when a build holds its lease, and under a root or clone named `basic-analysis` or
+`Health`. A link to a clone counts once. The oldest output goes first, and each removal is logged
+with its size. Removal needs `PLANGRAPH_HAND_WRITER_APPLY=1`; without it the pass only reports.
+
+### Review clones, test leftovers and giving space back
+
+Review clones under every configured work drive count like hand-writer clones: their `rust/target` goes by the same rule. Folders named like the generated temporary folders of test runs (`.tmp` and six letters or digits, `tmp` and eight) that hold no checkout go from scratch space after 24 hours. After an applying pass that freed more than 5 GiB, `fstrim` runs on each configured work mount so the disk image gives the space back; a mount that refuses it (no rights) is named in the pass actions and the pass does not fail.

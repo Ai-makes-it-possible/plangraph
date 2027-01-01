@@ -14,7 +14,7 @@ pub(crate) const OUTPUT: Duration = Duration::from_secs(2 * 3600);
 /// The same while the clone's disk is at or below its hold line.
 pub(crate) const OUTPUT_HELD: Duration = Duration::from_secs(15 * 60);
 /// Finished checkouts get a longer window before a scheduled output removal.
-const FINISHED_OUTPUT: Duration = Duration::from_secs(6 * 3600);
+pub(super) const FINISHED_OUTPUT: Duration = Duration::from_secs(6 * 3600);
 /// The clone itself stays this long.
 const CLONE: Duration = Duration::from_secs(48 * 3600);
 

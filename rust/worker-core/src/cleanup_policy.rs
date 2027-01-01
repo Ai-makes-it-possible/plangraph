@@ -9,6 +9,8 @@ use std::{
 };
 
 pub const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
+/// Names protected as a whole path part only: a substring match would catch ordinary words.
+const EXACT_PROJECTS: &[&str] = &["health"];
 
 /// The default project name for protection regression fixtures.
 #[cfg(test)]
@@ -68,6 +70,7 @@ impl Policy {
         let mut policy = Self {
             names: DEFAULT_PROJECTS
                 .iter()
+                .chain(EXACT_PROJECTS)
                 .copied()
                 .map(str::to_owned)
                 .collect(),
@@ -449,6 +452,9 @@ mod tests {
         assert!(policy.protects_path(&tmp.path().join("extra-project/file")));
         assert!(policy.protects_path(&tmp.path().join(DEFAULT_PROJECTS[0]).join("artifact")));
         assert!(Policy::from_entries(vec!["relative/ambiguous".into()]).is_err());
+        // The Health project is protected as a whole path part, its name inside another is not.
+        assert!(policy.protects_path(&tmp.path().join("Health/clone/rust/target")));
+        assert!(!policy.protects_path(&tmp.path().join("healthy-clone/rust/target")));
     }
 
     /// A configured alias must protect the same subtree when a cleaner uses its resolved path.

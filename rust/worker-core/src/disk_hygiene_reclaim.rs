@@ -1,9 +1,11 @@
 //! The removal rounds of a pass, each removal behind a final proof and a fresh protection read.
 use super::{scan::Scan, *};
-use rows::{close_streams, hand_writer_reason, keep, protected_rows, run_between, timed_out};
+use rows::{
+    close_streams, hand_writer_reason, keep, oldest_first, protected_rows, run_between, timed_out,
+};
 use std::collections::BTreeMap;
 #[path = "disk_hygiene_rows.rs"]
-mod rows;
+pub(super) mod rows;
 
 /// Fresh protection, process and space samples are supplied by the invocation.
 pub struct ReclaimChecks<'a> {
@@ -70,8 +72,9 @@ pub fn reclaim_in_order(
     }
     let apply = !report.summary.dry_run;
     let hand_writer_apply = crate::automatic_reap::hand_writer_apply();
-    let mut scan = Scan::load(state);
-    let (mut rows, protected) = protected_rows(report, candidates, &initial, &scan, budget, checks);
+    let mut scan = Scan::load(state, report, false);
+    let (mut rows, protected) =
+        protected_rows(report, candidates, &initial, &mut scan, budget, checks);
     usable &= protected;
     let mut seen: BTreeSet<_> = rows.iter().map(|(item, _)| item.path.clone()).collect();
     let mut proof: Option<FinalProof> = None;
@@ -116,8 +119,7 @@ pub fn reclaim_in_order(
             rows.extend(variants);
         }
         if first {
-            let reached = rank_slices(&mut rows, budget, ranking_end, false, None);
-            scan.stopped_at(reached);
+            rank_slices(&mut rows, budget, ranking_end, false, None);
             // Kept now: the pass may be stopped before its end.
             keep(&mut scan, &rows, report);
         } else {
@@ -126,6 +128,9 @@ pub fn reclaim_in_order(
                 budget,
                 proof.as_ref().map(|held| held.item.lease_root.as_path()),
             );
+        }
+        if !maintenance {
+            oldest_first(&mut rows, budget);
         }
         if maintenance {
             // Keep the device-pressure order and the ordinary pool order. Only the legacy
@@ -187,7 +192,10 @@ pub fn reclaim_in_order(
             let hot = device
                 .start_free_bytes
                 .is_some_and(|start| start < device.cleanup_floor_bytes);
-            if available >= device.cleanup_floor_bytes && item.hand_writer_original.is_none() {
+            if available >= device.cleanup_floor_bytes
+                && item.hand_writer_original.is_none()
+                && !item.idle_clone_target_above_floor()
+            {
                 if hot || !item.maintenance {
                     row.reason = Some("floor_met");
                     continue;
@@ -273,7 +281,10 @@ pub fn reclaim_in_order(
                         row.reason = Some("drive_size_unavailable");
                         return Ok(false);
                     };
-                    if free >= device.cleanup_floor_bytes && item.hand_writer_original.is_none() {
+                    if free >= device.cleanup_floor_bytes
+                        && item.hand_writer_original.is_none()
+                        && !item.idle_clone_target_above_floor()
+                    {
                         row.reason = Some("floor_met");
                         return Ok(false);
                     }
@@ -383,6 +394,9 @@ pub fn reclaim_in_order(
     }
     if !others_run && usable {
         run_between(report, &mut free, checks, after_targets);
+    }
+    if usable && initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()) {
+        scan.advance(&rows);
     }
     keep(&mut scan, &rows, report);
     for (item, row) in rows {

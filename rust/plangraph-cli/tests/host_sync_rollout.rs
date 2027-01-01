@@ -23,6 +23,8 @@ mod keeper_schema_fixture;
 mod manifest_units;
 #[path = "host_sync_rollout/mirror_drift.rs"]
 mod mirror_drift;
+#[path = "host_sync_rollout/ready_programs.rs"]
+mod ready_programs;
 #[path = "host_sync_rollout/recovery.rs"]
 mod recovery;
 #[path = "host_sync_rollout/retired_units.rs"]
