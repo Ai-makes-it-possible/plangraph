@@ -812,7 +812,7 @@ and CI. No allowlist is provided.
 
 The native writer supplies a pinned base for the language and Class-Search
 checks. When it has no prebuilt `PG_POLICY_BIN`, the gate builds `pg-policy`
-from the checkout and runs those checks with that base.
+from the checkout and runs those checks with that base. That build takes its target, jobs and incremental mode from the one builder (`cargo_caller_env`).
 
 The fleet Stop hook reads the commit SHA from plan-order's `DONE JOB-fix SHA`
 report and verifies it against the checkout HEAD before calling the prebuilt

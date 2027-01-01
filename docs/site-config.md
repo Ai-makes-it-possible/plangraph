@@ -369,3 +369,5 @@ result, and updates the checkout row when the work-copy registry is configured.
 `work_dir` supplies the checkout location for hosts without worktree drives.
 
 When the command runs for one spawner run, `plangraph keeper` reads the run id from `PG_CLAIM_RUN_ID` and sends it with claim, renewal and return.
+
+The lab check and every other Cargo start of the product take the target, jobs and incremental mode from the one builder (`cargo_caller_env`), not from this profile.
