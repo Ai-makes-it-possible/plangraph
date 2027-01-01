@@ -271,7 +271,8 @@ impl Site {
         self.answer("ref.json", &json!({"object": {"sha": self.tip}}));
         self.answer(
             "runs.json",
-            &json!({"workflow_runs": [{"id": 5, "head_sha": self.tip, "head_branch": "main",
+            // A finished attempt never changes its outcome: another outcome is another run.
+            &json!({"workflow_runs": [{"id": if main == "success" { 6 } else { 5 }, "head_sha": self.tip, "head_branch": "main",
                 "event": "push", "run_attempt": 1}]}),
         );
         let at = "2026-01-01T00:00:00Z";
