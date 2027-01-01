@@ -184,8 +184,16 @@ fn done(row: &Ranked) -> bool {
         && match row.reason {
             Some("young") => row.measured || row.cached.is_some(),
             Some(
-                "protected_project" | "unrecognized" | "symlink" | "vanished" | "covered" | "busy"
-                | "leased" | "unsafe" | "hand_writer_root" | "parked_output_protected",
+                "protected_project"
+                | "unrecognized"
+                | "symlink"
+                | "vanished"
+                | "covered"
+                | "busy"
+                | "leased"
+                | "unsafe"
+                | "hand_writer_root"
+                | "parked_output_protected",
             ) => true,
             None | Some("floor_met" | "hand_writer_report_only") => {
                 row.complete() || row.cached.is_some()

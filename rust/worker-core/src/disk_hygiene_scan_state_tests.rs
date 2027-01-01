@@ -27,7 +27,10 @@ fn a_candidate_refused_for_good_is_passed_by_the_scan() {
         late: true,
         ..row(Some("busy"))
     };
-    assert!(!done(&late), "a row the ranking never reached is not settled");
+    assert!(
+        !done(&late),
+        "a row the ranking never reached is not settled"
+    );
 }
 
 /// A young target with a stored size is settled: its size is known for the next round.

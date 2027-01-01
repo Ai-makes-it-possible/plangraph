@@ -153,7 +153,10 @@ pub(super) fn unique(candidates: &mut Vec<Candidate>) {
         .collect();
     let mut seen = BTreeSet::new();
     candidates.retain(|item| seen.insert(item.path.clone()));
-    for item in candidates.iter_mut().filter(|item| stray.contains(&item.path)) {
+    for item in candidates
+        .iter_mut()
+        .filter(|item| stray.contains(&item.path))
+    {
         item.stray_target = true;
     }
 }
