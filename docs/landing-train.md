@@ -889,3 +889,9 @@ Keeper refresh and host-sync release holds compare only the startup `VERSION`.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.
+
+The land-queue tick and ci-watch read GitHub through one client that sends a stored
+ETag back (an unchanged answer is a 304 that GitHub does not count), reads a completed
+run attempt and its jobs once, and shares one main-state answer bound to the exact main
+head and at most 45 seconds old. While the request limit is used up it sends nothing
+and names the reset time (see `docs/ci-watch.md`, "GitHub request budget").
