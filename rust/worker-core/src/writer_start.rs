@@ -206,8 +206,14 @@ fn next_start_with_work(
     let build = cargo_build_target::start_build(lookup, pin, host, preview, &probe)?;
     // A hold refuses only a start whose work or build drive is the held one.
     let mut places = Vec::new();
-    if let Some((path, _)) = &work {
-        places.push(crate::disk_pressure::path_device(path));
+    match &work {
+        Some((path, _)) => places.push(crate::disk_pressure::path_device(path)),
+        // Without a work drive the checkout goes under the spawn state directory.
+        None => {
+            if let Ok(state) = crate::cleanup_policy::site_state_from(lookup) {
+                places.push(crate::disk_pressure::path_device(&state));
+            }
+        }
     }
     if let Some(placement) = &build {
         places.push(placement.device);

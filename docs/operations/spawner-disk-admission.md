@@ -115,7 +115,10 @@ the stored event, so the operator can match the alert to the filesystem behind
 a build hold.
 
 A build hold on one filesystem refuses only builds that use it: the build folder, the temp
-folder or the checkout. Placement passes a held build drive over for one that is not held. A
+folder or the checkout. The checkout is the one the caller names, the work drive of a start,
+or the spawn state directory when the start has no work drive; the working directory of the
+process is not one. Placement passes a held build drive over for one that is not held, and
+the startup writability probe passes over none. A
 build whose drives cannot be identified, or an unreadable pressure record, refuses on any hold.
 
 Writers and fixers without a worker lease receive the admitted Cargo

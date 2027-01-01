@@ -367,9 +367,12 @@ pub(crate) fn admit_placement_with(
     placement: &crate::cargo_build_target::Placement,
     checkout: Option<&Path>,
 ) -> io::Result<()> {
-    let _ = checkout;
-    let checkout = env::current_dir().ok().and_then(|dir| path_device(&dir));
-    admit_devices_with(lookup, &[placement.device, checkout])
+    let target = placement
+        .device
+        .or_else(|| path_device(&placement.primary));
+    let mut own = vec![target];
+    own.extend(checkout.map(path_device));
+    admit_devices_with(lookup, &own)
 }
 
 /// Admit a start that uses the devices in `own` and the temp folder of the environment that

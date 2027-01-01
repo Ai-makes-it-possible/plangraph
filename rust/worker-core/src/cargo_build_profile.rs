@@ -118,7 +118,7 @@ fn resolve_unheld_with(
     percent: Option<&OsStr>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
-    config.state = None;
+    // A question takes no turn, and no drive is passed over for being held.
     let admission = Admission {
         preview: true,
         unheld: true,
