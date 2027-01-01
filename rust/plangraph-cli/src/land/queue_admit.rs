@@ -29,27 +29,61 @@ enum Pull {
     Queued(u64),
 }
 
-/// One GraphQL call of the GitHub CLI, which holds the credentials.
-fn graphql(args: &[String]) -> Result<Value, String> {
+/// Starts the refusal of an enqueue that GitHub answered with its request limit: nothing was queued,
+/// so the caller may try the same head again once the limit resets.
+pub(crate) const NOT_SENT: &str = "NOT-SENT ";
+
+/// Why a GraphQL call failed: the request limit (definitive, the request did nothing) or anything else.
+enum Failure {
+    Limited(String),
+    Other(String),
+}
+
+impl Failure {
+    fn text(self) -> String {
+        match self {
+            Self::Limited(text) | Self::Other(text) => text,
+        }
+    }
+}
+
+/// One GraphQL call of the GitHub CLI, which holds the credentials. Calls before the mutation look
+/// at the stored request limit first (`gated`); the mutation was gated by its caller already, right
+/// before its receipt, and is not gated a second time. The call and the limit probe share one deadline.
+fn graphql(args: &[String], gated: bool) -> Result<Value, Failure> {
+    github::bounded(Duration::from_secs(60), || call(args, gated))
+}
+
+fn call(args: &[String], gated: bool) -> Result<Value, Failure> {
     let mut command = Command::new("gh");
     command.args(["api", "graphql"]).args(args);
-    if let Some(refusal) = crate::ci_watch::github::gated(&command) {
-        return Err(refusal);
+    if gated {
+        if let Some(refusal) = github::gated(&command) {
+            return Err(Failure::Limited(refusal));
+        }
     }
     let output = host_command::capture(&mut command, Duration::from_secs(60))
-        .map_err(|error| format!("gh api graphql: {error}"))?;
+        .map_err(|error| Failure::Other(format!("gh api graphql: {error}")))?;
     if !output.status.success() {
-        if let Some(refusal) = crate::ci_watch::github::limit_refusal(&output) {
-            return Err(refusal);
+        if let Some(refusal) = github::limit_refusal(&output) {
+            return Err(Failure::Limited(refusal));
         }
         let text = String::from_utf8_lossy(&output.stderr);
         let cause = text.lines().last().unwrap_or("no output").trim();
-        return Err(format!("gh api graphql: {}", redact::redact(cause)));
+        return Err(Failure::Other(format!(
+            "gh api graphql: {}",
+            redact::redact(cause)
+        )));
     }
     let answer: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|_| "gh api graphql: invalid JSON".to_owned())?;
+        .map_err(|_| Failure::Other("gh api graphql: invalid JSON".to_owned()))?;
     if !answer["errors"].is_null() {
-        return Err("gh api graphql: GitHub answered with errors".into());
+        if let Some(refusal) = github::graphql_limit_refusal(&answer) {
+            return Err(Failure::Limited(refusal));
+        }
+        return Err(Failure::Other(
+            "gh api graphql: GitHub answered with errors".into(),
+        ));
     }
     Ok(answer)
 }
@@ -69,7 +103,9 @@ impl Candidate {
                 variable("-F", "number", &self.pr.to_string()),
             ]
             .concat(),
-        )?;
+            true,
+        )
+        .map_err(Failure::text)?;
         let pull = &answer["data"]["repository"]["pullRequest"];
         let text = |value: &Value| value.as_str().unwrap_or("unknown").to_owned();
         let pr = self.pr;
@@ -115,16 +151,28 @@ impl Candidate {
 
     /// Queue exactly the reviewed head; GitHub refuses when the head moved.
     fn enqueue(&self, node: &str) -> Result<String, String> {
+        self.enqueue_with(&mut || {
+            graphql(
+                &[
+                    variable("-f", "query", ENQUEUE),
+                    variable("-f", "id", node),
+                    variable("-f", "head", &self.head),
+                ]
+                .concat(),
+                false,
+            )
+        })
+    }
+
+    fn enqueue_with(
+        &self,
+        call: &mut dyn FnMut() -> Result<Value, Failure>,
+    ) -> Result<String, String> {
         let again = "the request may have reached GitHub; run queue-admit again to read the queue";
-        let answer = graphql(
-            &[
-                variable("-f", "query", ENQUEUE),
-                variable("-f", "id", node),
-                variable("-f", "head", &self.head),
-            ]
-            .concat(),
-        )
-        .map_err(|error| format!("{error}; {again}"))?;
+        let answer = call().map_err(|failure| match failure {
+            Failure::Limited(limit) => format!("{NOT_SENT}{limit}"),
+            Failure::Other(error) => format!("{error}; {again}"),
+        })?;
         let entry = &answer["data"]["enqueuePullRequest"]["mergeQueueEntry"];
         let position = entry["position"].as_u64().filter(|_| {
             entry["id"].is_string()
@@ -160,31 +208,20 @@ fn parse(args: &[String]) -> Result<(BTreeMap<String, String>, bool), String> {
     Ok((flags, apply))
 }
 
-/// The request limit is checked BEFORE the send is recorded: a refused send leaves no receipt, so
-/// the same head stays retryable once the limit resets.
-fn send_allowed(
-    refusal: Option<String>,
+/// The request limit is checked once, right before the send is recorded, and the mutation follows the
+/// receipt with no second check: a refused send leaves no receipt, so the same head stays retryable
+/// once the limit resets, and a limit published after the receipt cannot leave a receipt for a
+/// mutation that never ran.
+fn send(
+    gate: &dyn Fn() -> Option<String>,
     before_enqueue: &mut dyn FnMut() -> Result<(), String>,
-) -> Result<(), String> {
-    match refusal {
-        Some(refusal) => Err(refusal),
-        None => before_enqueue(),
+    enqueue: &mut dyn FnMut() -> Result<String, String>,
+) -> Result<String, String> {
+    if let Some(refusal) = gate() {
+        return Err(refusal);
     }
-}
-
-#[cfg(test)]
-#[test]
-fn a_limited_send_records_no_receipt() {
-    let recorded = std::cell::Cell::new(false);
-    let mut record = || {
-        recorded.set(true);
-        Ok(())
-    };
-    let error = send_allowed(Some("limit used up".into()), &mut record).unwrap_err();
-    assert_eq!(error, "limit used up");
-    assert!(!recorded.get());
-    assert!(send_allowed(None, &mut record).is_ok());
-    assert!(recorded.get());
+    before_enqueue()?;
+    enqueue()
 }
 
 pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, String> {
@@ -242,11 +279,80 @@ pub(crate) fn run_hooked(
     match candidate.read()? {
         Pull::Queued(position) => lines.push(candidate.queued(position)),
         Pull::Ready(node) => {
-            let mut command = Command::new("gh");
-            command.args(["api", "graphql"]);
-            send_allowed(crate::ci_watch::github::gated(&command), before_enqueue)?;
-            lines.push(candidate.enqueue(&node)?);
+            let gate = || {
+                let mut command = Command::new("gh");
+                command.args(["api", "graphql"]);
+                github::gated(&command)
+            };
+            lines.push(send(&gate, before_enqueue, &mut || {
+                candidate.enqueue(&node)
+            })?);
         }
     }
     Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_limited_send_records_no_receipt() {
+        let recorded = Cell::new(false);
+        let mut record = || {
+            recorded.set(true);
+            Ok(())
+        };
+        let mut enqueue = || Ok("QUEUED".to_owned());
+        let error = send(&|| Some("limit used up".into()), &mut record, &mut enqueue).unwrap_err();
+        assert_eq!(error, "limit used up");
+        assert!(!recorded.get());
+        assert!(send(&|| None, &mut record, &mut enqueue).is_ok());
+        assert!(recorded.get());
+    }
+
+    /// A limit that another reader publishes after the receipt was written must not stop the
+    /// mutation: the gate ran once, before the receipt, and nothing asks it again.
+    #[test]
+    fn a_limit_published_after_the_receipt_does_not_stop_the_mutation() {
+        let steps = RefCell::new(Vec::new());
+        let limited = Cell::new(false);
+        let gate = || {
+            steps.borrow_mut().push("gate");
+            limited.get().then(|| "limit used up".to_owned())
+        };
+        let mut record = || {
+            steps.borrow_mut().push("receipt");
+            limited.set(true);
+            Ok(())
+        };
+        let mut enqueue = || {
+            steps.borrow_mut().push("enqueue");
+            Ok("QUEUED".to_owned())
+        };
+        assert_eq!(send(&gate, &mut record, &mut enqueue).unwrap(), "QUEUED");
+        assert_eq!(*steps.borrow(), ["gate", "receipt", "enqueue"]);
+    }
+
+    /// The typed answer of GitHub counts as the request limit whatever its text.
+    #[test]
+    fn the_throttle_of_the_enqueue_is_a_definitive_refusal() {
+        let candidate = Candidate {
+            owner: "o".into(),
+            name: "r".into(),
+            pr: 1,
+            head: "a".repeat(40),
+            base: "b".repeat(40),
+        };
+        let error = candidate
+            .enqueue_with(&mut || Err(Failure::Limited("limit used up".into())))
+            .unwrap_err();
+        assert_eq!(error, "NOT-SENT limit used up");
+        assert!(error.starts_with(NOT_SENT));
+        let error = candidate
+            .enqueue_with(&mut || Err(Failure::Other("gh api graphql: cut off".into())))
+            .unwrap_err();
+        assert!(!error.starts_with(NOT_SENT) && error.contains("may have reached GitHub"));
+    }
 }

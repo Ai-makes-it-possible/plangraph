@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -111,10 +112,12 @@ fn evict(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    // Only answer files count: the reset times live in their own folder and are never evicted.
     let mut files: Vec<_> = entries
         .flatten()
         .filter_map(|entry| {
             let meta = entry.metadata().ok()?;
+            meta.is_file().then_some(())?;
             Some((meta.modified().ok()?, entry.path()))
         })
         .collect();
@@ -170,19 +173,10 @@ fn limited(text: &str) -> bool {
     text.contains("api rate limit") || text.contains("secondary rate limit")
 }
 
-/// Whether the attempt a jobs listing belongs to was stored as completed. The caller reads this
-/// BEFORE it requests the jobs: a marker that appears while the request is in flight says nothing
-/// about the snapshot that request returns.
-fn attempt_done(dir: &Path, path: &str) -> bool {
-    let bare = path.split('?').next().unwrap_or(path);
-    bare.strip_suffix("/jobs")
-        .is_some_and(|attempt| dir.join(format!("imm-{}", key(attempt))).exists())
-}
-
-/// Whether a finished answer can never change: a completed run attempt, the completed jobs of an
-/// attempt that was known completed before they were requested (`done`), and a commit object that
-/// parses and names its own id and tree.
-fn immutable(done: bool, path: &str, body: &str, more: bool) -> bool {
+/// Whether a finished answer can never change: a completed run attempt and a commit object that
+/// parses and names its own id and tree. The jobs of an attempt are kept by the validated
+/// inventory store (`github_answers`), not here.
+fn immutable(path: &str, body: &str) -> bool {
     let bare = path.split('?').next().unwrap_or(path);
     let segments: Vec<&str> = bare.split('/').collect();
     let numeric = |s: Option<&&str>| {
@@ -213,20 +207,7 @@ fn immutable(done: bool, path: &str, body: &str, more: bool) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         return false;
     };
-    match &segments[at + 5..] {
-        [] => value["status"] == "completed",
-        ["jobs"] => {
-            let jobs = value["jobs"].as_array();
-            // The jobs of an attempt that was not yet completed can still grow.
-            done && !more
-                && jobs.is_some_and(|jobs| {
-                    !jobs.is_empty()
-                        && jobs.iter().all(|job| job["status"] == "completed")
-                        && value["total_count"].as_u64() == Some(jobs.len() as u64)
-                })
-        }
-        _ => false,
-    }
+    segments[at + 5..].is_empty() && value["status"] == "completed"
 }
 
 /// Whether a stored listing filled its page, so that a next page cannot be ruled out.
@@ -300,7 +281,6 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
             more: entry.more,
         });
     }
-    let done = attempt_done(dir, path);
     let etag_file = format!("etag-{name}");
     let stored = read_entry(&dir.join(&etag_file)).filter(|entry| !entry.etag.is_empty());
     let attempts: &[bool] = if stored.is_some() {
@@ -323,7 +303,7 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
                     more: reply.more,
                     body: reply.body.clone(),
                 };
-                if immutable(done, path, &reply.body, reply.more) {
+                if immutable(path, &reply.body) {
                     store(dir, &format!("imm-{name}"), &entry);
                 } else if !entry.etag.is_empty() {
                     store(dir, &etag_file, &entry);
@@ -332,8 +312,8 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
             }
             Got::Same => {
                 if let Some(entry) = tag {
-                    // An unchanged listing of a completed attempt is final from now on.
-                    if immutable(done, path, &entry.body, entry.more) {
+                    // An unchanged answer that can never change again is final from now on.
+                    if immutable(path, &entry.body) {
                         let kept = Entry {
                             etag: entry.etag.clone(),
                             more: entry.more,
@@ -370,13 +350,51 @@ pub(super) fn mark_long(dir: &Path, path: &str, now: i64) {
             &dir.join(format!("long-{}", key(path))),
             now.to_string().as_bytes(),
         );
+        evict(dir);
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Limit {
-    core: i64,
-    graphql: i64,
+/// The reset times this process has seen, so a refusal holds while the cache cannot be written
+/// (a preview run, a full disk). Keyed by folder and pool.
+static PAUSED: std::sync::Mutex<BTreeMap<(PathBuf, bool), i64>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// One file per pool, in a folder of their own: one pool's refusal never rewrites the other's reset
+/// time, and the eviction of answers never reaches them.
+fn pool_file(dir: &Path, graphql: bool) -> PathBuf {
+    dir.join("limits")
+        .join(if graphql { "graphql" } else { "core" })
+}
+
+fn reset_of(dir: &Path, graphql: bool) -> i64 {
+    let stored = std::fs::read_to_string(pool_file(dir, graphql))
+        .ok()
+        .and_then(|text| text.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    let held = PAUSED
+        .lock()
+        .ok()
+        .and_then(|paused| paused.get(&(dir.to_path_buf(), graphql)).copied())
+        .unwrap_or(0);
+    stored.max(held)
+}
+
+fn pause(dir: &Path, graphql: bool, reset: i64) {
+    if let Ok(mut paused) = PAUSED.lock() {
+        let held = paused.entry((dir.to_path_buf(), graphql)).or_insert(0);
+        *held = (*held).max(reset);
+    }
+    let file = pool_file(dir, graphql);
+    if !read_only()
+        && file
+            .parent()
+            .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+    {
+        let _ = crate::atomic::write(
+            &file,
+            reset.max(reset_of(dir, graphql)).to_string().as_bytes(),
+        );
+    }
 }
 
 fn resumes(reset: i64) -> String {
@@ -399,32 +417,21 @@ fn note_limit(dir: &Path, now: i64, run: &mut Run<'_>, graphql: bool) -> String 
         let pool = answer.as_ref()?.get("resources")?.get(name)?;
         (pool["remaining"].as_u64()? == 0).then(|| pool["reset"].as_i64())?
     };
-    let (core, graph) = (pool("core"), pool("graphql"));
-    let mut limit: Limit = std::fs::read(dir.join("limit.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
     let fallback = now + 60;
     // The refused pool always gets a reset ahead of now (a minute when GitHub names none); the
-    // other pool keeps what it had.
-    limit.core = core
-        .or((!graphql).then_some(fallback))
-        .unwrap_or(limit.core);
-    limit.graphql = graph
-        .or(graphql.then_some(fallback))
-        .unwrap_or(limit.graphql);
-    if !read_only() && std::fs::create_dir_all(dir).is_ok() {
-        if let Ok(bytes) = serde_json::to_vec(&limit) {
-            let _ = crate::atomic::write(&dir.join("limit.json"), &bytes);
-        }
+    // other pool is only set when GitHub names it empty.
+    if let Some(reset) = pool("core").or((!graphql).then_some(fallback)) {
+        pause(dir, false, reset);
     }
-    resumes(if graphql { limit.graphql } else { limit.core })
+    if let Some(reset) = pool("graphql").or(graphql.then_some(fallback)) {
+        pause(dir, true, reset);
+    }
+    resumes(reset_of(dir, graphql))
 }
 
 /// The refusal text when the stored reset time of the pool this call needs is still ahead.
 pub(super) fn blocked(dir: &Path, now: i64, graphql: bool) -> Option<String> {
-    let limit: Limit = serde_json::from_slice(&std::fs::read(dir.join("limit.json")).ok()?).ok()?;
-    let reset = if graphql { limit.graphql } else { limit.core };
+    let reset = reset_of(dir, graphql);
     (reset > now).then(|| resumes(reset))
 }
 
@@ -457,12 +464,16 @@ pub(super) fn refusal(
     token: Option<&str>,
     run: &mut Run<'_>,
 ) -> Option<String> {
+    refusal_in(&scoped_dir(token)?, output, graphql, run)
+}
+
+fn refusal_in(dir: &Path, output: &Output, graphql: bool, run: &mut Run<'_>) -> Option<String> {
     if !limited(&String::from_utf8_lossy(&output.stderr))
         && !limited(&String::from_utf8_lossy(&output.stdout))
     {
         return None;
     }
-    Some(note_limit(&scoped_dir(token)?, now(), run, graphql))
+    Some(note_limit(dir, now(), run, graphql))
 }
 
 /// The refusal for a GraphQL answer whose `errors` name the request limit.

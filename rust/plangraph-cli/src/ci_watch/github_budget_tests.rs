@@ -1,10 +1,21 @@
 use super::*;
-use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
+
+#[cfg(unix)]
+fn status(code: i32) -> ExitStatus {
+    use std::os::unix::process::ExitStatusExt;
+    ExitStatus::from_raw(code << 8)
+}
+
+#[cfg(windows)]
+fn status(code: i32) -> ExitStatus {
+    use std::os::windows::process::ExitStatusExt;
+    ExitStatus::from_raw(code as u32)
+}
 
 fn out(code: i32, stdout: &str, stderr: &str) -> Output {
     Output {
-        status: ExitStatus::from_raw(code << 8),
+        status: status(code),
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
@@ -120,28 +131,17 @@ fn a_next_page_is_reported_and_a_long_listing_is_remembered() {
 }
 
 #[test]
-fn a_completed_attempt_and_its_jobs_are_read_once_and_an_unfinished_one_is_not_kept_final() {
+fn a_completed_attempt_is_read_once_and_an_unfinished_one_is_not_kept_final() {
     let dir = tempfile::tempdir().unwrap();
     let attempt = "repos/o/r/actions/runs/7/attempts/2";
-    let jobs = "repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100";
     let mut calls = 0;
-    let mut run = |args: &[&str]| {
+    let mut run = |_: &[&str]| {
         calls += 1;
-        Ok(if args.last() == Some(&attempt) {
-            answer("\"a\"", "", "{\"status\":\"completed\"}")
-        } else {
-            answer(
-                "\"b\"",
-                "",
-                "{\"total_count\":1,\"jobs\":[{\"status\":\"completed\"}]}",
-            )
-        })
+        Ok(answer("\"a\"", "", "{\"status\":\"completed\"}"))
     };
     fetch(dir.path(), attempt, 1, &mut run).unwrap();
-    fetch(dir.path(), jobs, 1, &mut run).unwrap();
     fetch(dir.path(), attempt, 2, &mut run).unwrap();
-    fetch(dir.path(), jobs, 2, &mut run).unwrap();
-    assert_eq!(calls, 2);
+    assert_eq!(calls, 1);
     let mut run = |_: &[&str]| Ok(answer("\"c\"", "", "{\"status\":\"in_progress\"}"));
     let open = "repos/o/r/actions/runs/8/attempts/1";
     fetch(dir.path(), open, 1, &mut run).unwrap();
@@ -153,79 +153,23 @@ fn only_completed_attempts_and_commit_objects_are_immutable() {
     let done = "{\"status\":\"completed\"}";
     let sha = "a".repeat(40);
     let attempt = "repos/o/r/actions/runs/1/attempts/3";
-    assert!(immutable(false, attempt, done, false));
-    assert!(!immutable(false, attempt, "{\"status\":\"queued\"}", false));
-    assert!(!immutable(false, "repos/o/r/actions/runs/1", done, false));
+    assert!(immutable(attempt, done));
+    assert!(!immutable(attempt, "{\"status\":\"queued\"}"));
+    assert!(!immutable("repos/o/r/actions/runs/1", done));
     assert!(!immutable(
-        false,
         "repos/o/r/actions/runs/1/jobs?filter=latest",
-        done,
-        false
+        done
     ));
     let commit = format!("repos/o/r/git/commits/{sha}");
     let body = format!("{{\"sha\":\"{sha}\",\"tree\":{{\"sha\":\"{sha}\"}}}}");
-    assert!(immutable(false, &commit, &body, false));
+    assert!(immutable(&commit, &body));
     // A body that is cut off, names another commit or has no tree is no commit object.
-    assert!(!immutable(false, &commit, &body[..20], false));
-    assert!(!immutable(
-        false,
-        &commit,
-        &body.replace(&sha[..5], "bbbbb"),
-        false
-    ));
-    assert!(!immutable(false, &commit, "{}", false));
-    let jobs = "repos/o/r/actions/runs/1/attempts/3/jobs";
-    let some = "{\"total_count\":2,\"jobs\":[{\"status\":\"completed\"}]}";
-    assert!(!immutable(true, jobs, some, false));
-    let running = "{\"total_count\":1,\"jobs\":[{\"status\":\"in_progress\"}]}";
-    assert!(!immutable(true, jobs, running, false));
+    assert!(!immutable(&commit, &body[..20]));
+    assert!(!immutable(&commit, &body.replace(&sha[..5], "bbbbb")));
+    assert!(!immutable(&commit, "{}"));
+    // The jobs of an attempt are the inventory store's, never final here.
     let all = "{\"total_count\":1,\"jobs\":[{\"status\":\"completed\"}]}";
-    assert!(!immutable(false, jobs, all, false));
-    assert!(immutable(true, jobs, all, false));
-}
-
-/// A marker that another reader publishes while the jobs request is in flight says nothing about
-/// the snapshot that request returns: the snapshot stays unstored.
-#[test]
-fn a_completion_marker_that_appears_during_the_jobs_request_does_not_pin_its_snapshot() {
-    let dir = tempfile::tempdir().unwrap();
-    let attempt = "repos/o/r/actions/runs/7/attempts/2";
-    let jobs = "repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100";
-    let marker = dir.path().join(format!("imm-{}", key(attempt)));
-    let mut run = |_: &[&str]| {
-        std::fs::write(&marker, "x").unwrap();
-        Ok(answer(
-            "\"b\"",
-            "",
-            "{\"total_count\":1,\"jobs\":[{\"status\":\"completed\"}]}",
-        ))
-    };
-    fetch(dir.path(), jobs, 1, &mut run).unwrap();
-    assert!(!dir.path().join(format!("imm-{}", key(jobs))).exists());
-}
-
-/// An unchanged listing is final once its attempt is known completed: the next read needs no gh.
-#[test]
-fn an_unchanged_jobs_listing_becomes_final_when_its_attempt_is_completed() {
-    let dir = tempfile::tempdir().unwrap();
-    let attempt = "repos/o/r/actions/runs/7/attempts/2";
-    let jobs = "repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100";
-    let body = "{\"total_count\":1,\"jobs\":[{\"status\":\"completed\"}]}";
-    fetch(dir.path(), jobs, 1, &mut |_: &[&str]| {
-        Ok(answer("\"b\"", "", body))
-    })
-    .unwrap();
-    let mut done = |_: &[&str]| Ok(answer("\"a\"", "", "{\"status\":\"completed\"}"));
-    fetch(dir.path(), attempt, 2, &mut done).unwrap();
-    let mut same = |_: &[&str]| Ok(out(1, NOT_MODIFIED, ""));
-    assert_eq!(fetch(dir.path(), jobs, 3, &mut same).unwrap().body, body);
-    let mut calls = 0;
-    let mut none = |_: &[&str]| {
-        calls += 1;
-        Err("gh must not run".to_owned())
-    };
-    assert_eq!(fetch(dir.path(), jobs, 4, &mut none).unwrap().body, body);
-    assert_eq!(calls, 0);
+    assert!(!immutable("repos/o/r/actions/runs/1/attempts/3/jobs", all));
 }
 
 /// A 2xx status line with a failed exit is a dropped response: nothing is stored or returned.
@@ -279,16 +223,12 @@ fn the_probe_runs_through_the_callers_executor() {
         "{\"errors\":[{\"message\":\"API rate limit exceeded\"}]}",
         "",
     );
-    let token = "t-probe";
-    let scoped = scoped_dir(Some(token)).unwrap();
-    assert!(refusal(&refused, true, Some(token), &mut run).is_some());
+    assert!(refusal_in(dir.path(), &refused, true, &mut run).is_some());
     assert_eq!(seen, ["api rate_limit"]);
-    let _ = std::fs::remove_dir_all(scoped);
-    drop(dir);
 }
 
 #[test]
-fn the_jobs_of_an_attempt_not_yet_stored_as_completed_are_not_stored_final() {
+fn the_jobs_of_an_attempt_are_never_stored_final_by_the_answer_cache() {
     let dir = tempfile::tempdir().unwrap();
     let jobs = "repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100";
     let mut run = |_: &[&str]| {
@@ -300,6 +240,52 @@ fn the_jobs_of_an_attempt_not_yet_stored_as_completed_are_not_stored_final() {
     };
     fetch(dir.path(), jobs, 1, &mut run).unwrap();
     assert!(!dir.path().join(format!("imm-{}", key(jobs))).exists());
+}
+
+/// The reset time of one pool lives in its own file: the other pool's refusal never rewrites it.
+#[test]
+fn each_pool_keeps_its_own_reset_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut none = |_: &[&str]| Ok(out(1, "", ""));
+    note_limit(dir.path(), 100, &mut none, false);
+    note_limit(dir.path(), 200, &mut none, true);
+    assert_eq!(reset_of(dir.path(), false), 160);
+    assert_eq!(reset_of(dir.path(), true), 260);
+    assert_eq!(
+        std::fs::read_to_string(pool_file(dir.path(), false)).unwrap(),
+        "160"
+    );
+}
+
+/// Answers are evicted oldest first, and the reset times are not among them.
+#[test]
+fn the_eviction_of_answers_never_removes_a_reset_time() {
+    let dir = tempfile::tempdir().unwrap();
+    pause(dir.path(), true, 9999);
+    for n in 0..MAX_FILES + 10 {
+        std::fs::write(dir.path().join(format!("etag-{n}")), "x").unwrap();
+    }
+    evict(dir.path());
+    let files = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .count();
+    assert!(files < MAX_FILES, "{files}");
+    assert!(blocked(dir.path(), 0, true).is_some());
+    assert!(pool_file(dir.path(), true).is_file());
+}
+
+/// A refusal holds for this process when the reset time cannot be written to the cache.
+#[test]
+fn a_refusal_holds_in_memory_when_the_cache_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("limits"), "a file where the folder belongs").unwrap();
+    let mut none = |_: &[&str]| Ok(out(1, "", ""));
+    note_limit(dir.path(), 100, &mut none, false);
+    assert!(!pool_file(dir.path(), false).exists());
+    assert!(blocked(dir.path(), 120, false).is_some());
+    assert!(blocked(dir.path(), 161, false).is_none());
 }
 
 #[test]
@@ -345,11 +331,9 @@ fn the_cache_folder_differs_per_login_and_never_holds_the_token() {
 #[test]
 fn a_graphql_limit_is_noted_for_graphql_only_and_keeps_the_stored_core_reset() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("limit.json"),
-        "{\"core\":9000,\"graphql\":0}",
-    )
-    .unwrap();
+    std::fs::create_dir(dir.path().join("limits")).unwrap();
+    std::fs::write(pool_file(dir.path(), false), "9000").unwrap();
+    std::fs::write(pool_file(dir.path(), true), "0").unwrap();
     let mut run = |_: &[&str]| Ok(out(1, "", ""));
     let error = note_limit(dir.path(), 100, &mut run, true);
     assert!(error.contains("request limit used up"));

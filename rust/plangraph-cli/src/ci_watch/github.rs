@@ -98,6 +98,11 @@ pub(crate) fn limit_refusal(output: &Output) -> Option<String> {
     budget::refusal(output, true, None, &mut probe(None))
 }
 
+/// The clear refusal when a successful GraphQL answer's `errors` name the request limit, by type or text.
+pub(crate) fn graphql_limit_refusal(reply: &Value) -> Option<String> {
+    budget::graphql_refusal(reply, None, &mut probe(None))
+}
+
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
     let output = run(program, args)?;
     stdout(program, output, None)

@@ -128,6 +128,23 @@ fn the_complete_head_is_queued_once_also_after_a_restart() {
 }
 
 #[test]
+fn a_head_the_request_limit_refused_is_tried_again_after_the_reset() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 1, "src/a.txt");
+    fixture.admission = Admission::Limited;
+    let record = fixture.run(true).unwrap();
+    assert_eq!(record["unreadable"], json!(["enqueue"]), "{record}");
+    assert_eq!(
+        receipts(&fixture)[0],
+        json!({"pr": 1, "head": head, "at": 1000, "state": "checking"})
+    );
+    fixture.admission = Admission::Queues;
+    let record = fixture.run(true).unwrap();
+    assert_eq!(record["pulls"][0]["queued"], true, "{record}");
+    assert_eq!(fixture.asked(), [1, 1]);
+}
+
+#[test]
 fn an_unreadable_source_queues_nothing() {
     type Break = fn(&mut Fixture);
     let cases: [(&str, Break); 8] = [

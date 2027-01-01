@@ -140,3 +140,5 @@ is named when the runs of the queue cannot be read; only the third entry then wa
 
 The tick computes main-state afresh each time. Its GitHub reads go through the one client with stored ETags; see `docs/ci-watch.md`,
 "GitHub request budget".
+
+A head that GitHub refused with its request limit before queuing it (the `enqueue` refusal begins `NOT-SENT`) has its receipt set back to `checking` and is tried again after the reset.
