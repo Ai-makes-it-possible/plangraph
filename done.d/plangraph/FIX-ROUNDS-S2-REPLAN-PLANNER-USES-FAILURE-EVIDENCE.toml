@@ -1,0 +1,26 @@
+item = "plangraph:FIX-ROUNDS-S2-REPLAN-PLANNER-USES-FAILURE-EVIDENCE"
+
+[[point]]
+text = "By test: a fixture stall with failures in two areas and a test-runner change yields slices per area with the runner change alone"
+state = "proved"
+proof = "rust/pg-spawnd/src/round_replan_ports_tests.rs::a_planner_cannot_group_the_shared_runner_with_another_file"
+
+[[point]]
+text = "a plan that drops a file is refused and the job stays pending"
+state = "proved"
+proof = "rust/pg-spawnd/src/round_replan_tests.rs::a_plan_that_drops_a_file_is_refused_and_nothing_is_closed"
+
+[[point]]
+text = "the handoff test asserts the routed writer leg and prompt"
+state = "proved"
+proof = "rust/pg-spawnd/src/runs_progress_tests.rs::the_round_cap_queues_one_replan_and_its_plan_starts_one_writer_after_a_restart"
+
+[[point]]
+text = "The limit is one constant: a fourth repair round is refused with round_cap in the native writer, the batch brief and the feeder start, also after a resume"
+state = "proved"
+proof = "rust/pg-spawnd/src/native_writer_stop_tests.rs::round_stop_is_the_round_progress_rule_capped_at_max_rounds"
+
+[[point]]
+text = "the refusal queues exactly one replan, whose new plan starts one writer run"
+state = "proved"
+proof = "rust/pg-spawnd/src/round_replan_tests.rs::refusal_enqueues_one_job_and_a_replayed_trigger_changes_nothing"

@@ -156,7 +156,20 @@ fn the_round_cap_queues_one_replan_and_its_plan_starts_one_writer_after_a_restar
         .unwrap();
     }
     let plan = json!({"first_leg":{"id":"routed-writer","harness":"fixture"}});
-    let jobs = || std::fs::read_dir(state.join("replans")).unwrap().count();
+    // Every `.json` in `replans/` is a job; a job in work also keeps its `.lock` there.
+    let jobs = || {
+        std::fs::read_dir(state.join("replans"))
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "json")
+            })
+            .count()
+    };
     for first in [true, false] {
         let held = runs()
             .spawn_using(
