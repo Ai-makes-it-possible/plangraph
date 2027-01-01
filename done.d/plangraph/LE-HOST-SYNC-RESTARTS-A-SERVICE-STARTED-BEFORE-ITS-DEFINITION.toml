@@ -1,0 +1,13 @@
+item = "plangraph:LE-HOST-SYNC-RESTARTS-A-SERVICE-STARTED-BEFORE-ITS-DEFINITION"
+[[point]]
+text = "By test: a start time older than the unit file's write time is stale, a later or equal one is not, an unreadable time or file is not stale."
+state = "proved"
+proof = "rust/plangraph-cli/src/host_sync_release/live_services.rs::a_process_older_than_its_unit_file_is_stale"
+[[point]]
+text = "The Keeper is never listed by this rule."
+state = "proved"
+proof = "rust/plangraph-cli/src/host_sync_release/live_services.rs::Sweep::unit (the KEEPER branch returns before the new rule; no own test)"
+[[point]]
+text = "Live: after deploy, host-sync on tower-1 dell-build and ws-build restarts plangraph-sccache at an idle moment and deploy_pending no longer reads old process for it."
+state = "live"
+proof = "on tower-1, dell-build and ws-build after a host-sync run at an idle moment: systemctl --user show plangraph-sccache.service -p ActiveEnterTimestamp is later than stat -c %y ~/.config/systemd/user/plangraph-sccache.service"

@@ -103,6 +103,11 @@ ran Python (D-7207).
 
 Host-sync runs `systemctl --user reset-failed` for every failed `pg-*` or
 `plangraph-*` unit whose file is gone, so a removed unit leaves no failed state.
+The shared compiler cache service (`plangraph-sccache`) is installed on worker and WSL
+hosts only; the keeper computer does not run it (D-7518). Host sync restarts a running
+service whose process started before its installed unit file was written, when no
+compile of that user runs; the Keeper is never restarted by this rule.
+
 
 Host-sync writes no site inputs. `pg-host-link`, `plangraph-prod-checkout` and
 `pg-snapshot-pull` skip (condition not met) on a host without their environment

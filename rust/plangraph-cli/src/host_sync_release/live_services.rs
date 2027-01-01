@@ -125,6 +125,11 @@ impl Sweep<'_> {
             Some((name, why)) => (Some(name), why),
             None if transient => (None, "is the hand-started transient unit".to_owned()),
             None if asked => return self.settle(unit, None, ""),
+            // The Keeper restarts itself and is only reported for a replaced program.
+            None if unit != KEEPER => match self.redefined(unit)? {
+                Some(why) => (None, why),
+                None => return Ok(()),
+            },
             None => return Ok(()),
         };
         if unit == KEEPER {
@@ -149,6 +154,20 @@ impl Sweep<'_> {
                 .map_err(|unready| unready.left(unit, replaced.as_deref(), self.restarts))?;
         }
         Ok(())
+    }
+
+    /// Why a service that runs an unchanged program is stale anyway: its process started before
+    /// its installed unit file was written, so it still runs the older definition.
+    fn redefined(&self, unit: &str) -> Result<Option<String>, String> {
+        let started = systemctl(&[
+            "show",
+            "--timestamp=us+utc",
+            "--property=ExecMainStartTimestamp",
+            "--value",
+            unit,
+        ])?;
+        Ok(predates(&started, &self.dir.join(unit))
+            .then(|| "started before its installed unit file was written".to_owned()))
     }
 
     /// Record a service that is not serving from the installed file.
@@ -214,6 +233,20 @@ impl Sweep<'_> {
             Some("drained" | "hold_unknown_work") | None => Ok(false),
             Some(failed) => Err(failed.to_owned()),
         }
+    }
+}
+
+/// Whether a process start time (systemd `us+utc` form) is older than the last write of `file`.
+/// A time or file that cannot be read predates nothing.
+fn predates(started: &str, file: &Path) -> bool {
+    let written = fs::metadata(file)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|age| i64::try_from(age.as_micros()).ok());
+    match (crate::land::deploy_run::exit_micros(started), written) {
+        (Some(start), Some(written)) => start < written,
+        _ => false,
     }
 }
 
@@ -382,4 +415,30 @@ fn systemctl_within(args: &[&str], limit: Duration) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&reply.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod redefined_tests {
+    use super::predates;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    /// A service is stale when it started before its unit file was written, and only then.
+    #[test]
+    fn a_process_older_than_its_unit_file_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("job.service");
+        let handle = std::fs::File::create(&file).unwrap();
+        // 2026-01-01 00:00:10 UTC.
+        handle
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_767_225_610))
+            .unwrap();
+        assert!(predates("Thu 2026-01-01 00:00:09.999999 UTC", &file));
+        assert!(!predates("Thu 2026-01-01 00:00:10 UTC", &file));
+        assert!(!predates("Thu 2026-01-01 00:00:11 UTC", &file));
+        assert!(!predates("", &file));
+        assert!(!predates(
+            "Thu 2026-01-01 00:00:09 UTC",
+            &dir.path().join("absent.service")
+        ));
+    }
 }

@@ -21,11 +21,12 @@
 # See deploy/systemd/README.md.
 
 # --- unit families -------------------------------------------------------------------------------
+# The keeper computer is left out on purpose (D-7518): its drop-in keeps the cache server off there.
 [[unit]]
 name = "plangraph-sccache"
 files = ["plangraph-sccache.service"]
 enable = "plangraph-sccache.service"
-hosts = ["worker", "keeper", "wsl"]
+hosts = ["worker", "wsl"]
 env_files = ["plangraph.env"]
 first_run = "the user service stays active and the cargo.cache oversight check reports hits, misses and errors for the host"
 
