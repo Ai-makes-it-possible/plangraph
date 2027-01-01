@@ -179,20 +179,17 @@ mod tests {
     use super::*;
 
     fn stuck_record(dir: &Path, script: &str) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let state = dir.join("state");
         let record = state.join("runs/run-stuck1/record.json");
         fs::create_dir_all(record.parent().unwrap()).unwrap();
         let program = dir.join("claude");
-        fs::write(
+        pg_worker_core::executable_test_support::write_executable(
             &program,
             format!(
                 "#!/bin/sh\necho \"$@\" > '{}/asked'\n{script}\n",
                 dir.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let row = serde_json::json!({
             "run_id": "run-stuck1", "status": "failed", "started": 1.0, "ended": 2.0,
             "survivors": ["job1"], "background_stop_acknowledged": false,
