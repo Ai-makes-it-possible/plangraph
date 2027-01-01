@@ -846,5 +846,5 @@ The policy check rejects new whole-file content reads by `pytest_ignore_collect`
 including hooks defined conditionally and reads delegated to module-level helpers.
 Use individually named skips with reasons for tests that need an exception.
 
-A Cargo build placement skips a mount whose drive the build pressure sampler holds, and refuses (StorageFull, naming the device) only when every listed mount is held; see [spawner disk admission](operations/spawner-disk-admission.md).
+A Cargo build placement skips a mount whose drive the build pressure sampler holds, and refuses (StorageFull, naming the device) when every listed mount is held, or when the build's inherited pin, temporary folder or checkout lies on a held drive; see [spawner disk admission](operations/spawner-disk-admission.md).
 A build work mount whose top directory belongs to another account still counts as writable when its own `plangraph` folder on the same filesystem is writable for the build user; every other ownership and mount check is unchanged.

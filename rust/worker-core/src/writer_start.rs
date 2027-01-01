@@ -193,6 +193,11 @@ fn next_start_with_work(
         inner: build_probe,
         read: RefCell::default(),
     };
+    // A held temp folder or an unreadable record refuses before any drive takes a turn.
+    crate::disk_pressure::admit_beforehand(
+        lookup,
+        crate::disk_pressure::Checkout::Absent("start: its checkout is chosen below"),
+    )?;
     if let Some(pin) = pin {
         pin.check_supplied(&once)?;
     }
@@ -322,6 +327,8 @@ fn select_work_drive_on(
         rule,
         &choice,
         |mount| {
+            // A mount that cannot be read stays a fault: the sample comes before the hold.
+            let space = sample(mount)?;
             // A held drive takes no new work folder while another one has room.
             if let Some(device) = device(mount).filter(|device| held.contains(device)) {
                 return Err(io::Error::new(
@@ -329,7 +336,6 @@ fn select_work_drive_on(
                     format!("disk_low: build hold on device {device}"),
                 ));
             }
-            let space = sample(mount)?;
             let writers = if space.windows_guest {
                 unbuilt.len()
             } else {

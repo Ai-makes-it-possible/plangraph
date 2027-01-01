@@ -43,9 +43,13 @@ drive has room; it returns `disk_low` when no drive is left, or for an
 inherited pin on the held drive. The startup writability probe resolves the
 target independently of a sampled hold so it can report filesystem access while
 builds are paused. See the
-[profile and native admission checks](../../rust/worker-core/src/cargo_build_profile.rs#L22-L56),
-[child placement](../../rust/worker-core/src/cargo_build_target.rs#L86-L105),
-and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).
+[profile and native admission checks](../../rust/worker-core/src/cargo_build_profile.rs),
+[child placement](../../rust/worker-core/src/cargo_build_target.rs),
+[the admission and the checkout a caller names](../../rust/worker-core/src/disk_pressure_admit.rs),
+and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs).
+Every admission takes the checkout the build runs in, or states why it has none. The
+temporary folder and the checkout are read before any drive takes a round-robin turn,
+and the build and pool folders a link relocates count with their own filesystem.
 
 The pressure sampler reports its hold, resume and floor transitions to
 routing and the attended inbox using the host-link bridge.

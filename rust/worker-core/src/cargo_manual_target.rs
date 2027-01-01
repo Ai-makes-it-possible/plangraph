@@ -1,5 +1,5 @@
 //! Use writer admission for Cargo invoked from a hand-writer shell.
-use super::{free_share, resolve_writer_with, Placement, FREE_PERCENT};
+use super::{free_share, resolve_writer_with, Checkout, Placement, FREE_PERCENT};
 use crate::{
     automatic_reap::{hand_writer_environment, hand_writer_roots_with},
     cargo_cache,
@@ -35,7 +35,7 @@ pub(crate) fn hand_writer_target(
     if !cargo_cache::under_roots(&cwd, &roots) {
         return Ok(None);
     }
-    let build = resolve_writer_with(&lookup, Some(&cwd), || {
+    let build = resolve_writer_with(&lookup, Checkout::At(&cwd), || {
         let target = cargo_cache::shared_target_from(
             lookup("PLANGRAPH_CARGO_TARGET_DIR").as_deref(),
             home,

@@ -151,7 +151,7 @@ fn admission_of_a_start_reads_its_temp_folder_and_not_the_working_directory() {
 #[cfg(unix)]
 #[test]
 fn build_admission_reads_the_named_checkout_and_not_the_working_directory() {
-    use crate::disk_pressure::{admit_placement_with, path_device, record, Limits};
+    use crate::disk_pressure::{admit_placement_with, path_device, record, Checkout, Limits};
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let state = root.join("state");
@@ -170,8 +170,8 @@ fn build_admission_reads_the_named_checkout_and_not_the_working_directory() {
     let own = path_device(&cwd).unwrap();
     if own != here {
         record(&state, 100, [(own, 4 * GB), (here, 40 * GB)].into(), limits).unwrap();
-        assert!(admit_placement_with(&lookup, &placement, None).is_ok());
-        let refused = admit_placement_with(&lookup, &placement, Some(&cwd)).unwrap_err();
+        assert!(admit_placement_with(&lookup, &placement, Checkout::Absent("test")).is_ok());
+        let refused = admit_placement_with(&lookup, &placement, Checkout::At(&cwd)).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
     }
     // A legacy placement has no device of its own: its folder's drive counts, no other hold.
@@ -183,7 +183,7 @@ fn build_admission_reads_the_named_checkout_and_not_the_working_directory() {
     )
     .unwrap();
     let legacy = Placement::legacy(root.clone());
-    assert!(admit_placement_with(&lookup, &legacy, None).is_ok());
+    assert!(admit_placement_with(&lookup, &legacy, Checkout::Absent("test")).is_ok());
 }
 
 /// A start without a work drive places its checkout under the spawn state directory, and a hold
@@ -722,4 +722,105 @@ fn a_start_reads_each_build_drive_once_and_keeps_a_floor_on_the_drives_it_uses()
     )];
     let full = drives.below_floor(&lookup, &writers, 50 * GB).unwrap();
     assert!(full.contains("65 GB free, 70 GB asked"), "{full}");
+}
+
+/// A start that a hold on its temp folder refuses takes no round-robin turn.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_refused_for_its_temp_folder_takes_no_round_robin_turn() {
+    use crate::disk_pressure::{path_device, record};
+    let dir = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in("/dev/shm").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let held = path_device(temp.path()).unwrap();
+    assert_ne!(
+        held,
+        path_device(&root).unwrap(),
+        "the fixture needs two filesystems"
+    );
+    let drives = [root.join("a-large"), root.join("b-large")];
+    for drive in &drives {
+        std::fs::create_dir(drive).unwrap();
+    }
+    let list = std::env::join_paths(&drives).unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        work_disks::WORKTREE_MOUNTS | cargo_build_target::BUILD_MOUNTS => Some(list.clone()),
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY" | "PLANGRAPH_BUILD_DRIVE_POLICY" => {
+            Some(OsStr::new("round-robin:8:8").into())
+        }
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some(temp.path().as_os_str().to_owned()),
+        _ => None,
+    };
+    let limits = crate::disk_pressure::Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    record(&state, 100, [(held, 4 * GB)].into(), limits).unwrap();
+    let probe = Mounts(drives.to_vec());
+    let sample = |path: &Path| Ok(room(path));
+    let refused =
+        next_start(&lookup, &[], None, "fixture", Intent::Take, sample, &probe).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
+    assert!(!state.join("drive-selection").exists());
+}
+
+/// A work mount that cannot be read stays a fault even when its parent filesystem is held.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_work_mount_on_a_held_filesystem_stays_a_fault() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mount = root.join("work-a");
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        work_disks::WORKTREE_MOUNTS => Some(mount.clone().into_os_string()),
+        _ => None,
+    };
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    record(&state, 100, [(1, 4 * GB)].into(), limits).unwrap();
+    let sample = |_: &Path| -> io::Result<work_disks::DriveSpace> {
+        Err(io::Error::other("work mount unavailable"))
+    };
+    let refused =
+        select_work_drive_on(&lookup, &[], Intent::Take, sample, &|_: &Path| Some(1)).unwrap_err();
+    let text = refused.to_string();
+    assert!(text.contains("work mount unavailable"), "{text}");
+    assert!(!text.contains("build hold"), "{text}");
+}
+
+/// A hold on the filesystem a relocated build folder lies on refuses the build, though the
+/// mount that holds the link is not held.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hold_on_a_relocated_build_folder_refuses_the_build() {
+    use crate::disk_pressure::{admit_placement_with, path_device, record, Checkout, Limits};
+    let dir = tempfile::tempdir().unwrap();
+    let far = tempfile::tempdir_in("/dev/shm").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let held = path_device(far.path()).unwrap();
+    let here = path_device(&root).unwrap();
+    assert_ne!(held, here, "the fixture needs two filesystems");
+    let primary = root.join("cargo-target");
+    std::os::unix::fs::symlink(far.path(), &primary).unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some(root.clone().into_os_string()),
+        _ => None,
+    };
+    let placement = Placement {
+        device: Some(here),
+        ..Placement::legacy(primary)
+    };
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    record(
+        &state,
+        100,
+        [(here, 40 * GB), (held, 4 * GB)].into(),
+        limits,
+    )
+    .unwrap();
+    let refused = admit_placement_with(&lookup, &placement, Checkout::Absent("test")).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
 }

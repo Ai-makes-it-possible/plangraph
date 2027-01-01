@@ -101,7 +101,9 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
             ))
         }
     };
-    let build = cargo_build_target::preview();
+    let build = cargo_build_target::preview(cargo_build_target::Checkout::Absent(
+        "readiness question: no build runs",
+    ));
     let worktree = pg_worker_core::work_disks::worktree_disk();
     let hook_allowlist = env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())

@@ -28,6 +28,7 @@ pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
 mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
+pub use crate::disk_pressure::Checkout;
 pub(crate) use probe::BuildMountProbe;
 pub(crate) use profile::start_build;
 #[cfg(target_os = "linux")]
@@ -92,13 +93,10 @@ pub trait MountProbe {
     }
 }
 
-/// Check the build hold before using an inherited pin or sampling placement headroom.
-pub fn resolve_child() -> io::Result<Placement> {
-    resolve_child_in(None)
-}
-
-/// [`resolve_child`] for a build that runs in `checkout`: a hold on its drive refuses it too.
-pub fn resolve_child_in(checkout: Option<&Path>) -> io::Result<Placement> {
+/// Check the build hold before using an inherited pin or sampling placement headroom. The
+/// `checkout` is the directory the build runs in: a hold on its drive refuses the build too.
+pub fn resolve_child_in(checkout: Checkout<'_>) -> io::Result<Placement> {
+    crate::disk_pressure::admit_beforehand(&|key| env::var_os(key), checkout)?;
     let placement = resolve_child_with(|| profile::resolve_local(None, false))?;
     crate::disk_pressure::admit_placement(&placement, checkout)?;
     Ok(placement)
@@ -346,8 +344,15 @@ fn resolve_with_policy(
             let result = verify(mount, &points, probe, true)
                 .map_err(io::Error::other)
                 .and_then(|identity| {
-                    // A held drive takes no new build while another one has room.
-                    if held.contains(&identity.0) {
+                    // A held drive takes no new build while another one has room: the mount, and
+                    // the build and pool folders a link relocates to another filesystem.
+                    let primary = mount.join(PRIMARY);
+                    if held.contains(&identity.0)
+                        || crate::disk_pressure::placement_devices(&primary)
+                            .into_iter()
+                            .flatten()
+                            .any(|device| held.contains(&device))
+                    {
                         return Err(io::Error::new(
                             io::ErrorKind::StorageFull,
                             format!("disk_low: build hold on device {}", identity.0),

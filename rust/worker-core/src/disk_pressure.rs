@@ -10,9 +10,15 @@ mod builds;
 pub use builds::control_builds;
 #[cfg(target_os = "linux")]
 pub(crate) use builds::explicit_cargo_target;
+#[path = "disk_pressure_admit.rs"]
+mod admit;
 #[cfg(target_os = "linux")]
 #[path = "disk_pressure_stalls.rs"]
 mod stalls;
+pub use admit::Checkout;
+pub(crate) use admit::{
+    admit_beforehand, admit_devices_with, admit_placement, admit_placement_with, placement_devices,
+};
 
 type StoppedSample = (String, Vec<String>);
 
@@ -347,52 +353,6 @@ pub fn require_capacity_on(state: &Path, places: &[Option<u64>]) -> io::Result<(
         ));
     }
     Ok(())
-}
-
-/// Apply pressure admission, on the state directory of the environment that `lookup` reads, to
-/// a build that uses only the devices in `places`.
-pub(crate) fn admit_on_with(
-    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    places: &[Option<u64>],
-) -> io::Result<()> {
-    crate::cleanup_policy::site_state_from(lookup)
-        .map_or(Ok(()), |state| require_capacity_on(&state, places))
-}
-
-/// Admit a build placed on `placement`, with its temp folder from the environment that
-/// `lookup` reads and, when the caller knows it, the `checkout` the build runs in. A
-/// placement without a recorded device is read from its folder.
-pub(crate) fn admit_placement_with(
-    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    placement: &crate::cargo_build_target::Placement,
-    checkout: Option<&Path>,
-) -> io::Result<()> {
-    let target = placement.device.or_else(|| path_device(&placement.primary));
-    let mut own = vec![target];
-    own.extend(checkout.map(path_device));
-    admit_devices_with(lookup, &own)
-}
-
-/// Admit a start that uses the devices in `own` and the temp folder of the environment that
-/// `lookup` reads. A start places its checkout in `own`.
-pub(crate) fn admit_devices_with(
-    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    own: &[Option<u64>],
-) -> io::Result<()> {
-    let temp = lookup("TMPDIR")
-        .filter(|value| !value.is_empty())
-        .map_or_else(env::temp_dir, Into::into);
-    let mut places = own.to_vec();
-    places.push(path_device(&temp));
-    admit_on_with(lookup, &places)
-}
-
-/// [`admit_placement_with`] in the process environment.
-pub(crate) fn admit_placement(
-    placement: &crate::cargo_build_target::Placement,
-    checkout: Option<&Path>,
-) -> io::Result<()> {
-    admit_placement_with(&|key| env::var_os(key), placement, checkout)
 }
 
 /// The filesystems the sampler holds in the record under `state`; empty when none is held, there

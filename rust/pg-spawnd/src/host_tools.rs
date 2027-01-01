@@ -40,7 +40,10 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
                 pin.revalidate().map_err(|e| e.to_string())?;
                 pin
             } else {
-                cargo_build_target::preview().map_err(|e| e.to_string())?
+                cargo_build_target::preview(cargo_build_target::Checkout::Absent(
+                    "startup placement question: no build runs",
+                ))
+                .map_err(|e| e.to_string())?
             };
             serde_json::to_string(&placement).map_err(|e| e.to_string())?
         }

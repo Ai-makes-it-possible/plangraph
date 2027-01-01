@@ -17,7 +17,8 @@ use std::{
 const USAGE: &str = "Usage: pg-spawnd hand-run [--writer-model MODEL] [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
 
 fn writer_target(cwd: &Path) -> Result<(PathBuf, Placement), String> {
-    let pin = cargo_build_target::resolve_child_in(Some(cwd)).map_err(|e| e.to_string())?;
+    let pin = cargo_build_target::resolve_child_in(cargo_build_target::Checkout::At(cwd))
+        .map_err(|e| e.to_string())?;
     let target = cargo_cache::require_writer_target(
         cwd,
         env::var_os("CARGO_TARGET_DIR").as_deref(),

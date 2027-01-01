@@ -176,8 +176,13 @@ fn general_setup_uses_the_ordered_release_target() {
 fn general_apply_refuses_legacy_only_native_build_before_repairs() {
     const NATIVE_READBACK: &str = "PG_TEST_WORK_PLACES_NATIVE_READBACK";
     if env::var_os(NATIVE_READBACK).is_some() {
-        let error = pg_worker_core::cargo_build_target::resolve_native(None, false, "fixture-host")
-            .unwrap_err();
+        let error = pg_worker_core::cargo_build_target::resolve_native(
+            None,
+            false,
+            "fixture-host",
+            pg_worker_core::cargo_build_target::Checkout::Absent("test"),
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("missing build drives"),
             "{error}"

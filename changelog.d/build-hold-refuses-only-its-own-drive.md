@@ -1,1 +1,1 @@
-- Refuse a build on a held disk only when its build folder, temp folder or checkout lies on the held device, and place builds on a drive that is not held.
+- Refuse a build on a held disk only when its build folder, relocated pool folder, temp folder or checkout lies on the held device, for fresh starts, native resumes and fast checks alike; a missing mount stays a fault, and a refused start takes no round-robin turn.
