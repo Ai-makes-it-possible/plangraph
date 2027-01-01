@@ -267,6 +267,14 @@ pub(crate) fn has_open_pull(branch: Option<&str>, head: &str, pulls: &[Pull]) ->
         .any(|p| p.state == "OPEN" && (branch.is_some() || p.sha == head))
 }
 
+/// A squash or rebase merge leaves the branch head outside main's history; the pull request
+/// merged at exactly this head is the proof that its content landed.
+pub(crate) fn squash_merged(head: &str, pulls: &[Pull]) -> bool {
+    pulls
+        .iter()
+        .any(|p| p.state == "MERGED" && p.sha.eq_ignore_ascii_case(head))
+}
+
 pub fn facts(
     repo: &Path,
     tree: &Worktree,
@@ -303,11 +311,12 @@ pub fn facts(
         let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
         canonical.starts_with(&p) || p.starts_with(&canonical)
     };
+    let squash = squash_merged(&tree.head, prs);
     Ok(Facts {
         idle_hours: idle_minutes(tree, now)? / 60,
         clean: clean_status(path)?,
-        merged_into_main: merged.trim() == "0",
-        pushed: !pushed.trim().is_empty(),
+        merged_into_main: merged.trim() == "0" || squash,
+        pushed: !pushed.trim().is_empty() || squash,
         failed: false,
         has_claim: protection.claims.paths.iter().any(|p| overlaps(p))
             || protection

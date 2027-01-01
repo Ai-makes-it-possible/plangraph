@@ -377,3 +377,68 @@ case "$*" in *--base*) awk -v n="$limit" '{ s = s $0 } END { c = split(s, row, /
     assert_eq!(freed.unwrap(), Outcome::Deleted);
     assert!(fs::read_to_string(&record).unwrap().contains(&sha));
 }
+
+/// A folder whose pull request was squash-merged is merged only while its head is the merged one.
+#[test]
+fn merged_sweep_treats_a_squash_merged_head_as_merged_and_keeps_later_commits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-qb", "main"]);
+    fs::write(repo.join("one"), "one").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "initial"]);
+    let tree = tmp.path().join("tree");
+    git(
+        &repo,
+        &["worktree", "add", "-qb", "topic", tree.to_str().unwrap()],
+    );
+    fs::write(tree.join("two"), "two").unwrap();
+    git(&tree, &["add", "."]);
+    git(&tree, &["commit", "-qm", "topic"]);
+    let merged_head = git(&tree, &["rev-parse", "HEAD"]).trim().to_string();
+    git(&repo, &["merge", "--squash", "topic"]);
+    git(&repo, &["commit", "-qm", "squash of topic"]);
+    git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let trees = parse_porcelain(&git(&repo, &["worktree", "list", "--porcelain"])).unwrap();
+    let protection = Protection {
+        guards: Guards::default(),
+        claims: Claims {
+            paths: vec![],
+            branches: vec![],
+            unbound_runs: 0,
+        },
+        units: vec![],
+        unit_refs: vec![],
+        cwds: vec![],
+    };
+    let now = SystemTime::now() + Duration::from_secs(90000);
+    let pull = |state: &str, sha: &str| Pull {
+        number: 9,
+        state: state.into(),
+        sha: sha.into(),
+    };
+    let unmerged = facts(&repo, &trees[1], &protection, &[], now).unwrap();
+    assert!(
+        !unmerged.merged_into_main,
+        "no merged pull request, no proof"
+    );
+    let closed = [pull("CLOSED", &merged_head)];
+    let facts_closed = facts(&repo, &trees[1], &protection, &closed, now).unwrap();
+    assert!(
+        !facts_closed.merged_into_main,
+        "a closed pull request is no proof"
+    );
+    let merged = [pull("MERGED", &merged_head)];
+    let proven = facts(&repo, &trees[1], &protection, &merged, now).unwrap();
+    assert!(proven.merged_into_main && proven.pushed && eligible(&trees[1], &proven, &trees));
+    fs::write(tree.join("three"), "three").unwrap();
+    git(&tree, &["add", "."]);
+    git(&tree, &["commit", "-qm", "after the merge"]);
+    let trees = parse_porcelain(&git(&repo, &["worktree", "list", "--porcelain"])).unwrap();
+    let later = facts(&repo, &trees[1], &protection, &merged, now).unwrap();
+    assert!(
+        !later.merged_into_main,
+        "a commit after the merged head stays"
+    );
+}

@@ -60,13 +60,18 @@ fn scheduled_hand_writer_reaper_is_a_service_pre_start() {
         .lines()
         .filter(|line| line.starts_with("ExecStart"))
         .collect();
-    assert_eq!(commands.len(), 2);
+    assert_eq!(commands.len(), 3);
     assert!(
         commands[0].starts_with("ExecStartPre=") && commands[0].ends_with(" --reap-hand-writers"),
         "{commands:?}"
     );
     assert!(
         commands[1].starts_with("ExecStart=") && commands[1].ends_with(" --reap --daily"),
+        "{commands:?}"
+    );
+    // The merged-folder sweep applies daily; its failure must not stop the report above.
+    assert!(
+        commands[2].starts_with("ExecStart=-") && commands[2].ends_with(" --apply --daily"),
         "{commands:?}"
     );
 }
