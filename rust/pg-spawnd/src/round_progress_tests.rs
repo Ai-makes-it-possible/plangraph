@@ -381,16 +381,26 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
         "batch-writer step 10 names the round numbers {:?}",
         stray_round_numbers(&step)
     );
-    // The Python policy value is display only: its source comment names the Rust rule, and the
-    // documents that quote it call it advisory and state the Rust limit.
+    // The Python policy value is display only: it is read from its source, and the documents
+    // that quote it name that same value and say that the Rust constant is the repair limit.
     let settings = text("src/plangraph/settings.py");
     let setting = settings
         .lines()
         .find(|line| line.contains("max_rounds: int"))
         .unwrap();
+    let shown: u64 = setting
+        .split("max_rounds: int =")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(
-        setting.contains("rust/pg-spawnd/src/round_progress.rs"),
-        "settings.py max_rounds names no source: {setting}"
+        text("docs/REVIEW-METHOD.md")
+            .contains(&format!("`max_rounds = {shown}` (advisory display only")),
+        "docs/REVIEW-METHOD.md does not quote the advisory value {shown} of settings.py"
     );
     // The documents that quote the advisory value say that the repair limit is the Rust constant.
     let limit = format!("repair limit is {MAX_ROUNDS}");
@@ -407,20 +417,16 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
 }
 
 /// The round numbers the places that quote the stop rule may name: the first review, the stall
-/// window, the repair limit and the review ceiling. No fifth round is ever instructed.
-fn permitted_round_numbers() -> [u64; 4] {
-    [
-        1,
-        STALL_ROUNDS,
-        MAX_ROUNDS,
-        pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS,
-    ]
+/// window and the repair limit. The review ceiling is only allowed as a review count ("4 reviews").
+fn permitted_round_numbers() -> [u64; 3] {
+    [1, STALL_ROUNDS, MAX_ROUNDS]
 }
 
-/// Round numbers in `body` outside the permitted ones.
+/// Round numbers in `body` outside the permitted ones, after the review count is set aside.
 fn stray_round_numbers(body: &str) -> Vec<u64> {
     let allowed = permitted_round_numbers();
-    regex_lite_numbers(body)
+    let count = format!("{} reviews", pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS);
+    regex_lite_numbers(&body.replace(&count, "reviews"))
         .into_iter()
         .filter(|n| !allowed.contains(n))
         .collect()
@@ -428,13 +434,21 @@ fn stray_round_numbers(body: &str) -> Vec<u64> {
 
 #[test]
 fn an_extra_fifth_round_instruction_is_refused_by_the_prose_guard() {
-    let limit = pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS;
     assert_eq!(
         stray_round_numbers("Repeat step 7. Round 5: fix again."),
-        [limit + 1]
+        [5]
     );
     assert_eq!(stray_round_numbers("repair up to round 6"), [6]);
     assert!(stray_round_numbers("stop after round 3; 4 reviews").is_empty());
+}
+
+#[test]
+fn a_fourth_round_instruction_is_refused_by_the_prose_guard() {
+    assert_eq!(
+        stray_round_numbers("Repeat step 7. Round 4: fix again."),
+        [4]
+    );
+    assert_eq!(stray_round_numbers("repair up to round 4"), [4]);
 }
 
 /// Numbers that follow "round"/"rounds"/"ROUND_CAP (at most"/"max_rounds: int =" in `body`.

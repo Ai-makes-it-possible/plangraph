@@ -101,7 +101,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     if matches!(mode, ResumeMode::Request(..)) && request["record"]["host"] != record["host"] {
         return Err("native request belongs to another host".into());
     }
-    let mut host = Host::from_request(&request, &record, path)?;
+    let mut host = Host::from_request(&request, &record, path.clone())?;
     if !host.cwd.is_dir() {
         return Err("native writer worktree is gone".into());
     }

@@ -146,9 +146,6 @@ impl Host {
             self.merge_other = Some(other.into());
         }
         self.configure_lab(&request["card"])?;
-        pg_spawnd::batch_writer_brief::refuse_new_round_cap(
-            request["prompt"].as_str().ok_or("prompt missing")?,
-        )?;
         self.brief = pg_spawnd::batch_writer_brief::render_in(
             request["prompt"].as_str().ok_or("prompt missing")?,
             // A fresh launch renders before its worktree exists: the host repository is the checkout.
@@ -218,6 +215,12 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
         return refuse_card(record, &record_path, reason);
     }
+    if let Err(reason) = pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+        request["prompt"].as_str().unwrap_or(""),
+    ) {
+        // A new start above the repair limit is refused before any disk or claim is taken.
+        return refuse_card(record, &record_path, reason);
+    }
     record["run_id"]
         .as_str()
         .filter(|id| valid_run_id(id))
@@ -273,6 +276,8 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
         return Err("saved writer request names another record".into());
     }
     crate::card_sandbox::refuse(&request["card"])?;
+    #[cfg(target_os = "linux")]
+    super::batch_steps::check_legacy(&prior)?;
     if let Some(reason) = native_writer::rounds::resume_stop(&prior) {
         if let Some(state) = record.ancestors().nth(3) {
             native_writer::rounds::stop_saved(state, record, &prior, reason)?;
@@ -281,8 +286,6 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
             "{reason}: native writer stopped by the batch ledger"
         ));
     }
-    #[cfg(target_os = "linux")]
-    super::batch_steps::check_legacy(&prior)?;
     let placement = cargo_admission(prior.get("cargo_build"), true, &prior)?;
     let mut resumed = crate::writer_control::take_resume(record)?;
     resumed.as_object().ok_or("invalid saved writer record")?;
