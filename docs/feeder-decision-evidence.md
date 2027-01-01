@@ -42,7 +42,9 @@ Host load expires after 120 seconds. The existing host-ready limit is 600 second
 from the original sweep, covering both the 60-second sweep interval and the
 60-second publication interval. Future timestamps are refused. The chooser
 requires a matching host-ready report with `ok: true` and preserves sweep
-failures in the refusal. Full hosts and hosts with unknown writer occupancy
+failures in the refusal. A missing or invalid sweep timestamp refuses that
+host and withholds its disk headroom. Other hosts remain eligible for
+evaluation. Full hosts and hosts with unknown writer occupancy
 have no open writer places. The refusal reports missing occupancy evidence,
 including the invalid record when the collector can identify it. Stale or
 unreachable load readings supply no load or rank.
