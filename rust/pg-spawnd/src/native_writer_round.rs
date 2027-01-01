@@ -83,6 +83,13 @@ pub(crate) fn review_rounds_used(record: &Value) -> u64 {
 
 /// A saved session cannot bypass its ledger stop, or its review budget, through an explicit resume.
 pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
+    // An accepted head waiting for its push is published, never repaired: the limit does not apply.
+    let accepted_push = record["push_pending"].as_str().is_some_and(|head| {
+        record["review"]["verdict"] == "ACCEPT" && record["review"]["head"] == head
+    });
+    if accepted_push {
+        return None;
+    }
     if !tracked(record) {
         return (review_rounds_used(record) >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS)
             .then_some("round_cap");
@@ -181,8 +188,8 @@ pub(crate) fn review_high_files(round: &Value) -> Value {
     round_progress::high_files(round["round_output"].as_str().unwrap_or_default())
 }
 
-/// Use the existing PR stall and PR-less return jobs for a native round stop.
-fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), String> {
+/// Use the existing PR stall and PR-less return jobs for a native round stop; a repeat changes nothing.
+pub(crate) fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), String> {
     let batch = record["batch_key"]
         .as_str()
         .ok_or("missing batch key for replan")?;

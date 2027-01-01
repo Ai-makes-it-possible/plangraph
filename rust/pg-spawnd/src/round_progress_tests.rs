@@ -365,14 +365,7 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
         .next()
         .unwrap()
         .to_string();
-    let settings = text("src/plangraph/settings.py");
-    let setting = settings
-        .lines()
-        .find(|l| l.contains("max_rounds: int"))
-        .unwrap()
-        .to_string();
     let reviews = pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS;
-    let allowed = [1, STALL_ROUNDS, MAX_ROUNDS, reviews, reviews + 1];
     let number = regex_lite_numbers;
     assert!(card.contains("../../batch-writer/SKILL.md#when-all-items-are-committed"));
     assert!(
@@ -383,12 +376,42 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
         step.contains(&format!("{reviews} reviews ({} fixes)", reviews - 1)),
         "the batch-writer skill states the runner ceiling separately"
     );
-    for (name, body) in [("batch-writer step 10", step), ("settings.py", setting)] {
-        for n in number(&body) {
-            assert!(allowed.contains(&n), "{name} names the round number {n}");
-        }
-    }
-    assert!(settings.contains(&format!("max_rounds: int = {reviews}")));
+    assert!(
+        stray_round_numbers(&step).is_empty(),
+        "batch-writer step 10 names the round numbers {:?}",
+        stray_round_numbers(&step)
+    );
+}
+
+/// The round numbers the places that quote the stop rule may name: the first review, the stall
+/// window, the repair limit and the review ceiling. No fifth round is ever instructed.
+fn permitted_round_numbers() -> [u64; 4] {
+    [
+        1,
+        STALL_ROUNDS,
+        MAX_ROUNDS,
+        pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS,
+    ]
+}
+
+/// Round numbers in `body` outside the permitted ones.
+fn stray_round_numbers(body: &str) -> Vec<u64> {
+    let allowed = permitted_round_numbers();
+    regex_lite_numbers(body)
+        .into_iter()
+        .filter(|n| !allowed.contains(n))
+        .collect()
+}
+
+#[test]
+fn an_extra_fifth_round_instruction_is_refused_by_the_prose_guard() {
+    let limit = pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS;
+    assert_eq!(
+        stray_round_numbers("Repeat step 7. Round 5: fix again."),
+        [limit + 1]
+    );
+    assert_eq!(stray_round_numbers("repair up to round 6"), [6]);
+    assert!(stray_round_numbers("stop after round 3; 4 reviews").is_empty());
 }
 
 /// Numbers that follow "round"/"rounds"/"ROUND_CAP (at most"/"max_rounds: int =" in `body`.
@@ -409,4 +432,51 @@ fn regex_lite_numbers(body: &str) -> Vec<u64> {
         }
     }
     found
+}
+
+#[test]
+fn narrow_med_exception_is_explicit_and_single_use() {
+    let _earlier_ceiling = crate::round_progress::legacy_ceiling::lift();
+    for count in [1, 2, 3] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut args = history(dir.path(), &[count, count, count], true);
+        assert!(reason(admit(dir.path(), &args)).starts_with("no_progress"));
+        args["card"]["narrow_fix"] = json!(true);
+        if count == 3 {
+            assert!(reason(admit(dir.path(), &args)).starts_with("round_exception_invalid"));
+            continue;
+        }
+        let admission = admit(dir.path(), &args).ok().unwrap();
+        let mut fields = admission.fields.clone();
+        let source = dir.path().join("next.json");
+        std::fs::write(
+            &source,
+            json!({"writer_run_id":"run-exception", "item_key":"p:I",
+            "pr":"https://forge/p/1", "verdict":"REQUEST_CHANGES", "findings":[
+                {"severity":"MED", "confirmed":true, "clear_fix":true, "text":"remaining"}]})
+            .to_string(),
+        )
+        .unwrap();
+        fields["role"] = json!("implement");
+        fields["item_key"] = json!("p:I");
+        crate::runs::create(
+            dir.path(),
+            "run-exception",
+            "fixture",
+            fields,
+            pg_worker_core::run::record::Status::Completed,
+        )
+        .ok()
+        .unwrap();
+        drop(admission);
+        assert!(reason(admit(dir.path(), &args)).starts_with("round_cap"));
+        assert!(dir
+            .path()
+            .join("runs/run-exception/round-verdict.json")
+            .is_file());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = history(dir.path(), &[2, 2, 2], false);
+    args["card"]["narrow_fix"] = json!(true);
+    assert!(reason(admit(dir.path(), &args)).starts_with("round_exception_invalid"));
 }

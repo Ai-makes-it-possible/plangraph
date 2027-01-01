@@ -34,6 +34,7 @@ pub(super) fn fresh_prompt_with(
     check: impl FnOnce(&Path, &[String], Option<&str>) -> io::Result<Option<String>>,
 ) -> io::Result<(String, Value)> {
     let text = super::paths::read_text(prompt)?;
+    crate::batch_writer_brief::refuse_new_round_cap(&text).map_err(io::Error::other)?;
     let cwd = cwd.canonicalize()?;
     let (brief, batch) =
         crate::batch_writer_brief::render_input(&text, &cwd).map_err(io::Error::other)?;

@@ -223,6 +223,61 @@ fn saved_decision(
     Runner::resume(inputs, limits, steps).ok()?.terminal()
 }
 
+/// A journal of an older worker can end at the fourth REQUEST_CHANGES without its replan: that
+/// worker stopped at a later round. Queue the replan before the claim is released; a repeat
+/// changes nothing, and a refusal keeps the claim for the next pass.
+fn queue_exhausted_replan(
+    state: &Path,
+    path: &Path,
+    journal: &Value,
+    owner: Option<&Value>,
+    admission: &Receipt<Admission>,
+) -> Result<(), String> {
+    use pg_spawnd::step_runner::Outcome;
+    if !matches!(
+        saved_decision(path, journal.clone(), admission),
+        Some(Outcome::FixRoundsExhausted { .. })
+    ) {
+        return Ok(());
+    }
+    queue_round_cap(state, owner, admission)
+}
+
+/// Queue the replan of the repair limit for the batch of `admission`.
+fn queue_round_cap(
+    state: &Path,
+    owner: Option<&Value>,
+    admission: &Receipt<Admission>,
+) -> Result<(), String> {
+    if let Some(record) = owner.filter(|record| crate::native_writer::rounds::tracked(record)) {
+        return crate::native_writer::rounds::queue(state, record, "round_cap");
+    }
+    let message = |error: crate::errors::ToolError| error.into_error_data().message.to_string();
+    let batch = owner
+        .and_then(|record| record["batch_key"].as_str())
+        .unwrap_or(&admission.common.batch_id);
+    let item = &admission
+        .common
+        .items
+        .first()
+        .ok_or("batch claim has no item")?
+        .key;
+    let findings =
+        crate::round_replan_ports::last_round_findings(state, batch, None).map_err(message)?;
+    let queued = match owner.and_then(|record| record["run_id"].as_str()) {
+        Some(run) => crate::round_replan::enqueue_native_return(
+            state,
+            batch,
+            item,
+            "round_cap",
+            &findings,
+            run,
+        ),
+        None => crate::round_replan::enqueue_return(state, batch, item, "round_cap", &findings),
+    };
+    queued.map(|_| ()).map_err(message)
+}
+
 /// Distinguish a saved terminal decision from the supervisor disappearing mid-step.
 fn writer_state(
     path: &Path,
@@ -418,6 +473,7 @@ pub(super) fn maintain(
             return Ok(());
         }
         if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
+            queue_exhausted_replan(state, path, &journal, owner.as_ref(), &admission)?;
             release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
                 eprintln!("batch claim alarm for {run}: {reason}");
@@ -561,6 +617,75 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fs;
+
+    fn claim_of(batch: &str) -> Receipt<Admission> {
+        Receipt {
+            common: chain_record::Common {
+                schema: 1,
+                batch_id: batch.into(),
+                writer_run_id: "run-fixture".into(),
+                repository: "demo/repo".into(),
+                time: chrono::Utc::now(),
+                attempt: 1,
+                items: vec![chain_record::Item {
+                    key: "demo:ONE".into(),
+                    revision: "r1".into(),
+                }],
+                state: "admitted".into(),
+                reason: None,
+            },
+            detail: Admission {
+                implicit_launch: None,
+                launch_claimed: Some(["demo:ONE".into()].into()),
+                run_bound: false,
+                claimant: "fixture".into(),
+                epochs: [("demo:ONE".into(), 7)].into(),
+                computer: "fixture".into(),
+                branch: "refs/heads/lane/fixture".into(),
+                base_commit: "1".repeat(40),
+                reserved_head: None,
+            },
+        }
+    }
+
+    fn replan_jobs(state: &Path) -> Vec<Value> {
+        std::fs::read_dir(state.join("replans"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .map(|path| serde_json::from_slice(&fs::read(path).unwrap()).unwrap())
+            .collect()
+    }
+
+    /// A journal of an older worker that ended at its fourth REQUEST_CHANGES gets the replan of
+    /// the repair limit queued, once, before its claim is released.
+    #[test]
+    fn an_exhausted_older_journal_queues_its_replan_once() {
+        let admission = claim_of("fixture");
+        for (owner, kind) in [
+            (
+                json!({"run_id":"run-fixture", "batch_key":"demo:BATCH", "round_item_key":"demo:ONE",
+                    "round_pr":"https://forge/p/1"}),
+                "pr",
+            ),
+            (
+                json!({"run_id":"run-fixture", "batch_key":"demo:BATCH"}),
+                "return",
+            ),
+            (json!({"run_id":"run-fixture"}), "return"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            for _ in 0..2 {
+                queue_round_cap(root.path(), Some(&owner), &admission).unwrap();
+            }
+            let jobs = replan_jobs(root.path());
+            assert_eq!(jobs.len(), 1, "{owner}");
+            assert_eq!(jobs[0]["reason"], "round_cap");
+            assert_eq!(jobs[0]["kind"] == "return", kind == "return");
+        }
+    }
 
     #[test]
     /// Run maintenance twice after a terminal disposition and count the actual Keeper requests.

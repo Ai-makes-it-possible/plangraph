@@ -39,6 +39,16 @@ fn refused(reason: &str) -> ToolError {
 pub(crate) use pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS as MAX_ROUNDS;
 pub(crate) const STALL_ROUNDS: u64 = 3;
 
+/// The repair ceiling of the admission. A test that covers the stall window or the narrow
+/// exception lifts it for its own thread to the earlier ceiling.
+fn ceiling() -> u64 {
+    #[cfg(test)]
+    if let Some(cap) = legacy_ceiling::lifted() {
+        return cap;
+    }
+    MAX_ROUNDS
+}
+
 /// Why the next writer round (`next`) must not start, given the confirmed HIGH+MED count of
 /// every round so far.
 pub(crate) fn stop_reason(counts: &[u64], next: u64, used_exception: bool) -> Option<&'static str> {
@@ -284,12 +294,6 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
     {
         return Err(refused("round_accepted"));
     }
-    if next > MAX_ROUNDS {
-        return Err(refused("round_cap"));
-    }
-    if used_exception {
-        return Err(refused("round_cap"));
-    }
     let mut level = history
         .last()
         .and_then(|r| r["round_escalation"].as_u64())
@@ -298,6 +302,15 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .iter()
         .position(|r| level != 0 && r["round_escalation"] == level)
         .unwrap_or(0);
+    // A stall job that still waits for its plan holds the batch before the ceiling can queue a
+    // second job for the same batch and PR.
+    let stall = match pr.as_str().filter(|_| batched) {
+        Some(pr) => crate::round_replan::stall_status(state, batch, pr, level + 1)?,
+        None => None,
+    };
+    if stall == Some(false) {
+        return Err(refused("round_replan_pending"));
+    }
     let churn = high_file_churn(summaries.iter().zip(&history).skip(since).map(
         |(summary, round)| {
             if without_review(round) {
@@ -315,14 +328,18 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
             json!(churn::located_files(highs))
         },
     ));
+    // The more specific reason wins when the ceiling is reached too: the planner reads it.
     if cause == REVIEW && churn {
         return Err(refused(HIGH_FILE_CHURN));
+    }
+    if next > ceiling() || used_exception {
+        return Err(refused("round_cap"));
     }
     let mut reason = stall_reason(&counts, since);
     let narrow = card["narrow_fix"] == true;
     if batched {
         if let Some(pr) = pr.as_str() {
-            match crate::round_replan::stall_status(state, batch, pr, level + 1)? {
+            match stall {
                 Some(false) => return Err(refused("round_replan_pending")),
                 Some(true) => {
                     level += 1;
@@ -419,4 +436,24 @@ pub(crate) fn record_refusal(
         pg_worker_core::run::record::Status::Refused,
     )
     .map(|r| r.to_value())
+}
+
+#[cfg(test)]
+pub(crate) mod legacy_ceiling {
+    use std::cell::Cell;
+    thread_local!(static LIFTED: Cell<Option<u64>> = const { Cell::new(None) });
+    /// Ceiling of the earlier rule (eight), back to normal when the guard drops.
+    pub(crate) struct Guard;
+    pub(crate) fn lift() -> Guard {
+        LIFTED.with(|cap| cap.set(Some(8)));
+        Guard
+    }
+    pub(super) fn lifted() -> Option<u64> {
+        LIFTED.with(Cell::get)
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            LIFTED.with(|cap| cap.set(None));
+        }
+    }
 }

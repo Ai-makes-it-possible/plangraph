@@ -120,10 +120,42 @@ fn load(path: &Path) -> Result<Value, ToolError> {
         .ok_or_else(|| parameter("replan_state_invalid: job file unreadable"))
 }
 
+/// Serialise the creation of jobs of one batch and PR against every other starter. `None`: another
+/// starter holds it right now and its job covers this batch and PR.
+fn creation_lock(
+    state: &Path,
+    batch: &str,
+    pr: &str,
+) -> Result<Option<pg_worker_core::lockfile::LockGuard>, ToolError> {
+    std::fs::create_dir_all(job_dir(state))
+        .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
+    let id = Sha256::digest(format!("{batch}\n{pr}\ncreate").as_bytes());
+    pg_worker_core::lockfile::try_lock(&state.join(format!("replan-create-{id:x}.lock")))
+        .map_err(|_| parameter("replan_state_unavailable: job creation lock"))
+}
+
+/// A saved stall job of the batch and PR that has no plan or no acknowledged report yet.
+fn stall_pending(state: &Path, batch: &str, pr: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(job_dir(state)) else {
+        return false;
+    };
+    entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|path| load(&path).ok())
+        .any(|job| {
+            job["kind"] == "stall"
+                && job["batch_key"] == batch
+                && job["pr"] == pr
+                && !(job["report"] == "sent" && job["plan"].is_object())
+        })
+}
+
 /// Queue the terminal replan of `pr` of batch `batch` after a refusal with `reason`; `item` keeps
 /// the Keeper item used for the plan text. The job is keyed by the batch ledger, so members of one
-/// batch share a single terminal job per PR. Returns true when this call created the job; a
-/// repeated trigger finds the file and changes nothing.
+/// batch share a single terminal job per PR, whatever the reason. Returns true when this call created
+/// the job; a repeated trigger, a concurrent starter, a job in work and a stall job of the same
+/// batch and PR that still waits for its plan each leave the existing job alone.
 pub(crate) fn enqueue(
     state: &Path,
     batch: &str,
@@ -134,10 +166,11 @@ pub(crate) fn enqueue(
     if !TRIGGERS.contains(&reason) || pr.trim().is_empty() {
         return Ok(false);
     }
-    std::fs::create_dir_all(job_dir(state))
-        .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
+    let Some(_creating) = creation_lock(state, batch, pr)? else {
+        return Ok(false);
+    };
     let path = job_path(state, batch, pr);
-    if path.exists() {
+    if path.exists() || stall_pending(state, batch, pr) {
         return Ok(false);
     }
     let job = json!({"item":item, "batch_key":batch, "pr":pr, "reason":reason, "plan":null,
@@ -170,7 +203,8 @@ pub(crate) fn stall_status(
     }
 }
 
-/// Queue a reported replan for the next admission of the same batch and PR.
+/// Queue a reported replan for the next admission of the same batch and PR. An existing job of
+/// the same level, or a terminal job of the batch and PR, is never overwritten or doubled.
 pub(crate) fn enqueue_stall(
     state: &Path,
     batch: &str,
@@ -179,9 +213,13 @@ pub(crate) fn enqueue_stall(
     level: u64,
     reason: &str,
 ) -> Result<(), ToolError> {
+    let Some(_creating) = creation_lock(state, batch, pr)? else {
+        return Ok(());
+    };
     let path = stall_path(state, batch, pr, level);
-    std::fs::create_dir_all(job_dir(state))
-        .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
+    if path.exists() || job_path(state, batch, pr).exists() {
+        return Ok(());
+    }
     save(
         &path,
         &json!({"item":item,"batch_key":batch,"pr":pr,"level":level,

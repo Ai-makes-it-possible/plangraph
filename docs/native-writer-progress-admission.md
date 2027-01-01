@@ -89,7 +89,9 @@ The coordinating session applies the [batch writer repair limit](../skills/batch
 strictly below the earlier best to reset the miss streak. Round 1 counts as
 a miss. Three consecutive misses trigger `no_progress`. From round 3 at the
 initial level, a count above half the round-1 count triggers `slow_progress`.
-The fourth repair round always refuses with `round_cap` and queues one replan; the batch brief (`ROUND_CAP`), the feeder start and the batch-step runner use the same constant, and a resume or a narrow fix never resets the count. A record saved under the earlier limit of eight that stands above three rounds stops at its next repair request the same way. At a stall, `card.narrow_fix: true`
+The fourth repair round always refuses with `round_cap` and queues one replan; the batch brief (`ROUND_CAP`), the feeder start and the batch-step runner use the same constant, and a resume or a narrow fix never resets the count. A record saved under the earlier limit of eight that stands above three rounds stops at its next repair request the same way. The stall reasons and the narrow fix
+below apply only to a ledger saved under the earlier limit of eight, because three rounds cannot stall before the fourth
+is refused. There, at a stall, `card.narrow_fix: true`
 permits a single final fix within the cap when the latest verdict has 1–2
 confirmed MED findings, all marked `clear_fix: true`, and zero confirmed HIGH
 findings.
@@ -97,7 +99,7 @@ findings.
 Reviews use the primary `file:line` citation of each HIGH finding to detect
 churn. A pair of adjacent reviews churns when they cite a shared file. Two
 consecutive churn pairs stop the lane with `high_file_churn`, which names the stop even when
-`no_progress` also applies. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
+`no_progress` or `round_cap` also applies, so the planner keeps the evidence of the repeated files. One batch and PR never holds more than one replan job: a pending stall job holds the batch, and the job of the limit is created under a lock that every starter and the worker share. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
 lane the terminal replan receives the three review rounds and defines the
 slices before closing the original PR. An unpublished lane uses the existing
 claim return and reports its findings to routing.

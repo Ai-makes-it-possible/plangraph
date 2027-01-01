@@ -83,3 +83,28 @@ fn a_resume_never_resets_the_repair_count() {
         "native_fix_rounds":[{"writer_round": MAX_REPAIR_ROUNDS}]});
     assert_eq!(rounds::resume_stop(&tracked), None);
 }
+
+#[test]
+fn an_accepted_head_waiting_for_its_push_resumes_after_the_review_limit() {
+    use pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS;
+    let head = "a".repeat(40);
+    // A run that spent every review and was accepted on the last one still publishes.
+    let mut untracked = json!({"review_rounds": MAX_REVIEW_ROUNDS, "push_pending": head,
+        "review": {"verdict": "ACCEPT", "head": head}});
+    assert_eq!(rounds::resume_stop(&untracked), None);
+    let mut tracked = json!({"batch_key":"p:B", "round_item_key":"p:I", "push_pending": head,
+        "review": {"verdict": "ACCEPT", "head": head},
+        "native_fix_rounds":[{"writer_round": MAX_REVIEW_ROUNDS}]});
+    assert_eq!(rounds::resume_stop(&tracked), None);
+    // For another head, without the acceptance or without the pending push it is a repair.
+    for record in [&mut untracked, &mut tracked] {
+        let mut other = record.clone();
+        other["review"]["head"] = json!("b".repeat(40));
+        assert_eq!(rounds::resume_stop(&other), Some("round_cap"));
+        let mut rejected = record.clone();
+        rejected["review"]["verdict"] = json!("REQUEST_CHANGES");
+        assert_eq!(rounds::resume_stop(&rejected), Some("round_cap"));
+        record.as_object_mut().unwrap().remove("push_pending");
+        assert_eq!(rounds::resume_stop(record), Some("round_cap"));
+    }
+}
