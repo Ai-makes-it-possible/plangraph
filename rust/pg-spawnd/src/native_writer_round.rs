@@ -305,13 +305,20 @@ pub(crate) fn observe(
         });
     driver.save(record)?;
     if let Some(reason) = stop {
-        if let Some(state) = driver.round_state() {
-            if final_stop(record, &Proof::Live(reason)).is_ok() {
-                record["replan"] = json!(handoff(state, record, reason)?);
+        // The stop is saved before the handoff is tried; a handoff that fails stays pending and the
+        // next resume or claim pass retries it.
+        record["round_stop"] = json!(reason);
+        let live = final_stop(record, &Proof::Live(reason)).is_ok();
+        if live {
+            record["replan"] = json!("pending");
+        }
+        driver.save(record)?;
+        if let (true, Some(state)) = (live, driver.round_state()) {
+            if let Ok(done) = handoff(state, record, reason) {
+                record["replan"] = json!(done);
+                driver.save(record)?;
             }
         }
-        record["round_stop"] = json!(reason);
-        driver.save(record)?;
     }
     Ok(stop)
 }

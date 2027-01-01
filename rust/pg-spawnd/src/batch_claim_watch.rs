@@ -241,9 +241,12 @@ fn queue_exhausted_replan(
     let Some(record) = owner.filter(|record| crate::native_writer::rounds::limited(record)) else {
         return Ok(());
     };
-    let Ok(verified) = pg_spawnd::batch_steps_cli::verified_journal(path.parent().unwrap_or(path))
-    else {
-        return Ok(());
+    let verified = match pg_spawnd::batch_steps_cli::verified_journal(path.parent().unwrap_or(path))
+    {
+        Ok(verified) => verified,
+        // The replay command settles a step that was in flight; the claim stays until it has.
+        Err(reason) if reason.contains("in flight") => return Err(reason),
+        Err(_) => return Ok(()),
     };
     if !matches!(
         saved_decision(path, verified, admission),
@@ -284,7 +287,11 @@ fn queue_round_cap(
         return Ok(());
     };
     if crate::native_writer::rounds::tracked(stopped) {
-        return crate::native_writer::rounds::stop_claimed(state, stopped, proof).map(|_| ());
+        // A handoff still pending keeps the claim: the next pass retries it.
+        return match crate::native_writer::rounds::stop_claimed(state, stopped, proof)? {
+            Some("pending") => Err("replan handoff pending; claim kept".into()),
+            _ => Ok(()),
+        };
     }
     let message = |error: crate::errors::ToolError| error.into_error_data().message.to_string();
     // The ledger the run's own record belongs to, as the return job finds its original by it.
