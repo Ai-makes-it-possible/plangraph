@@ -217,9 +217,11 @@ fn saved_decision(
         brief: path.with_file_name("batch-brief.md").to_str()?.into(),
     };
     let steps = serde_json::from_value(journal).ok()?;
-    let limits =
-        pg_spawnd::batch_steps_cli::review_limits(pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS)
-            .ok()?;
+    // The run replays under the limit its start record carries.
+    let limits = pg_spawnd::batch_steps_cli::review_limits(
+        pg_worker_core::fix_rounds::review_limit(request["record"]["round_limit"].as_u64()),
+    )
+    .ok()?;
     Runner::resume(inputs, limits, steps).ok()?.terminal()
 }
 
@@ -229,15 +231,28 @@ fn saved_decision(
 fn queue_exhausted_replan(
     state: &Path,
     path: &Path,
-    journal: &Value,
     owner: Option<&Value>,
     admission: &Receipt<Admission>,
 ) -> Result<(), String> {
+    use crate::native_writer::rounds::{Checkpoint, Proof};
     use pg_spawnd::step_runner::Outcome;
+    // Only a bound, settled step list of a run held to the limit can finish the run; a list the
+    // command replay would refuse changes nothing.
+    let Some(record) = owner.filter(|record| crate::native_writer::rounds::limited(record)) else {
+        return Ok(());
+    };
+    let Ok(verified) = pg_spawnd::batch_steps_cli::verified_journal(path.parent().unwrap_or(path))
+    else {
+        return Ok(());
+    };
     if !matches!(
-        saved_decision(path, journal.clone(), admission),
+        saved_decision(path, verified, admission),
         Some(Outcome::FixRoundsExhausted { .. })
     ) {
+        return Ok(());
+    }
+    let proof = Proof::Checkpoint(Checkpoint::exhausted());
+    if crate::native_writer::rounds::final_stop(record, &proof).is_err() {
         return Ok(());
     }
     if let Some(running) = owner.filter(|record| record["status"] == "running") {
@@ -253,7 +268,7 @@ fn queue_exhausted_replan(
         pg_worker_core::run::lifecycle::publish(state, path, &stopped)
             .map_err(|error| error.to_string())?;
     }
-    queue_round_cap(state, owner, admission)
+    queue_round_cap(state, owner, admission, &proof)
 }
 
 /// Queue the replan of the repair limit for the batch of `admission`.
@@ -261,9 +276,15 @@ fn queue_round_cap(
     state: &Path,
     owner: Option<&Value>,
     admission: &Receipt<Admission>,
+    proof: &crate::native_writer::rounds::Proof,
 ) -> Result<(), String> {
-    if let Some(record) = owner.filter(|record| crate::native_writer::rounds::tracked(record)) {
-        return crate::native_writer::rounds::queue(state, record, "round_cap");
+    let Some(stopped) =
+        owner.filter(|record| crate::native_writer::rounds::final_stop(record, proof).is_ok())
+    else {
+        return Ok(());
+    };
+    if crate::native_writer::rounds::tracked(stopped) {
+        return crate::native_writer::rounds::stop_claimed(state, stopped, proof).map(|_| ());
     }
     let message = |error: crate::errors::ToolError| error.into_error_data().message.to_string();
     // The ledger the run's own record belongs to, as the return job finds its original by it.
@@ -487,7 +508,7 @@ pub(super) fn maintain(
             return Ok(());
         }
         if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
-            queue_exhausted_replan(state, path, &journal, owner.as_ref(), &admission)?;
+            queue_exhausted_replan(state, path, owner.as_ref(), &admission)?;
             release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
                 eprintln!("batch claim alarm for {run}: {reason}");
@@ -681,18 +702,21 @@ mod tests {
         for (owner, kind) in [
             (
                 json!({"run_id":"run-fixture", "batch_key":"demo:BATCH", "round_item_key":"demo:ONE",
-                    "round_pr":"https://forge/p/1"}),
+                    "round_pr":"https://forge/p/1", "round_limit":3}),
                 "pr",
             ),
             (
-                json!({"run_id":"run-fixture", "batch_key":"demo:BATCH"}),
+                json!({"run_id":"run-fixture", "batch_key":"demo:BATCH", "round_limit":3}),
                 "return",
             ),
-            (json!({"run_id":"run-fixture"}), "return"),
+            (json!({"run_id":"run-fixture", "round_limit":3}), "return"),
         ] {
             let root = tempfile::tempdir().unwrap();
             for _ in 0..2 {
-                queue_round_cap(root.path(), Some(&owner), &admission).unwrap();
+                let proof = crate::native_writer::rounds::Proof::Checkpoint(
+                    crate::native_writer::rounds::Checkpoint::exhausted(),
+                );
+                queue_round_cap(root.path(), Some(&owner), &admission, &proof).unwrap();
             }
             let jobs = replan_jobs(root.path());
             assert_eq!(jobs.len(), 1, "{owner}");

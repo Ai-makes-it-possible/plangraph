@@ -98,7 +98,7 @@ fn native_resume_cap_and_final_gates_fail_closed() {
         ],
         ..fake()
     };
-    let record = run(&mut driver, json!({}), "brief");
+    let record = run(&mut driver, json!({"round_limit":3}), "brief");
     assert_eq!(record["exit_code"], 3);
     assert_eq!(record["round_stop"], "round_cap");
     assert_eq!(record["review_rounds"], 4);
@@ -109,7 +109,7 @@ fn native_resume_cap_and_final_gates_fail_closed() {
         gates: false,
         ..fake()
     };
-    let record = run(&mut driver, json!({}), "brief");
+    let record = run(&mut driver, json!({"round_limit":3}), "brief");
     assert_eq!(record["exit_code"], 7);
     assert!(record["reviews"][0]["head_acceptance"].is_null());
     assert!(driver.pushed.is_empty());
@@ -420,7 +420,7 @@ fn native_third_failure_is_blocked_and_review_rejection_is_terminal() {
         verdicts: vec![("REQUEST_CHANGES", 2); 3],
         ..fake()
     };
-    let record = run(&mut driver, json!({}), "brief");
+    let record = run(&mut driver, json!({"round_limit":3}), "brief");
     assert_eq!(record["exit_code"], 3);
     assert_eq!(record["round_stop"], "no_progress");
     assert_eq!(record["review"]["verdict"], "REQUEST_CHANGES");
@@ -731,12 +731,15 @@ mod crash_fixture;
 use crash_fixture::CrashOnSecond;
 #[test]
 fn round_stop_is_the_round_progress_rule_capped_at_max_rounds() {
-    assert_eq!(round_stop(&[3]), None);
-    assert_eq!(round_stop(&[3, 2, 1]), None);
-    assert_eq!(round_stop(&[3, 3, 3]), Some("no_progress"));
-    assert_eq!(round_stop(&[5, 3, 2, 1]), Some("round_cap"));
-    assert_eq!(round_stop(&[16, 8, 7, 6]), Some("round_cap"));
-    assert_eq!(round_stop(&[16, 8, 7, 6, 5, 4, 3, 2]), Some("round_cap"));
+    assert_eq!(round_stop(&[3], Some(3)), None);
+    assert_eq!(round_stop(&[3, 2, 1], Some(3)), None);
+    assert_eq!(round_stop(&[3, 3, 3], Some(3)), Some("no_progress"));
+    assert_eq!(round_stop(&[5, 3, 2, 1], Some(3)), Some("round_cap"));
+    assert_eq!(round_stop(&[16, 8, 7, 6], Some(3)), Some("round_cap"));
+    assert_eq!(
+        round_stop(&[16, 8, 7, 6, 5, 4, 3, 2], Some(3)),
+        Some("round_cap")
+    );
     assert_eq!(
         high_med("HIGH a.rs:1 x\n- MED b.rs:2 y\nLOW c\nVERDICT: REQUEST_CHANGES\n"),
         2

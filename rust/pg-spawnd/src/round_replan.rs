@@ -191,6 +191,11 @@ pub(crate) fn enqueue(
     Ok(true)
 }
 
+/// Whether the terminal job of the batch and PR is saved.
+pub(crate) fn terminal_exists(state: &Path, batch: &str, pr: &str) -> bool {
+    job_path(state, batch, pr).exists()
+}
+
 fn stall_path(state: &Path, batch: &str, pr: &str, level: u64) -> PathBuf {
     job_path(state, batch, &format!("{pr}\nstall\n{level}"))
 }

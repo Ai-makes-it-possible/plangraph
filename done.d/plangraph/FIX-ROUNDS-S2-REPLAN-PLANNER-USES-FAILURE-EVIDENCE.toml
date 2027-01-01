@@ -39,3 +39,23 @@ proof = "rust/pg-spawnd/src/runs_progress_tests.rs::the_round_cap_queues_one_rep
 text = "the stop helper of a saved tracked run saves the stop and queues one replan"
 state = "proved"
 proof = "rust/pg-spawnd/src/native_writer_stop_tests.rs::a_saved_tracked_run_at_the_limit_keeps_its_stop_and_queues_one_replan"
+
+[[point]]
+text = "a run without the limit field in its start record is decided as the earlier rule did, in every command"
+state = "proved"
+proof = "rust/pg-spawnd/src/native_writer_stop_tests.rs::a_run_without_the_limit_field_is_decided_as_the_earlier_rule_did"
+
+[[point]]
+text = "a handoff behind a waiting stall job stays pending and is queued once its own job exists"
+state = "proved"
+proof = "rust/pg-spawnd/src/native_writer_stop_tests.rs::a_handoff_behind_a_pending_stall_job_stays_pending_until_its_own_job_exists"
+
+[[point]]
+text = "the claim watch acts only on a step list its binding names"
+state = "proved"
+proof = "rust/pg-spawnd/src/native_writer_stop_tests.rs::a_step_list_the_binding_does_not_name_is_not_a_checkpoint"
+
+[[point]]
+text = "the prose guard exempts only the one required review-ceiling sentence"
+state = "proved"
+proof = "rust/pg-spawnd/src/round_progress_tests.rs::a_fourth_round_instruction_is_refused_by_the_prose_guard"

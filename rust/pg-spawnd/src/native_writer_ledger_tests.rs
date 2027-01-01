@@ -13,7 +13,7 @@ fn save_record(state: &std::path::Path, record: &Value) {
 fn initial(state: &std::path::Path, id: &str) -> Value {
     let mut record = json!({
         "run_id": id, "run_kind": "native-codex", "role": "implement",
-        "status": "running", "item_key": "p:I", "host": "fixture"
+        "status": "running", "item_key": "p:I", "host": "fixture", "round_limit": 3
     });
     let args = json!({"role":"implement","card":{
         "item_key":"p:I","batch_key":"p:B","pr":PR

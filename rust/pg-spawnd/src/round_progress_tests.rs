@@ -424,26 +424,21 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
 }
 
 /// The round numbers the places that quote the stop rule may name: the first review, the stall
-/// window and the repair limit. The review ceiling is only allowed as a review count ("4 reviews").
+/// window and the repair limit. The review ceiling is stated by one sentence only.
 fn permitted_round_numbers() -> [u64; 3] {
     [1, STALL_ROUNDS, MAX_ROUNDS]
 }
 
-/// Round numbers in `body` outside the permitted ones, after the review count is set aside.
+/// The one sentence of the batch-writer skill that states the review ceiling, compared as a whole.
+const REVIEW_CEILING_SENTENCE: &str = "The `batch-steps` loop and the native driver can reach 4 reviews (3 fixes), and admission can refuse sooner.";
+
+/// Round numbers in `body` outside the permitted ones, after the one required sentence about
+/// the review ceiling is set aside; nothing else is exempt.
 fn stray_round_numbers(body: &str) -> Vec<u64> {
     let allowed = permitted_round_numbers();
-    let count = format!("{} reviews", pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS);
-    let mut kept = String::new();
-    let mut rest = body;
-    while let Some(at) = rest.find(&count) {
-        // "4 reviews" is the review count; the 4 of "14 reviews" is not.
-        let joined = rest[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
-        kept.push_str(&rest[..at]);
-        kept.push_str(if joined { &count } else { "reviews" });
-        rest = &rest[at + count.len()..];
-    }
-    kept.push_str(rest);
-    regex_lite_numbers(&kept)
+    // Line breaks inside the sentence do not change it.
+    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    regex_lite_numbers(&flat.replacen(REVIEW_CEILING_SENTENCE, "", 1))
         .into_iter()
         .filter(|n| !allowed.contains(n))
         .collect()
@@ -456,8 +451,9 @@ fn an_extra_fifth_round_instruction_is_refused_by_the_prose_guard() {
         [5]
     );
     assert_eq!(stray_round_numbers("repair up to round 6"), [6]);
-    assert!(stray_round_numbers("stop after round 3; 4 reviews").is_empty());
+    assert!(stray_round_numbers("stop after round 3").is_empty());
     assert_eq!(stray_round_numbers("Round 14 reviews the next patch"), [14]);
+    assert!(stray_round_numbers(REVIEW_CEILING_SENTENCE).is_empty());
 }
 
 #[test]
@@ -467,6 +463,16 @@ fn a_fourth_round_instruction_is_refused_by_the_prose_guard() {
         [4]
     );
     assert_eq!(stray_round_numbers("repair up to round 4"), [4]);
+    assert_eq!(
+        stray_round_numbers("Round 4 reviews the patch, then fixes it again."),
+        [4]
+    );
+    assert_eq!(
+        stray_round_numbers(&format!(
+            "{REVIEW_CEILING_SENTENCE} Round 4 reviews the patch."
+        )),
+        [4]
+    );
 }
 
 /// Numbers that follow "round"/"rounds"/"ROUND_CAP (at most"/"max_rounds: int =" in `body`.

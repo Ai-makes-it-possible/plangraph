@@ -25,9 +25,16 @@ pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String
 /// Dispatch a batch while preserving the outcome for its registered supervisor.
 fn dispatch(argv: &[String], out: &mut dyn Write) -> Result<i32, batch_steps_cli::Refusal> {
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
+    // A run saved before the limit replays under the limit it started with.
+    let round_limit = argv
+        .iter()
+        .position(|arg| arg == "--request")
+        .and_then(|at| argv.get(at + 1))
+        .and_then(|path| commands::read_record(Path::new(path)).ok())
+        .and_then(|request| request["record"]["round_limit"].as_u64());
     batch_steps_cli::dispatch_native(
         argv,
-        pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS,
+        pg_worker_core::fix_rounds::review_limit(round_limit),
         admit,
         out,
         &mut || chrono::Utc::now().timestamp_millis(),

@@ -176,9 +176,11 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]
     if request["state_root"].is_string() && super::launch_claim::registered(&request["card"]) {
-        pg_spawnd::batch_writer_brief::refuse_new_round_cap(
-            request["prompt"].as_str().unwrap_or(""),
-        )?;
+        if native_writer::rounds::limited(&request["record"]) {
+            pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+                request["prompt"].as_str().unwrap_or(""),
+            )?;
+        }
         return match super::batch_steps::start_registered(&request, Path::new(request_path)) {
             Err(reason) if crate::native_writer_cpu::reason(&reason).is_some() => {
                 eprintln!("{reason}");
@@ -218,9 +220,15 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
         return refuse_card(record, &record_path, reason);
     }
-    if let Err(reason) = pg_spawnd::batch_writer_brief::refuse_new_round_cap(
-        request["prompt"].as_str().unwrap_or(""),
-    ) {
+    // A request saved before the limit keeps the limit it was saved with.
+    if let Err(reason) = native_writer::rounds::limited(&record)
+        .then(|| {
+            pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+                request["prompt"].as_str().unwrap_or(""),
+            )
+        })
+        .unwrap_or(Ok(()))
+    {
         // A new start above the repair limit is refused before any disk or claim is taken.
         return refuse_card(record, &record_path, reason);
     }
@@ -282,8 +290,12 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     super::batch_steps::check_legacy(&prior)?;
     if let Some(reason) = native_writer::rounds::resume_stop(&prior) {
-        if let Some(state) = record.ancestors().nth(3) {
-            native_writer::rounds::stop_saved(state, record, &prior, reason)?;
+        if let (Some(state), Ok(receipt)) = (
+            record.ancestors().nth(3),
+            crate::writer_control::stop_receipt(record),
+        ) {
+            let proof = native_writer::rounds::Proof::Receipt(receipt);
+            native_writer::rounds::stop_saved(state, record, &prior, &proof)?;
         }
         return Err(format!(
             "{reason}: native writer stopped by the batch ledger"

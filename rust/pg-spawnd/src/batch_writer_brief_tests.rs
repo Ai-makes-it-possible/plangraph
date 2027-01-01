@@ -130,9 +130,9 @@ fn the_feeder_brief_lists_the_gate_paths_of_the_real_checkout_not_its_display_wo
     );
 }
 
-/// A brief saved under the earlier limit of eight still resumes; its writer reads the one limit.
+/// A brief saved under the earlier limit of eight still resumes and is read as it was saved.
 #[test]
-fn a_saved_brief_with_the_earlier_round_cap_still_renders_with_the_current_limit() {
+fn a_saved_brief_with_the_earlier_round_cap_renders_as_it_was_saved() {
     let limit = pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS;
     for saved in [limit + 1, SAVED_ROUND_CAP_MAX] {
         let mut input = fixture();
@@ -140,11 +140,7 @@ fn a_saved_brief_with_the_earlier_round_cap_still_renders_with_the_current_limit
         let text = format!("{PREFIX}{input}");
         let rendered = render(&text).unwrap();
         assert!(
-            rendered.contains(&format!("ROUND_CAP: {limit}\n")),
-            "{saved}"
-        );
-        assert!(
-            !rendered.contains(&format!("ROUND_CAP: {saved}\n")),
+            rendered.contains(&format!("ROUND_CAP: {saved}\n")),
             "{saved}"
         );
     }

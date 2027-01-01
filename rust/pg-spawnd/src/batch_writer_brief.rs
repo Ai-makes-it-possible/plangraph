@@ -36,8 +36,7 @@ fn render_run(run: RunValues, brief: &mut String, checkout: &Path) -> Result<(),
     {
         return Err("invalid batch writer Run values".into());
     }
-    // A saved brief still resumes; the writer is told the one limit, enforced at each repair.
-    let round_cap = u64::from(run.round_cap).min(pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS);
+    let round_cap = u64::from(run.round_cap);
     brief.push_str("# Run values\n");
     let run_start = brief.len();
     for (label, value) in fields {
@@ -196,8 +195,7 @@ pub fn typed_keys(text: &str) -> Option<Result<Vec<String>, String>> {
 }
 
 /// A new start carries the current repair limit: a brief that names more is refused with
-/// `round_cap`. Only a brief saved before the limit may still name an earlier one and is
-/// rendered with the current limit (`render`).
+/// `round_cap`. A request saved before the limit keeps the cap its brief names.
 pub fn refuse_new_round_cap(text: &str) -> Result<(), String> {
     let Some(parsed) = parse(text) else {
         return Ok(());

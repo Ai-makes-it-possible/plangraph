@@ -58,6 +58,80 @@ pub(crate) fn tracked(record: &Value) -> bool {
     record["batch_key"].is_string() && record["round_item_key"].is_string()
 }
 
+/// Whether the saved start record carries the repair limit this version writes. A run without
+/// it follows the earlier rule in every command.
+pub(crate) fn limited(record: &Value) -> bool {
+    record["round_limit"].is_u64()
+}
+
+/// A run held to the repair limit and followed in the batch ledger.
+pub(crate) fn capped(record: &Value) -> bool {
+    limited(record) && tracked(record)
+}
+
+/// Repair limit of the run, from its start record.
+pub(crate) fn repair_limit(record: &Value) -> u64 {
+    pg_worker_core::fix_rounds::repair_limit(record["round_limit"].as_u64())
+}
+
+/// Reviews the run may hold, from its start record.
+pub(crate) fn review_limit(record: &Value) -> u64 {
+    pg_worker_core::fix_rounds::review_limit(record["round_limit"].as_u64())
+}
+
+/// Proof that the stop receipt of a resume matches the run: issued only by the receipt check.
+pub(crate) struct Receipt(());
+
+impl Receipt {
+    pub(crate) fn verified() -> Self {
+        Self(())
+    }
+}
+
+/// Proof that the saved batch step list is the one its binding names, with no step in flight and
+/// its last decision the exhausted review budget: issued only by the checkpoint check.
+pub(crate) struct Checkpoint(());
+
+impl Checkpoint {
+    pub(crate) fn exhausted() -> Self {
+        Self(())
+    }
+}
+
+/// What a caller verified before asking whether the run is finally stopped.
+pub(crate) enum Proof<'a> {
+    /// The live ledger of the run itself decided the stop rule named.
+    Live(&'a str),
+    /// A resume command whose landing-stop receipt matches the run.
+    Receipt(Receipt),
+    /// The claim watch read an exhausted, bound step list of the run.
+    Checkpoint(Checkpoint),
+}
+
+/// The one decision that a run is finally stopped. The claim watch, the resume commands and the
+/// stall path call only this; nothing else queues a terminal replan, closes a pull request or
+/// releases claims. Returns the stop reason, or why the run is not finally stopped.
+pub(crate) fn final_stop(record: &Value, proof: &Proof) -> Result<String, &'static str> {
+    if !limited(record) {
+        // A run from before the limit follows the earlier rule: only its live ledger stops it.
+        return match proof {
+            Proof::Live(reason) => Ok((*reason).to_owned()),
+            _ => Err("run started before the repair limit"),
+        };
+    }
+    if record["status"] == "completed" {
+        return Err("run completed and pushed");
+    }
+    match proof {
+        Proof::Live(reason) => Ok((*reason).to_owned()),
+        Proof::Checkpoint(_) => Ok("round_cap".to_owned()),
+        Proof::Receipt(_) if !tracked(record) => Err("run has no batch ledger"),
+        Proof::Receipt(_) => resume_stop(record)
+            .map(str::to_owned)
+            .ok_or("below the repair limit"),
+    }
+}
+
 /// Last allocated batch round, including fixes made in this session.
 fn last_number(record: &Value) -> u64 {
     record["native_fix_rounds"]
@@ -70,11 +144,14 @@ fn last_number(record: &Value) -> u64 {
 
 /// Check the batch ceiling before starting another turn.
 pub(super) fn at_cap(record: &Value) -> bool {
-    last_number(record) >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS
+    last_number(record) >= review_limit(record)
 }
 
 /// Reviews a run without a batch ledger has held, across its resumes.
 pub(crate) fn review_rounds_used(record: &Value) -> u64 {
+    if !limited(record) {
+        return record["review_rounds"].as_u64().unwrap_or(0);
+    }
     let counted = record["review_rounds_carried"]
         .as_u64()
         .unwrap_or(0)
@@ -86,6 +163,15 @@ pub(crate) fn review_rounds_used(record: &Value) -> u64 {
 
 /// A saved session cannot bypass its ledger stop, or its review budget, through an explicit resume.
 pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
+    if !limited(record) {
+        return tracked(record)
+            .then(|| {
+                record["round_stop"]
+                    .as_str()
+                    .or_else(|| at_cap(record).then_some("round_cap"))
+            })
+            .flatten();
+    }
     // A head waiting for its push that the push retry accepts (the accepted head or its bounded
     // check-fix descendant) is published, never repaired: the limit does not apply.
     let accepted_push = record["push_pending"]
@@ -95,34 +181,53 @@ pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
         return None;
     }
     if !tracked(record) {
-        return (review_rounds_used(record) >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS)
-            .then_some("round_cap");
+        return (review_rounds_used(record) >= review_limit(record)).then_some("round_cap");
     }
     record["round_stop"]
         .as_str()
         .or_else(|| at_cap(record).then_some("round_cap"))
 }
 
-/// A saved run that meets its limit on an explicit resume keeps the stop: the shared replan is
-/// queued once and the record is saved with the stop before the refusal is returned.
+/// A saved run that meets its limit on a resume keeps the stop: the handoff to planning is
+/// saved `pending` and becomes `queued` only when a job of the same content exists; every later
+/// resume tries again while it is pending. Nothing is changed unless `final_stop` says so.
 pub(crate) fn stop_saved(
     state: &Path,
     record_path: &Path,
     record: &Value,
-    reason: &str,
+    proof: &Proof,
 ) -> Result<(), String> {
-    // A run that completed was accepted and its head pushed: a resume is refused with no handoff.
-    if !tracked(record) || record["status"] == "completed" {
+    let Ok(reason) = final_stop(record, proof) else {
         return Ok(());
-    }
+    };
     let mut stopped = record.clone();
     if stopped["replan"] != "queued" {
-        queue(state, &stopped, reason)?;
-        stopped["replan"] = json!("queued");
+        stopped["replan"] = json!(handoff(state, &stopped, &reason)?);
     }
     stopped["round_stop"] = json!(reason);
     pg_worker_core::run::lifecycle::publish(state, record_path, &stopped)
         .map_err(|error| error.to_string())
+}
+
+/// The handoff state a queue attempt leaves in the record.
+fn handoff(state: &Path, record: &Value, reason: &str) -> Result<&'static str, String> {
+    Ok(if queue(state, record, reason)? {
+        "queued"
+    } else {
+        "pending"
+    })
+}
+
+/// Queue the terminal replan of a tracked run the claim watch found stopped at its last review.
+pub(crate) fn stop_claimed(
+    state: &Path,
+    record: &Value,
+    proof: &Proof,
+) -> Result<Option<&'static str>, String> {
+    let Ok(reason) = final_stop(record, proof) else {
+        return Ok(None);
+    };
+    handoff(state, record, &reason).map(Some)
 }
 
 /// Cause of a round that a refused push opened.
@@ -181,21 +286,29 @@ pub(crate) fn observe(
                 .flatten()
                 .map(review_high_files),
         );
+    // The earlier rule counted the round about to start against a ceiling of its own.
+    let (next, ceiling) = if limited(record) {
+        (last_number(record), repair_limit(record))
+    } else {
+        (last_number(record).saturating_add(1), repair_limit(record))
+    };
     let stop = churn
         .then_some(round_progress::HIGH_FILE_CHURN)
         .or_else(|| {
-            round_progress::stop_reason_since(
+            round_progress::stop_reason_within(
                 &counts,
-                last_number(record),
+                next,
                 record["narrow_fix"] == true,
                 record["round_progress_since"].as_u64().unwrap_or(0) as usize,
+                ceiling,
             )
         });
     driver.save(record)?;
     if let Some(reason) = stop {
         if let Some(state) = driver.round_state() {
-            queue(state, record, reason)?;
-            record["replan"] = json!("queued");
+            if final_stop(record, &Proof::Live(reason)).is_ok() {
+                record["replan"] = json!(handoff(state, record, reason)?);
+            }
         }
         record["round_stop"] = json!(reason);
         driver.save(record)?;
@@ -214,8 +327,9 @@ pub(crate) fn review_high_files(round: &Value) -> Value {
     round_progress::high_files(round["round_output"].as_str().unwrap_or_default())
 }
 
-/// Use the existing PR stall and PR-less return jobs for a native round stop; a repeat changes nothing.
-pub(crate) fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), String> {
+/// Use the existing PR stall and PR-less return jobs for a native round stop; a repeat changes
+/// nothing. Returns whether a job of this content exists afterwards. Only `handoff` calls it.
+fn queue(state: &Path, record: &Value, reason: &str) -> Result<bool, String> {
     let batch = record["batch_key"]
         .as_str()
         .ok_or("missing batch key for replan")?;
@@ -224,7 +338,8 @@ pub(crate) fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), St
         .ok_or("missing item key for replan")?;
     let result = match record["round_pr"].as_str() {
         Some(pr) if matches!(reason, "round_cap" | round_progress::HIGH_FILE_CHURN) => {
-            crate::round_replan::enqueue(state, batch, item, pr, reason).map(|_| ())
+            crate::round_replan::enqueue(state, batch, item, pr, reason)
+                .map(|_| crate::round_replan::terminal_exists(state, batch, pr))
         }
         Some(pr) => {
             let level = record["round_escalation"].as_u64().unwrap_or(0) + 1;
@@ -232,7 +347,7 @@ pub(crate) fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), St
                 if saved.is_none() {
                     crate::round_replan::enqueue_stall(state, batch, item, pr, level, reason)?;
                 }
-                Ok(())
+                Ok(crate::round_replan::stall_status(state, batch, pr, level)?.is_some())
             })
         }
         None => {
@@ -252,7 +367,7 @@ pub(crate) fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), St
             } else {
                 crate::round_replan::enqueue_return(state, batch, item, reason, &findings)
             }
-            .map(|_| ())
+            .map(|_| true)
         }
     };
     result.map_err(|error| error.into_error_data().message.to_string())
@@ -277,7 +392,8 @@ pub(super) fn review_stop(
             .map_err(|reason| (7, reason))
     } else {
         let counts = counts.iter().filter_map(Value::as_u64).collect::<Vec<_>>();
-        Ok(super::round_stop(&counts).or_else(|| super::round_cap(record).then_some("round_cap")))
+        Ok(super::round_stop(&counts, record["round_limit"].as_u64())
+            .or_else(|| super::round_cap(record).then_some("round_cap")))
     }
 }
 

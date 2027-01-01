@@ -129,7 +129,10 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     };
     if !recheck {
         if let Some(reason) = native_writer::rounds::resume_stop(&record) {
-            native_writer::rounds::stop_saved(state, &path, &record, reason)?;
+            if let Ok(receipt) = crate::writer_control::stop_receipt(&path) {
+                let proof = native_writer::rounds::Proof::Receipt(receipt);
+                native_writer::rounds::stop_saved(state, &path, &record, &proof)?;
+            }
             return Err(format!(
                 "{reason}: native writer stopped by the batch ledger"
             ));
@@ -176,7 +179,9 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     record["cargo_build"] = json!(placement);
     record["started"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
     // The session count restarts; the review budget of the run does not.
-    record["review_rounds_carried"] = json!(native_writer::rounds::review_rounds_used(&record));
+    if native_writer::rounds::limited(&record) {
+        record["review_rounds_carried"] = json!(native_writer::rounds::review_rounds_used(&record));
+    }
     record["review_rounds"] = json!(0);
     native_writer::clear_ended(&mut record, native_writer::RESUME_REOPEN_FIELDS);
     record.as_object_mut().unwrap().remove("final_head");

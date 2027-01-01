@@ -339,7 +339,9 @@ impl StepActions for Actions {
             vote::refuse_waiting(&self.host, reason);
         }
         record_outcome(&mut self.record, code, reason);
-        if reason.is_some_and(|reason| reason.starts_with("round_cap:")) {
+        if native_writer::rounds::limited(&self.record)
+            && reason.is_some_and(|reason| reason.starts_with("round_cap:"))
+        {
             // A replayed journal that ends at the last review keeps the stop a live run records.
             self.record["round_stop"] = json!("round_cap");
         }
@@ -452,7 +454,7 @@ impl StepActions for Actions {
         let stop = if native_writer::rounds::tracked(&self.record) {
             self.record["round_stop"].as_str()
         } else {
-            native_writer::round_stop(&self.counts)
+            native_writer::round_stop(&self.counts, self.record["round_limit"].as_u64())
         };
         if let Some(reason) = stop {
             return Err(format!("round_stop: {reason}"));

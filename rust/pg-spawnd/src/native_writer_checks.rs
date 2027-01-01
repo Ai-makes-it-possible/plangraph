@@ -113,11 +113,17 @@ pub(super) fn fast_checks_through_infra(
 /// Stop rule after a REQUEST_CHANGES round, given the confirmed HIGH+MED count of every
 /// round so far: the round progress rule of `round_progress`, applied to the round just
 /// finished. The one seam a later stop rule replaces.
-pub(crate) fn round_stop(counts: &[u64]) -> Option<&'static str> {
-    if counts.len() as u64 >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS {
+pub(crate) fn round_stop(counts: &[u64], round_limit: Option<u64>) -> Option<&'static str> {
+    if counts.len() as u64 >= pg_worker_core::fix_rounds::review_limit(round_limit) {
         return Some("round_cap");
     }
-    crate::round_progress::stop_reason(counts, counts.len() as u64, false)
+    crate::round_progress::stop_reason_within(
+        counts,
+        counts.len() as u64,
+        false,
+        0,
+        pg_worker_core::fix_rounds::repair_limit(round_limit),
+    )
 }
 /// HIGH+MED (P1/P2) finding lines of a review text.
 pub(crate) fn high_med(text: &str) -> u64 {
@@ -138,7 +144,7 @@ pub(super) fn round_cap(record: &Value) -> bool {
     if rounds::tracked(record) {
         return rounds::at_cap(record);
     }
-    rounds::review_rounds_used(record) >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS
+    rounds::review_rounds_used(record) >= rounds::review_limit(record)
 }
 
 /// Save a publication refusal and return the current retry count.

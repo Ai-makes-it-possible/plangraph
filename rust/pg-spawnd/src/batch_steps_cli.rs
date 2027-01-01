@@ -283,6 +283,11 @@ pub fn dispatch_native<A: StepActions>(
     run(args, maximum_reviews, admit, out, clock)
 }
 
+/// The bound, settled step list of a run directory; refuses a list its binding does not name.
+pub fn verified_journal(run_dir: &Path) -> Result<serde_json::Value, String> {
+    state::verified_journal(run_dir)
+}
+
 /// Allow a fix round only when another review will still fit in the shared review budget.
 pub fn review_limits(maximum_reviews: u64) -> Result<Limits, Refusal> {
     let fix_rounds = maximum_reviews

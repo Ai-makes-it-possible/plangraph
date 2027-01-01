@@ -62,7 +62,18 @@ pub(crate) fn stop_reason_since(
     used_exception: bool,
     since: usize,
 ) -> Option<&'static str> {
-    if next > MAX_ROUNDS || used_exception {
+    stop_reason_within(counts, next, used_exception, since, MAX_ROUNDS)
+}
+
+/// The stop rule under the ceiling of the run's own start record.
+pub(crate) fn stop_reason_within(
+    counts: &[u64],
+    next: u64,
+    used_exception: bool,
+    since: usize,
+    ceiling: u64,
+) -> Option<&'static str> {
+    if next > ceiling || used_exception {
         return Some("round_cap");
     }
     stall_reason(counts, since)
