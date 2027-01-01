@@ -137,3 +137,8 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
 `landing.queue` raises one alarm while the last tick names one or `last.json` is older than
 10 minutes, and clears it by itself.
+
+The tick reads main-state through the shared answer stored for the exact main head (at
+most 45 seconds old), so the tick and ci-watch do not both ask GitHub for it. Its
+GitHub reads go through the one client with stored ETags; see `docs/ci-watch.md`,
+"GitHub request budget".
