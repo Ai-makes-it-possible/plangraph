@@ -16,7 +16,7 @@ The item text of batch ui-15. Readings of 2026-12-24: hand-started `claude -p` w
 
 ## State and ownership
 
-No new state. The records of the spawner stay the owner of its runs (`rust/pg-spawnd/src/agent_view.rs::local`). The process table of the computer is a second source, `processes`, read at collection time. One table in `agent_view_programs.rs` says which command is an agent and which is a helper.
+The existing session registry also holds the launcher-owned role leases described below. The records of the spawner stay the owner of its runs (`rust/pg-spawnd/src/agent_view.rs::local`). The process table of the computer is a second source, `processes`, read at collection time. One table in `agent_view_programs.rs` says which command is an agent and which is a helper.
 
 ## Call paths
 
@@ -65,8 +65,9 @@ a positive Linux PID, its `/proc` start tick and the current boot ID. The
 producer attests role ownership with the lease and the collector verifies the
 exact process identity and live state from the process table. A common daemon
 can hold multiple roles when it has separate registrations for them.
-For a handoff between hosts, the producer retires the old host's lease before
-publishing the new one. Each collector verifies only its own host.
+For a handoff between hosts, the launchers must wait for retirement or expiry of
+the old host's lease before registering on the destination. Each collector
+verifies only its own host.
 
 The collector considers the greatest observed generation for each role.
 Equivalent copies of that generation yield one row. A conflict, invalid or
@@ -89,12 +90,97 @@ inference. A verified role replaces a standalone process row when the provider,
 PID and start tick match the scanned agent or its wrapper. An unrelated
 ancestor cannot claim the agent. Only the explicit contract supplies role data.
 
-The offline inventory tests use made session and process tables and mask the
-published inventory across a turn boundary. The tracked Claude launcher
-publishes a session ID and generation. Its launch lock ends with launch. The
-event-wait lock has no numbered provider session or holder lease. A coordinator
-lifecycle source that binds this evidence is needed for normal launcher
-publication and the deployed Now comparison.
+### Linux coordinator launcher
+
+The long-lived Bash launcher starts `pg-spawnd fleet-role-register` after taking
+its exclusive flock on fd 9. It passes the existing spawner state directory,
+the exact lock path used to open fd 9, the provider, and a curated public label.
+The first stdin line is the stable private key. Reuse the same key across
+restarts of the same role. Choose separate keys for separate roles, including
+roles that share an app server. Use a nonempty UTF-8 key of up to 256 bytes
+without control characters. Keep shell tracing disabled around this interface.
+
+The publisher checks its actual parent PID and Linux start tick, reads the boot
+ID, and checks the parent's fd 9 against the supplied lock inode and its
+exclusive flock. It checks without opening the launcher descriptor. Every
+key has a dedicated lock in the session registry. That lock serializes
+registration, renewal and retirement for that key on the host. The publisher
+atomically advances the prior generation on takeover. It renews every five
+seconds with at most fifteen seconds of lease remaining. Closed input, lost
+authority or invalid activity retire the generation. If the publisher dies
+before retirement, the collector still checks the holder and lease expiry.
+Keep the retired record for the next generation. An unreadable previous record
+or invalid generation blocks that key's publication.
+
+The publisher starts at unknown and acknowledges registration and each explicit
+activity line with `ok` after the write. The pipe is local to the launcher. The
+helper writes a generic refusal to stderr on failure, and the launcher may
+continue operating after closing its reporting descriptors. The helper never
+inherits fd 9. Put these functions in the coordinator launcher itself.
+
+<!-- fleet-role-launcher-begin -->
+```bash
+pg_role_send() {
+    local reply
+    [[ -n ${pg_role_tx-} ]] || return 1
+    # A closed pipe can signal this short writer without killing the launcher.
+    ( printf '%s\n' "$1" >&"$pg_role_tx" ) 9>&- || return 1
+    IFS= read -r -t 5 -u "$pg_role_rx" reply && [[ $reply == ok ]]
+}
+
+pg_role_close() {
+    if [[ -n ${pg_role_tx-} ]]; then
+        exec {pg_role_tx}>&-
+        unset pg_role_tx
+    fi
+    if [[ -n ${pg_role_rx-} ]]; then
+        exec {pg_role_rx}<&-
+        unset pg_role_rx
+    fi
+}
+
+pg_role_start() {
+    local binary=$1 state=$2 run_lock=$3 provider=$4 label=$5 key=$6
+    coproc PG_NOW_ROLE {
+        exec 9>&-
+        exec "$binary" fleet-role-register --state "$state" --run-lock "$run_lock" \
+            --provider "$provider" --public-label "$label"
+    }
+    local source_rx=${PG_NOW_ROLE[0]-} source_tx=${PG_NOW_ROLE[1]-}
+    pg_role_child=${PG_NOW_ROLE_PID-}
+    [[ -n $source_rx && -n $source_tx ]] || return 1
+    # Duplicate these two descriptors so the short writer can use them in a subshell.
+    exec {pg_role_rx}<&"$source_rx" {pg_role_tx}>&"$source_tx" || return 1
+    exec {source_rx}<&- {source_tx}>&-
+    pg_role_send "$key" || { pg_role_close; return 1; }
+}
+
+pg_role_without_fds() (
+    pg_role_close
+    exec 9>&-
+    "$@"
+)
+```
+
+Call `pg_role_start "$pg_spawnd" "$spawner_state" "$run_lock" "$provider"
+"$public_label" "$stable_role_key"` once, from the Bash process that holds fd 9.
+Add `pg_role_close` to its existing exit cleanup before releasing fd 9. The
+launcher uses the following wrapper around the turn worker and each blocking
+sleep or event wait, so they inherit neither the lock nor the reporting pipe.
+
+Send `turn` immediately before entering the synchronous turn worker. Send
+`event_wait` immediately before entering a confirmed event wait or its sleep.
+Send `unknown` on a worker or wait failure. Each send uses
+`pg_role_send ACTIVITY || pg_role_close` and leaves existing loop and failure
+handling in place. For a turn worker or wait implemented as a shell function
+whose mutations the launcher needs, apply the descriptor closures at that
+function's child command boundaries instead of moving the function into a
+subshell.
+
+The synthetic CLI tests execute the Bash adapter and Rust producer, collect with
+`agents-view --local --write --json`, and read the masked publication with
+`agents-view --publish`. The deployed four-host comparison remains separate
+acceptance evidence.
 
 ## Privacy
 

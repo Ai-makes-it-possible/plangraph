@@ -36,6 +36,8 @@ mod error_tests;
 mod errors;
 mod evidence;
 mod evidence_row;
+#[cfg(target_os = "linux")]
+mod fleet_role_register;
 mod fleet_snapshot;
 mod gateway_witness;
 mod gitconfig_guard;
@@ -170,7 +172,8 @@ use pg_worker_core::host_probe::probe;
 fn main() {
     pg_worker_core::review_split::take_result_handle();
     let mut native_args = std::env::args_os().skip(1);
-    if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
+    let command = native_args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         std::process::exit(pg_worker_core::host_projection_cli::run(native_args));
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("uv-guard")) {
@@ -178,7 +181,9 @@ fn main() {
             std::env::args_os().skip(2).collect(),
         ));
     }
-    if std::env::var_os("PG_SPAWND_INSTALLED_LAUNCHER").is_some() {
+    let native_role_registration = cfg!(target_os = "linux")
+        && command.as_deref() == Some(std::ffi::OsStr::new("fleet-role-register"));
+    if std::env::var_os("PG_SPAWND_INSTALLED_LAUNCHER").is_some() && !native_role_registration {
         // The launcher selects compatibility routing once. Its Python adapter invokes
         // pg-spawnd in daemon mode for owner journals and record publication.
         std::env::remove_var("PG_SPAWND_INSTALLED_LAUNCHER");

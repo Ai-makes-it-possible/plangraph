@@ -6,7 +6,7 @@ use std::io::Write;
 
 #[cfg(target_os = "linux")]
 pub(crate) const USAGE: &str =
-    "Usage: pg-spawnd <probe|place|serve|ready|shim|steps|check|batch-steps|head-gate|host|health|agents-view|ledger-report|review-route|review-effort-record|review-parts|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|steer-local|session|hand-run|settings-web|replay-b16> [args]";
+    "Usage: pg-spawnd <probe|place|serve|ready|shim|steps|check|batch-steps|head-gate|host|health|agents-view|fleet-role-register|ledger-report|review-route|review-effort-record|review-parts|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|steer-local|session|hand-run|settings-web|replay-b16> [args]";
 #[cfg(not(target_os = "linux"))]
 pub(crate) const USAGE: &str =
     "Usage: pg-spawnd <probe|place|serve|ready|shim|steps|check|head-gate|host|health|agents-view|ledger-report|review-route|review-effort-record|review-parts|check-manage-key|check-install|worker-liveness|worker-maintenance|resume|writer-stop|writer-resume|steer-local|settings-web|replay-b16> [args]";
@@ -357,6 +357,10 @@ pub(crate) fn execute(
     }
     if verb.as_deref() == Some("steer-local") {
         return crate::native_steer::local_cli(&rest, std::io::stdin(), out);
+    }
+    #[cfg(target_os = "linux")]
+    if verb.as_deref() == Some("fleet-role-register") {
+        return crate::fleet_role_register::execute(&rest, out);
     }
     if verb.as_deref() == Some("agents-view") {
         return crate::agent_view::execute(rest, out);

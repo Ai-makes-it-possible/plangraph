@@ -1,1 +1,2 @@
 - The Now inventory counts a verified coordinator's matching provider process through its role row, so the same process no longer adds a hand-started row. Other process rows still use their own evidence when the registration expires or cannot be verified.
+- A Linux coordinator launcher can register its role with `pg-spawnd fleet-role-register`. The publisher binds the lease to the launcher's exclusive lock and process identity, and records explicit turn and event-wait transitions for Now.
