@@ -84,6 +84,26 @@ fn response(command: &mut Command) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// Land a Markdown example and run the regular dry timer against the packet.
+fn trial_with_landed_body(body: &str) -> Value {
+    let feeder = trial_feeder();
+    let path = "docs/specs/AAA-1.md";
+    let spec = fs::read_to_string(feeder.at(path)).unwrap();
+    feeder.write(path, format!("{spec}\n{body}\n"));
+    land(&feeder);
+    let tick = response(&mut trial(&feeder));
+    assert_eq!(tick["decision"], "would_spawn", "{tick}");
+    assert_eq!(
+        tick["would_start"][0]["item_keys"],
+        json!(["plangraph:AAA-1"]),
+        "{tick}"
+    );
+    tick
+}
+
+#[path = "picks/landed_packet.rs"]
+mod landed_packet;
+
 /// The trial records the complete selection, and readback has no launch side effects.
 #[test]
 fn trial_stores_and_shows_the_pinned_pick() {
