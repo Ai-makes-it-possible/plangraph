@@ -104,7 +104,7 @@ impl Layout<'_> {
             .filter(|mount| hand_writer_roots.iter().any(|root| root.starts_with(mount)))
             .filter(|mount| crate::disk_pressure::validate_work_mount(mount).is_err())
             .collect();
-        let writer_roots = site_roots::hand_writer_targets(
+        let mut writer_roots = site_roots::hand_writer_targets(
             hand_writer_roots,
             &unavailable_mounts,
             &policy,
@@ -114,6 +114,24 @@ impl Layout<'_> {
             now,
             end,
         );
+        // Review clones of every configured workspace count like hand-writer clones.
+        let reviews = site_roots::extra_review_roots(
+            self.roots,
+            hand_writer_roots,
+            &policy,
+            report,
+            &mut permit,
+        );
+        writer_roots.extend(site_roots::hand_writer_targets(
+            &reviews,
+            &unavailable_mounts,
+            &policy,
+            report,
+            &mut found,
+            &mut permit,
+            now,
+            end,
+        ));
         // Listed first: the identity read may use up what is left of the stage.
         let trees = match super::super::fast_worktrees::registered(self.repo, end) {
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {

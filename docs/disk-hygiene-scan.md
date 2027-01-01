@@ -135,3 +135,7 @@ process uses it (working directory, executable, open file, `CARGO_TARGET_DIR`, o
 command line), when a build holds its lease, and under a root or clone named `basic-analysis` or
 `Health`. A link to a clone counts once. The oldest output goes first, and each removal is logged
 with its size. Removal needs `PLANGRAPH_HAND_WRITER_APPLY=1`; without it the pass only reports.
+
+### Review clones, test leftovers and giving space back
+
+Review clones under every configured work drive count like hand-writer clones: their `rust/target` goes by the same rule. Folders named like the generated temporary folders of test runs (`.tmp` and six letters or digits, `tmp` and eight) that hold no checkout go from scratch space after 24 hours. After an applying pass that freed more than 5 GiB, `fstrim` runs on each configured work mount so the disk image gives the space back; a mount that refuses it (no rights) is named in the pass actions and the pass does not fail.

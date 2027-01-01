@@ -27,6 +27,18 @@ fn pass_with(
     references: &serde_json::Value,
     space: impl Fn(&Path) -> std::io::Result<disk_runtime::DiskSpace> + Send + Sync + 'static,
 ) -> HygieneReport {
+    pass_in(state, repo, writers, vec![], references, space)
+}
+
+/// [`pass_with`] with scratch folders, where stray build output is looked for.
+fn pass_in(
+    state: &Path,
+    repo: &Path,
+    writers: &[PathBuf],
+    scratch: Vec<PathBuf>,
+    references: &serde_json::Value,
+    space: impl Fn(&Path) -> std::io::Result<disk_runtime::DiskSpace> + Send + Sync + 'static,
+) -> HygieneReport {
     let pins = state.join("pins.json");
     fs::write(&pins, "[]").unwrap();
     let args = [
@@ -55,10 +67,50 @@ fn pass_with(
         Duration::ZERO,
         |_| HygieneInventory::decode(&serde_json::to_vec(references).unwrap()),
         space,
-        || Ok((vec![], vec![], None)),
+        move || Ok((scratch.clone(), vec![], None)),
         Default::default(),
     )
     .unwrap()
+}
+
+/// A stray build folder in scratch space goes after a day at any free space; a younger one stays.
+#[test]
+fn a_stray_target_in_scratch_goes_after_a_day_above_the_floor() {
+    if !in_child("a_stray_target_in_scratch_goes_after_a_day_above_the_floor") {
+        return;
+    }
+    let (_dir, state, repo) = scratch();
+    let tmp = state.join("tmp");
+    let stray = |name: &str, minutes: u64| {
+        let target = tmp.join(name).join("target");
+        fs::create_dir_all(target.join("debug")).unwrap();
+        fs::write(target.join("debug/artifact"), [0; 512]).unwrap();
+        fs::write(target.join(".rustc_info.json"), "{}").unwrap();
+        super::pressure_tests::age_tree(
+            &target,
+            SystemTime::now() - Duration::from_secs(minutes * 60),
+        );
+        target
+    };
+    let old = stray("old-build", 2 * DAY);
+    let young = stray("young-build", DAY - 60);
+    let references = no_references(&state);
+    let report = pass_in(&state, &repo, &[], vec![tmp], &references, |_| {
+        Ok(disk_runtime::DiskSpace {
+            free: 40 << 30,
+            total: 100 << 30,
+        })
+    });
+    assert!(!old.exists(), "{report:?}");
+    assert!(young.exists(), "{report:?}");
+    assert!(
+        report
+            .summary
+            .actions
+            .iter()
+            .any(|row| row.starts_with("removed ") && row.contains("old-build/target")),
+        "{report:?}"
+    );
 }
 
 #[test]
