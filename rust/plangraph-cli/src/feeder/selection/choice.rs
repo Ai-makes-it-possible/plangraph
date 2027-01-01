@@ -141,11 +141,17 @@ pub(in crate::feeder) fn bound_open_pulls(
         Ok(open) => Some(format!("{open} pull requests open, bound {bound}")),
         Err(error) => Some(format!("open pull requests unknown: {error}")),
     };
-    let report = json!({"bound":bound,"open":open.ok(),"only_started_items":reason.is_some()});
+    let before = ready["items"].as_array().map_or(0, Vec::len);
+    let only_started = reason.is_some();
+    let open = open.ok();
     let skipped = reason.map_or_else(Vec::new, |reason| {
         drop_items(ready, |item| {
             (!started(item)).then(|| format!("only_started_items: {reason}"))
         })
+    });
+    let report = json!({
+        "bound":bound,"open":open,"only_started_items":only_started,
+        "ready_items":before,"held_back":skipped.len(),
     });
     (skipped, report)
 }
@@ -156,6 +162,30 @@ mod tests {
 
     fn item(row: Value) -> Task {
         decode_task(&row).unwrap()
+    }
+
+    /// Above the bound the report counts the ready items and those held back, so a dry run that
+    /// proposes nothing still shows what it picked from.
+    #[test]
+    fn the_open_pull_report_counts_ready_and_held_back_items() {
+        let mut ready = json!({"items":[
+            {"key":"one:NEW-1"},
+            {"key":"one:NEW-2"},
+            {"key":"one:PR-1","context":{"work_exists":{"prs":[1]}}},
+        ]});
+        let (skipped, report) = bound_open_pulls(&mut ready, 20, Ok(33));
+        assert_eq!(skipped.len(), 2);
+        assert_eq!(
+            (&report["ready_items"], &report["held_back"]),
+            (&json!(3), &json!(2))
+        );
+        let mut ready = json!({"items":[{"key":"one:NEW-1"}]});
+        let (skipped, report) = bound_open_pulls(&mut ready, 20, Ok(20));
+        assert!(skipped.is_empty());
+        assert_eq!(
+            (&report["ready_items"], &report["held_back"]),
+            (&json!(1), &json!(0))
+        );
     }
 
     /// Projects keep their places; inside one project the started item comes first.

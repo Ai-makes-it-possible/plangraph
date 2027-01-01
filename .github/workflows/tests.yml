@@ -633,12 +633,12 @@ jobs:
             bash keeper-quickstart
           CONTAINER
 
-  # One release build of the Rust CLIs per full run. The Python jobs take the
-  # exact-tree binaries through fleet-helper or build them locally.
+  # One release build of the Rust CLIs per run that selects Python shards. The shards
+  # take the exact-tree binaries through fleet-helper and never build them.
   helper:
     name: 'Fleet projection helper (one release build)'
     needs: select
-    if: needs.select.outputs.full == 'true' && (needs.select.outputs.pytest == 'true' || needs.select.outputs.pytest-postgres == 'true')
+    if: needs.select.outputs.pytest == 'true' || needs.select.outputs.pytest-postgres == 'true'
     runs-on: ${{ github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' helper ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
@@ -673,7 +673,11 @@ jobs:
           else
             target="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")/target"
           fi
-          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
+          runners=${CI_POOL_RUNNERS:-3}
+          case "$runners" in ''|*[!0-9]*|0) runners=3 ;; esac
+          jobs=$(( $(nproc) / runners ))
+          echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
@@ -687,6 +691,7 @@ jobs:
           printf '%s\n' "CARGO_HOME=$run/cargo-home" "PIP_CACHE_DIR=$run/pip" "PYTHONUSERBASE=$run/python" \
             RUSTC_WRAPPER= CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
       - name: Restore Rust cache
+        id: rust-cache
         if: env.CI_SELF_HOSTED_RUN != '1'
         uses: actions/cache/restore@v4
         with:
@@ -695,7 +700,7 @@ jobs:
             ~/.cargo/git
             rust/target
           key: *cache-key-rust
-          restore-keys: rust-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-{0}-', runner.os) || '' }}
       # PyO3 links the Python of this step, the one the Python jobs run these binaries with.
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
@@ -717,6 +722,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+      # The Python shards take this build and save no cache of their own.
+      - uses: ./.github/actions/cache-save
+        if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_SELF_HOSTED_RUN != '1' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: *cache-key-rust
+          prune: ${{ github.workspace }}/rust/target/debug/incremental
 
   pytest:
     name: "Python tests, general (shard ${{ fromJSON('[1,2,3,4]')[matrix.shard] }} of ${{ strategy.job-total }})"
@@ -842,8 +857,7 @@ jobs:
         id: fleet
         uses: ./.github/actions/fleet-helper
         with:
-          shared: ${{ needs.select.outputs.full == 'true' }}
-          saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
+          shared: 'true'
       - name: Build the language policy before pytest workers start
         timeout-minutes: 9
         shell: bash
@@ -872,16 +886,6 @@ jobs:
           name: tree-guard-receipt-${{ github.run_attempt }}
           path: ${{ steps.tree-guards.outputs.receipt }}
           if-no-files-found: error
-      - uses: ./.github/actions/cache-save
-        timeout-minutes: 3
-        if: ${{ matrix.shard == 0 && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.fleet.outputs.cache-hit != 'true' }}
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rust/target
-          key: *cache-key-rust
-          prune: ${{ github.workspace }}/rust/target/debug/incremental
       - name: pytest (affected_tests.py run)
         timeout-minutes: 25
         env:
@@ -1619,18 +1623,7 @@ jobs:
         id: fleet
         uses: ./.github/actions/fleet-helper
         with:
-          shared: ${{ needs.select.outputs.full == 'true' }}
-          saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
-      - uses: ./.github/actions/cache-save
-        timeout-minutes: 3
-        if: ${{ matrix.shard == 0 && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.fleet.outputs.cache-hit != 'true' }}
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rust/target
-          key: *cache-key-rust
-          prune: ${{ github.workspace }}/rust/target/debug/incremental
+          shared: 'true'
       - name: pytest (affected_tests.py run, contract suite + keeper storage tests on Postgres)
         timeout-minutes: 30
         env:
@@ -2180,7 +2173,11 @@ jobs:
           else
             target=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")
           fi
-          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
+          runners=${CI_POOL_RUNNERS:-3}
+          case "$runners" in ''|*[!0-9]*|0) runners=3 ;; esac
+          jobs=$(( $(nproc) / runners ))
+          echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           printf '%s\n' 'RUST_TEST_THREADS=8' 'NEXTEST_TEST_THREADS=8' >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
@@ -2322,7 +2319,11 @@ jobs:
           else
             target=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")
           fi
-          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
+          runners=${CI_POOL_RUNNERS:-3}
+          case "$runners" in ''|*[!0-9]*|0) runners=3 ;; esac
+          jobs=$(( $(nproc) / runners ))
+          echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
@@ -2624,7 +2625,7 @@ jobs:
           if [ "$RUST_WORKER" = true ] && [ "$AFFECTED" != true ]; then require rust-worker-guard; fi
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
           if [ "$UI" = true ]; then require ui; fi
-          if [ "$FULL" = true ] && { [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; }; then require helper; fi
+          if [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; then require helper; fi
           exit "$status"
       # Use BASE: a PR cannot weaken the gate that judges it; L1 needs green ci-gate at merge.
       - name: Commit trailers

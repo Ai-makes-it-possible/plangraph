@@ -164,19 +164,12 @@ fn decide(
                 if budget.model == writer_order::native_model() {
                     native_quota
                 } else {
-                    let accounts =
-                        observed
-                            .writer_quota_rows
-                            .as_ref()
-                            .map_or_else(BTreeMap::new, |rows| {
-                                quota::account_quota(
-                                    rows,
-                                    &budget.quota_provider,
-                                    now,
-                                    policy.quota_max_age_seconds,
-                                )
-                            });
-                    writer_order::headroom(accounts.values())
+                    writer_order::budget_quota(
+                        budget,
+                        observed.writer_quota_rows.as_ref(),
+                        now,
+                        policy.quota_max_age_seconds,
+                    )
                 }
             },
             |family| (o.writer_route)(env, &o.repo, &candidate, policy.estimate_tokens, family),
@@ -190,6 +183,15 @@ fn decide(
         selected
     });
     let writer_report = selection.as_ref().map(writer_order::Selection::report);
+    // A booked limit names its own end; otherwise the order's earliest real reset.
+    let limit_until = booked_until.or_else(|| {
+        selection.as_ref()?.reset_until(
+            &policy.writer_models,
+            observed.writer_quota_rows.as_ref(),
+            now,
+            policy.quota_max_age_seconds,
+        )
+    });
     // A tick decides once, so it starts one batch; a dry one proposes what a real one starts.
     policy.one_start = o.setting.is_some();
     // A dry decision proposes no more than a real one may still start this hour.
@@ -266,7 +268,7 @@ fn decide(
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
             "provider_quota_best_fresh_account_percent": best_fresh,
-            "provider_limit_until": booked_until,
+            "provider_limit_until": limit_until,
             "landing_backlog": backlog,
             "token_budget_per_hour": policy.token_budget_per_hour,
             "tokens_last_hour": facts.fleet.tokens_last_hour,

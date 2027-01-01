@@ -81,7 +81,7 @@ a pool runner does not allow. `postgres-fixtures` runs the archive of the build
 job, or compiles itself when that job was skipped. A failed build job skips
 `postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
-`ci-gate` is red, because a full run needs the helper and every selected suite.
+`ci-gate` is red, because a run that selects Python shards needs the helper and every selected suite.
 Keeper's storage-schema target lists database-dependent daemon fixtures using
 the DSN available to the Nextest run, including when using an archived build.
 
@@ -200,7 +200,11 @@ runs, reports the idle run and records no coverage. Code merge
 groups and scheduled baselines record `full` or `selected` in
 `ci-main-coverage`, bound to the workflow run and attempt. Proof requires both
 the trusted status and a successful matching attempt. Pushes can still skip
-suites using a successful queue attempt when the cache keys exist. A push that
+suites using a successful queue attempt when the cache keys exist. The keys hash
+`rust/Cargo.lock` and `rust/worker/Cargo.lock` at the start of a job and the jobs
+save at its end, so a lock file that an unlocked cargo call rewrites would save
+under another key and the push would never find its own; a test runs
+`cargo metadata --locked` on both manifests to keep them current. A push that
 reuses coverage publishes no full receipt or full-run timing artifacts.
 The scheduled changelog job skips its range check because the landing checks
 already covered the changed range.
@@ -817,9 +821,10 @@ The clean README container imports the candidate directly from its checkout
 after installing the same locked dependencies.
 
 The Python integration jobs use `pg-spawnd`, `plangraph`, `pg-policy` and
-`pg-placement-rules` from the workflow's exact-tree helper artifact. If the
-artifact is unavailable, each job builds the same binaries from its checkout
-before running pytest. The `fleet-helper` action installs `pg-placement-rules`
+`pg-placement-rules` from the workflow's exact-tree helper artifact. The `helper` job builds it once
+in every run that selects Python shards, full or not, and the shards wait for
+that job. A shard that finds the artifact missing, of another tree or unable to
+run fails; it does not build the binaries itself. The `fleet-helper` action installs `pg-placement-rules`
 as `debug/pg-placement-rules` in the Cargo target folder, newer than the sources,
 so the Python placement fixture starts no build of its own.
 

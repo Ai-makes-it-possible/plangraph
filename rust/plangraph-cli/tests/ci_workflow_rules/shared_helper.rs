@@ -65,16 +65,8 @@ fn full_run(workflow: &Value, results: &[(&str, &str)]) -> Value {
     needs
 }
 
-/// The verdicts of the two gate steps: the program's, and the script's over the jobs beside the suites.
-fn verdicts(workflow: &Value, needs: &Value) -> (bool, bool) {
-    let program = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .current_dir(super::root())
-        .args(["ci", "gate", "--event", "merge_group", "--base-ref", ""])
-        .args(["--head-ref", "gh-readonly-queue/main/pr-1", "--labels"])
-        .args(["[]", "--needs", &needs.to_string()])
-        .env_remove("GITHUB_ENV")
-        .output()
-        .unwrap();
+/// The verdict of the gate script over the jobs beside the suites; `selected` overrides the selector outputs.
+fn script_verdict(workflow: &Value, needs: &Value, selected: &[(&str, &str)]) -> bool {
     let step = step_named(
         &workflow["jobs"]["ci-gate"],
         "Gate (jobs added beside the suites)",
@@ -95,9 +87,50 @@ fn verdicts(workflow: &Value, needs: &Value) -> (bool, bool) {
             ("UI", "true"),
             ("WINDOWS_REQUIRED", "false"),
         ])
+        .envs(selected.iter().copied())
         .output()
         .unwrap();
-    (program.status.success(), script.status.success())
+    script.status.success()
+}
+
+/// The verdicts of the two gate steps: the program's, and the script's over the jobs beside the suites.
+fn verdicts(workflow: &Value, needs: &Value) -> (bool, bool) {
+    let program = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(super::root())
+        .args(["ci", "gate", "--event", "merge_group", "--base-ref", ""])
+        .args(["--head-ref", "gh-readonly-queue/main/pr-1", "--labels"])
+        .args(["[]", "--needs", &needs.to_string()])
+        .env_remove("GITHUB_ENV")
+        .output()
+        .unwrap();
+    (
+        program.status.success(),
+        script_verdict(workflow, needs, &[]),
+    )
+}
+
+/// A selected Python shard needs the helper in every run, not only a full one, and a run that selects none does not.
+#[test]
+fn the_gate_requires_the_helper_whenever_a_shard_was_selected() {
+    let workflow = workflow();
+    for (selected, wanted) in [
+        ([("PYTEST", "true"), ("PYTEST_PG", "")], false),
+        ([("PYTEST", ""), ("PYTEST_PG", "true")], false),
+        ([("PYTEST", ""), ("PYTEST_PG", "")], true),
+    ] {
+        let mut selected = selected.to_vec();
+        selected.push(("FULL", "false"));
+        for helper in ["failure", "cancelled", "skipped"] {
+            let needs = full_run(&workflow, &[("helper", helper)]);
+            assert_eq!(
+                script_verdict(&workflow, &needs, &selected),
+                wanted,
+                "{selected:?} helper {helper}"
+            );
+        }
+        let needs = full_run(&workflow, &[]);
+        assert!(script_verdict(&workflow, &needs, &selected), "{selected:?}");
+    }
 }
 
 #[test]
@@ -154,18 +187,18 @@ fn a_saved_build_cache_starts_from_no_older_one() {
         let save = steps
             .iter()
             .find(|step| step["uses"] == "./.github/actions/cache-save");
+        // A shard that takes the shared helper saves no build: the helper job saves the one it made.
+        if steps
+            .iter()
+            .any(|step| step["uses"] == "./.github/actions/fleet-helper")
+        {
+            assert!(save.is_none(), "{id}");
+            continue;
+        }
         let Some(save) = save else { continue };
         let saves = save["if"].as_str().unwrap();
         for step in &steps {
-            if step["uses"] == "./.github/actions/fleet-helper" {
-                assert!(saves.contains("matrix.shard == 0 && github.event_name == 'push'"));
-                let told = &step["with"]["saves-cache"];
-                assert_eq!(
-                    told, "${{ matrix.shard == 0 && github.event_name == 'push' }}",
-                    "{id}"
-                );
-                saving.push(id.as_str());
-            } else if step["uses"] == "actions/cache/restore@v4"
+            if step["uses"] == "actions/cache/restore@v4"
                 && step["with"]["path"].as_str().unwrap().contains("rust/")
             {
                 // Only the partition that saves goes without an older cache.
@@ -183,14 +216,7 @@ fn a_saved_build_cache_starts_from_no_older_one() {
             }
         }
     }
-    for id in [
-        "pytest",
-        "pytest-postgres",
-        "rust",
-        "rust-lint",
-        "rust-cross",
-        "rust-worker",
-    ] {
+    for id in ["helper", "rust", "rust-lint", "rust-cross", "rust-worker"] {
         assert!(saving.contains(&id), "{id} saves no build cache");
     }
 }
@@ -218,4 +244,38 @@ fn the_test_cache_is_saved_without_the_workspace_crates() {
         "cargo clean --workspace --manifest-path \"$MANIFEST\""
     );
     assert_eq!(steps[clean + 1]["uses"], "actions/cache/save@v4");
+}
+
+/// Every run that selects Python shards builds the helper once, and a shard never builds it itself: one
+/// that finds no whole helper of its tree fails instead of compiling for up to eight minutes on a slow runner.
+#[test]
+fn every_python_shard_takes_the_one_helper_build_and_never_builds_its_own() {
+    let workflow = workflow();
+    let condition = workflow["jobs"]["helper"]["if"].as_str().unwrap();
+    assert_eq!(
+        condition,
+        "needs.select.outputs.pytest == 'true' || needs.select.outputs.pytest-postgres == 'true'"
+    );
+    for job in ["pytest", "pytest-postgres"] {
+        let steps = super::steps(&workflow["jobs"][job]);
+        let uses: Vec<_> = steps
+            .iter()
+            .filter(|step| step["uses"] == "./.github/actions/fleet-helper")
+            .collect();
+        assert_eq!(uses.len(), 1, "{job}");
+        assert_eq!(uses[0]["with"]["shared"], "true", "{job}");
+    }
+    let action = super::load(".github/actions/fleet-helper/action.yml");
+    let take = step_named(&action["runs"], "Take the shared helper").unwrap();
+    let script = take["run"].as_str().unwrap();
+    assert!(!script.contains("building here"), "{script}");
+    assert_eq!(script.matches("::error::").count(), 3, "{script}");
+    assert_eq!(script.matches("exit 1").count(), 3, "{script}");
+    // Only the helper job saves the release build; its restore starts from no older cache on a push.
+    let saves = jobs(&workflow)["helper"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter();
+    let saves = saves.filter(|step| step["uses"] == "./.github/actions/cache-save");
+    assert_eq!(saves.count(), 1);
 }

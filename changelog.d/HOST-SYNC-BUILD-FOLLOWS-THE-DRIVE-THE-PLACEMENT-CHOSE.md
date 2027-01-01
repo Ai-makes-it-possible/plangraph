@@ -1,0 +1,1 @@
+A host with several build drives keeps up with main: the release build of `host-sync` runs in the target of the drive the placement chose when the unit names the same folder on another listed drive, and waits up to 20 minutes for a cache lease held by another build, instead of failing every run.

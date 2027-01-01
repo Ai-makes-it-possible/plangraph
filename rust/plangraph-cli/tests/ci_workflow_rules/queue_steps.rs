@@ -322,7 +322,7 @@ fn real_hand_out(first_online: bool, stated_runs: u64, jobs: Value) -> String {
 fn queue_real_hand_out_admits_jobs_on_the_pool_label() {
     assert_eq!(
         real_hand_out(true, 2, json!([])),
-        "label=plangraph-queue-test\njobs=postgres-fixtures-build helper rust\n"
+        "label=plangraph-queue-test\njobs=rust-spike\n"
     );
     // A listing that holds fewer runs than it states may omit a busy one.
     assert_eq!(real_hand_out(true, 3, json!([])), HOSTED);
@@ -334,7 +334,7 @@ fn queue_real_hand_out_uses_the_idle_runner_beside_an_offline_busy_one() {
         "runner_id": 1}]);
     assert_eq!(
         real_hand_out(false, 2, held),
-        "label=plangraph-queue-test\njobs=postgres-fixtures-build helper\n"
+        "label=plangraph-queue-test\njobs=rust-spike\n"
     );
 }
 

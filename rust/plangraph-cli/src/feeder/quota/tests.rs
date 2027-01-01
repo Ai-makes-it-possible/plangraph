@@ -298,3 +298,157 @@ fn native_quota_x3_round_trips_center_reader() {
         .collect();
     assert_eq!(windows, ["5h", "weekly"]);
 }
+
+const NOW: i64 = 1_800_000_000;
+
+fn window_row(account: &str, window: &str, left: i64, reset: Option<i64>) -> Value {
+    let mut row = json!({"provider":format!("claude:{account}"),"window_key":window,
+        "remaining_percentage":left,"created_at":NOW - 10});
+    if let Some(reset) = reset {
+        row["next_reset_at"] = json!(reset);
+    }
+    row
+}
+
+fn sonnet_budget() -> super::super::writer_order::WriterBudget {
+    serde_json::from_value(json!({"model":"m","quota_provider":"claude",
+        "remaining_floor_percent":10.0,"weekly_floor_percent":45.0}))
+    .unwrap()
+}
+
+#[test]
+fn no_single_account_meeting_each_floor_separately_lets_the_second_writer_start() {
+    use super::super::writer_order::{budget_quota, Quota};
+    // A: week 40 (at or below the weekly floor of 45) with 5h 90; B: week 90 with 5h 5 (below 10).
+    let split = json!([
+        window_row("a", "weekly", 40, None),
+        window_row("a", "5h", 90, None),
+        window_row("b", "weekly", 90, None),
+        window_row("b", "5h", 5, None),
+    ]);
+    let quota = budget_quota(&sonnet_budget(), Some(&split), NOW, 900);
+    // The only account with a week above the floor holds 5 percent: below the floor of 10.
+    assert!(
+        matches!(quota, Quota::Fresh(left) if left == 5.0),
+        "{quota:?}"
+    );
+    // One account that meets both floors starts, whatever the others hold.
+    let one = json!([
+        window_row("a", "weekly", 40, None),
+        window_row("a", "5h", 90, None),
+        window_row("b", "weekly", 90, None),
+        window_row("b", "5h", 60, None),
+    ]);
+    assert!(matches!(
+        budget_quota(&sonnet_budget(), Some(&one), NOW, 900),
+        Quota::Fresh(left) if left == 60.0
+    ));
+}
+
+#[test]
+fn the_earliest_dated_reset_wins_and_past_or_missing_resets_cannot_be_dated() {
+    let rows = json!([
+        window_row("a", "weekly", 40, Some(NOW + 500)),
+        window_row("b", "weekly", 40, None),
+        window_row("c", "weekly", 40, Some(NOW - 5)),
+        window_row("d", "weekly", 40, Some(NOW + 900)),
+        window_row("e", "5h", 3, Some(NOW + 100)),
+    ]);
+    // `e` has no fresh weekly reading, so it cannot be above the weekly floor at its reset.
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, Some(45.0), NOW, 900),
+        Some(NOW + 500)
+    );
+    // Without a weekly floor the five-hour account counts.
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, None, NOW, 900),
+        Some(NOW + 100)
+    );
+    let none = json!([
+        window_row("b", "weekly", 40, None),
+        window_row("c", "weekly", 40, Some(NOW - 5))
+    ]);
+    assert_eq!(
+        reset_after(&none, "claude", 10.0, Some(45.0), NOW, 900),
+        None
+    );
+}
+
+#[test]
+fn a_weekly_floor_outside_zero_to_below_100_is_refused_by_the_policy() {
+    use super::super::policy::Policy;
+    let order = |floor: &str| {
+        format!(
+            "[[writer_models]]\nmodel = \"m\"\nquota_provider = \"claude\"\n\
+             remaining_floor_percent = 10.0\nweekly_floor_percent = {floor}\n"
+        )
+    };
+    for floor in ["45.0", "0.0", "99.5"] {
+        assert!(Policy::parse(&order(floor)).is_ok(), "{floor}");
+    }
+    for floor in ["100.0", "-1.0", "250.0"] {
+        assert_eq!(
+            Policy::parse(&order(floor)).err().as_deref(),
+            Some("invalid writer model order"),
+            "{floor}"
+        );
+    }
+}
+
+#[test]
+fn a_reset_is_taken_only_from_an_account_whose_windows_are_all_fresh() {
+    let mut old = window_row("b", "5h", 90, Some(NOW + 50));
+    old["created_at"] = json!(NOW - 100_000);
+    let rows = json!([
+        window_row("a", "weekly", 40, Some(NOW + 700)),
+        // `b` is exhausted too, but one of its windows is old: its reset says nothing.
+        window_row("b", "weekly", 40, Some(NOW + 100)),
+        old,
+    ]);
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, Some(45.0), NOW, 900),
+        Some(NOW + 700)
+    );
+}
+
+#[test]
+fn the_weekly_floor_never_sits_below_the_ordinary_floor_when_dating_a_reset() {
+    let rows = json!([window_row("a", "weekly", 8, Some(NOW + 300))]);
+    // Eight percent is at or below the ordinary floor of 10 even when the weekly floor says 5.
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, Some(5.0), NOW, 900),
+        Some(NOW + 300)
+    );
+}
+
+#[test]
+fn an_old_week_is_reported_as_stale_not_as_unknown() {
+    use super::super::writer_order::{budget_quota, Quota};
+    let mut old_week = window_row("a", "weekly", 90, None);
+    old_week["created_at"] = json!(NOW - 100_000);
+    let mut broken = window_row("b", "5h", 90, None);
+    broken.as_object_mut().unwrap().remove("created_at");
+    let rows = json!([
+        window_row("a", "5h", 90, None),
+        old_week,
+        window_row("b", "weekly", 90, None),
+        broken,
+    ]);
+    let quota = budget_quota(&sonnet_budget(), Some(&rows), NOW, 900);
+    assert!(matches!(quota, Quota::Stale), "{quota:?}");
+}
+
+#[test]
+fn an_account_the_headroom_calls_incomplete_is_left_out_of_the_reset_date_too() {
+    let mut undated = window_row("b", "5h", 90, None);
+    undated.as_object_mut().unwrap().remove("created_at");
+    let rows = json!([
+        window_row("a", "weekly", 40, Some(NOW + 700)),
+        window_row("b", "weekly", 40, Some(NOW + 100)),
+        undated,
+    ]);
+    assert_eq!(
+        reset_after(&rows, "claude", 10.0, Some(45.0), NOW, 900),
+        Some(NOW + 700)
+    );
+}
