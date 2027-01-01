@@ -664,6 +664,91 @@ fn a_lost_answer_from_the_worker_keeps_the_claim() {
     assert!(!calls.iter().any(|(verb, _)| verb.starts_with("release")));
 }
 
+/// The calls of an adapter whose start was refused, and whether one of them names `text`.
+#[cfg(unix)]
+fn calls_name(adapter: &Adapters<'_, Fake>, text: &str) -> bool {
+    adapter
+        .keeper
+        .0
+        .borrow()
+        .iter()
+        .any(|(_, body)| body.as_ref().is_some_and(|b| b.to_string().contains(text)))
+}
+
+/// A late answer the worker could not confirm carries a run ID the spawner made up on the
+/// controller. It is no started run: the claim stays, nothing is booked under that ID.
+#[cfg(unix)]
+#[test]
+fn a_late_unconfirmed_answer_keeps_the_claim_and_books_no_invented_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = spawner_answering(
+        dir.path(),
+        r#"echo '{"run_id":"run-made-up","status":"unknown","host":"worker-b","acknowledged_unknown":true,"reason":"receipt_unbracketed"}'"#,
+    );
+    let mut adapter = controller_adapter(dir.path(), &env, "worker-b", 200 << 30);
+    let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+    let error = spawn(&card, "brief", &mut adapter).unwrap_err().to_string();
+    assert!(error.contains("claims retained"), "{error}");
+    assert!(!calls_name(&adapter, "run-made-up"));
+    assert!(!adapter
+        .keeper
+        .0
+        .borrow()
+        .iter()
+        .any(|(verb, _)| verb.starts_with("release")));
+}
+
+/// A worker whose program is old answers without the computer it ran on, or for another one.
+/// Neither answer proves the run started on the chosen worker: the claim stays.
+#[cfg(unix)]
+#[test]
+fn an_old_program_on_the_worker_is_not_taken_for_a_started_run() {
+    for answer in [
+        r#"{"run_id":"run-old","status":"running"}"#,
+        r#"{"run_id":"run-old","status":"running","host":"worker-c"}"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let env = spawner_answering(dir.path(), &format!("echo '{answer}'"));
+        let mut adapter = controller_adapter(dir.path(), &env, "worker-b", 200 << 30);
+        let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+        let error = spawn(&card, "brief", &mut adapter).unwrap_err().to_string();
+        assert!(error.contains("claims retained"), "{answer}: {error}");
+        assert!(!calls_name(&adapter, "run-old"), "{answer}");
+        assert!(!adapter
+            .keeper
+            .0
+            .borrow()
+            .iter()
+            .any(|(verb, _)| verb.starts_with("release")));
+    }
+}
+
+/// The run ID the worker made is the one the controller books and keeps beside the claim.
+#[cfg(unix)]
+#[test]
+fn one_run_id_names_the_run_on_both_computers() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = spawner_answering(
+        dir.path(),
+        r#"echo '{"run_id":"run-b","status":"running","host":"worker-b"}'"#,
+    );
+    let mut adapter = controller_adapter(dir.path(), &env, "worker-b", 200 << 30);
+    let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+    let run = spawn(&card, "brief", &mut adapter).unwrap();
+    assert_eq!(run["run_id"], "run-b");
+    assert_eq!(run["host"], "worker-b");
+    let kept: Vec<Value> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("launch-"))
+        .map(|e| serde_json::from_slice(&std::fs::read(e.path().join("receipt.json")).unwrap()))
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0]["run_id"], "run-b");
+    assert_eq!(kept[0]["claim_epochs"], json!({"plangraph:A":19}));
+}
+
 /// The drives asked for a controller's start are the worker's, from its reading.
 #[cfg(unix)]
 #[test]

@@ -321,6 +321,12 @@ impl<T: Transport> Adapters<'_, T> {
         matching.next().is_none().then(|| run.clone())
     }
 
+    /// Whether the answer of a controller's start is a run the chosen worker itself made: it
+    /// names that worker, and is no unconfirmed answer whose run ID the controller invented.
+    fn landed_on_worker(&self, run: &Value) -> bool {
+        run["acknowledged_unknown"] != true && run["host"].as_str() == Some(self.host.as_str())
+    }
+
     /// Launch within the tick's budget and keep the claim association with its admitted run.
     fn launch(
         &self,
@@ -389,6 +395,10 @@ impl<T: Transport> Adapters<'_, T> {
             }
             Err(error) => return Err(error),
         };
+        if self.remote.is_some() && !self.landed_on_worker(&run) {
+            // The answer may hide a run that did start: the claim stays and nothing is booked.
+            return Err(io::Error::other("worker gave no confirmed run"));
+        }
         if run["host"].as_str().is_none_or(str::is_empty) {
             run["host"] = json!(self.host);
         }

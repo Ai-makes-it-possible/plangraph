@@ -131,7 +131,7 @@ A host whose `roles` list no development role, or whose `max_runs` is zero,
 orchestrates: it takes an implement, review, research, judge or check role only
 after every connected worker refuses. That local fallback is recorded with
 `local_fallback_no_remote; refused: <host>: <reason>; ...` so the decision row
-names every refusal. A card with `placement_host` (feeder, on a controller) keeps only that host as candidate.
+names every refusal. A card with `placement_host` (feeder, on a controller) keeps only that host as candidate (`plangraph genconfig only-host NAME` narrows the host map).
 Spawn records carry `placement` with `host`, `reason`, and `free_mb`. Route planning accepts
 a placement snapshot. Other eligible spawns try SSH overflow when local admission refuses.
 Dry runs launch nothing; a workspace review's dry run still records the `placement` host. Private or unknown repositories stay local; a local benchmark database does not keep a spawn local.

@@ -323,7 +323,7 @@ On a controller (registry roles without `implement`) the tick judges the worker 
 placement ranks first, by that worker's numbers. A real tick there claims and books on the
 controller, asks that worker's build drive reading (not the controller's drives) and hands the
 spawner the card with `placement_host`: the spawner's own remote start takes the run to that
-computer only. An unreachable worker gives the claim back; a lost answer keeps it.
+computer only. An unreachable worker gives the claim back; a lost or late answer keeps it, and so does an answer that names no worker or another one (an old program there) or that the worker did not confirm: none of them is booked as a run, and the run ID booked is the one the worker made. A sleeping worker (its reading says unreachable) is never a candidate.
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn

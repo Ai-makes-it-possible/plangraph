@@ -12,7 +12,8 @@ use std::{sync::mpsc, thread, time::Duration};
 /// The publisher a read-only listing names. No file can be below this device, so nothing
 /// publishes through it; the projection of the registry reads only and finds its own helper.
 pub const NO_PUBLISHER: &str = "/dev/null/read-only";
-const MODES: &str = "genconfig requires check, write, generate, sources, or sources-or-empty";
+const MODES: &str =
+    "genconfig requires check, write, generate, sources, sources-or-empty, or only-host";
 const SOURCES_TIMEOUT: Duration = Duration::from_secs(30);
 type Route = Map<String, Value>;
 type SourceMaps = (
@@ -46,6 +47,16 @@ fn execute(
         }
         let registry = projection::read_registry(input)?;
         serde_json::to_writer(out, &projection::generate(&registry)?)?;
+        return Ok(0);
+    }
+    if mode == "only-host" {
+        let name = args
+            .next()
+            .ok_or("genconfig only-host takes a computer name")?;
+        let name = name.to_str().ok_or("invalid computer name")?;
+        let hosts: Map<String, Value> = serde_json::from_reader(input)?;
+        let kept: Map<String, Value> = hosts.into_iter().filter(|(id, _)| id == name).collect();
+        serde_json::to_writer(out, &kept)?;
         return Ok(0);
     }
     if !matches!(mode, "check" | "write" | "sources" | "sources-or-empty") {
@@ -207,6 +218,28 @@ fn in_memory_genconfig_bridge_reports_write_and_check_status() {
     assert_eq!(run("write", empty), (0, 0));
     assert_eq!(run("check", empty), (0, 0));
     assert_eq!(run("write", b"invalid JSON"), (0, 1));
+}
+
+/// A card that names one computer leaves that computer as the only placement candidate.
+#[test]
+fn only_host_keeps_the_named_computer_and_nothing_else() {
+    let hosts = br#"{"a":{"ssh":"a"},"b":{"ssh":"b"}}"#;
+    let run = |args: &[&str], input: &[u8]| {
+        let mut out = Vec::new();
+        let code = execute(args.iter().map(OsString::from), input, &mut out);
+        (
+            code.map_err(|e| e.to_string()),
+            String::from_utf8(out).unwrap(),
+        )
+    };
+    assert_eq!(
+        run(&["only-host", "b"], hosts),
+        (Ok(0), r#"{"b":{"ssh":"b"}}"#.to_owned())
+    );
+    // A name the map does not hold leaves no candidate: the start is refused, not widened.
+    assert_eq!(run(&["only-host", "c"], hosts), (Ok(0), "{}".to_owned()));
+    assert!(run(&["only-host"], hosts).0.is_err());
+    assert!(run(&["only-host", "a"], b"not json").0.is_err());
 }
 
 /// Optional source lookup keeps configured routes usable when the registry cannot be read.

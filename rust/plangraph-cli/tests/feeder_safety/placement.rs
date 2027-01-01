@@ -219,4 +219,37 @@ fn a_controller_tick_proposes_the_free_worker_and_never_itself() {
         .get("fixture-controller")
         .is_none());
     assert!(!feeder.at("claims").exists());
+
+    // A worker that sleeps (its reading says unreachable) is never proposed, however free it was;
+    // with every worker asleep nothing is proposed and the controller stays out.
+    let asleep = |id, load, memory| {
+        let mut reading = host(id, now, load, memory);
+        reading["reachable"] = json!(false);
+        reading
+    };
+    let readings = |free: Value, busy: Value| {
+        json!({"now":0,"class":"writer","demand":{"mem_mb":4096,"cores":1.0},
+            "hosts":[busy,free,host("fixture-controller",now,0.0,64000)]})
+        .to_string()
+    };
+    feeder.write(
+        relative,
+        readings(
+            asleep("fixture-free", 0.5, 16000),
+            host("fixture-busy", now, 3.5, 8000),
+        ),
+    );
+    let row = tick();
+    assert_eq!(row["decision"], "would_spawn", "{row}");
+    assert_eq!(row["host"], "fixture-busy", "{row}");
+    feeder.write(
+        relative,
+        readings(
+            asleep("fixture-free", 0.5, 16000),
+            asleep("fixture-busy", 3.5, 8000),
+        ),
+    );
+    let row = tick();
+    assert_ne!(row["decision"], "would_spawn", "{row}");
+    assert!(!feeder.at("claims").exists());
 }
