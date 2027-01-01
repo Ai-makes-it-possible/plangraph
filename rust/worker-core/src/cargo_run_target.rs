@@ -184,8 +184,19 @@ fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>>
 /// The primary is pinned with a shared lease so a concurrent spawn can still take its lease.
 /// Cargo's own output locks exclude builds while the snapshot is measured and copied.
 fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
+    let Some(root) = dir.parent() else {
+        return false;
+    };
+    // Idle targets of other runs in the same pool hold the freshest builds of this host.
+    let siblings = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path != dir && is_managed_run_target(path) && !path.is_symlink());
     let mut sources: Vec<(SystemTime, PathBuf)> = cargo_pool::existing_pool_slots(primary)
         .into_iter()
+        .chain(siblings)
         .filter(|slot| !cargo_pool::is_review_slot(slot))
         .filter_map(|slot| {
             let modified = fs::metadata(slot.join("debug")).ok()?.modified().ok()?;
@@ -193,9 +204,6 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         })
         .collect();
     sources.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    let Some(root) = dir.parent() else {
-        return false;
-    };
     for (_, source) in sources {
         let lease = if source == primary {
             try_shared_lease(&source)
@@ -216,7 +224,7 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
             left = remaining;
             true
         };
-        if scan_children_until(&source, &mut within_budget, slot_entry).is_err() {
+        if scan_children_until(&source, &mut within_budget, seed_entry).is_err() {
             continue;
         }
         let Ok(entries) = seed_entries(&source) else {
@@ -277,11 +285,18 @@ fn seed_scratch_dirs(root: &Path) -> Vec<PathBuf> {
 }
 
 /// List the reusable contents of the slot while its lease is held.
+/// A donor's build artifacts, never the bookkeeping that ties a target to one run or checkout.
+fn seed_entry(entry: &fs::DirEntry) -> io::Result<bool> {
+    let name = entry.file_name();
+    let own = [STAMP, ".pg-writer-owner", ".pg-writer-checkout"];
+    Ok(slot_entry(entry)? && !own.iter().any(|own| name == *own))
+}
+
 fn seed_entries(source: &Path) -> io::Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(source)? {
         let entry = entry?;
-        if slot_entry(&entry)? {
+        if seed_entry(&entry)? {
             paths.push(entry.path());
         }
     }
