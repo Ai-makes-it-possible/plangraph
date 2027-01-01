@@ -181,8 +181,6 @@ fn open(state: &Path, publication: &Publication) -> Result<NativeBatchLanding, S
             repo: "demo/repo",
             branch: "lane/fixture",
             head: &publication.head,
-            read: &publication.head,
-            root: Path::new("."),
             basis: &basis(publication),
             trailers: &["Plan-Item: demo:ONE"],
         },
@@ -301,8 +299,6 @@ fn native_batch_landing_refuses_a_part_trailer() {
             repo: "demo/repo",
             branch: "lane/fixture",
             head: &publication.head,
-            read: &publication.head,
-            root: Path::new("."),
             basis: &basis(&publication),
             trailers: &["Plan-Item-Part: demo:ONE"],
         },
@@ -480,60 +476,4 @@ fn native_batch_landing_requires_exact_accepted_vote() {
             "{field}"
         );
     }
-}
-
-/// A vote on the read commit stands for a head that only adds `done.d/` files, and for no other.
-#[test]
-fn native_batch_landing_carries_a_vote_over_proof_files_only() {
-    let repo = tempfile::tempdir().unwrap();
-    let git = |args: &[&str]| {
-        let out = pg_worker_core::git_test_support::command(repo.path())
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
-    git(&["init", "-q"]);
-    std::fs::write(repo.path().join("a.rs"), "fn a() {}\n").unwrap();
-    git(&["add", "-A"]);
-    git(&["commit", "-qm", "read"]);
-    let read = git(&["rev-parse", "HEAD"]);
-    std::fs::create_dir_all(repo.path().join("done.d/demo")).unwrap();
-    std::fs::write(
-        repo.path().join("done.d/demo/ONE.toml"),
-        "item = \"demo:ONE\"\n",
-    )
-    .unwrap();
-    git(&["add", "-A"]);
-    git(&["commit", "-qm", "proof"]);
-    let proof = git(&["rev-parse", "HEAD"]);
-    std::fs::write(repo.path().join("a.rs"), "fn b() {}\n").unwrap();
-    git(&["add", "-A"]);
-    git(&["commit", "-qm", "code"]);
-    let code = git(&["rev-parse", "HEAD"]);
-
-    let (mut publication, _) = fixture();
-    publication.head = read.clone();
-    let root = tempfile::tempdir().unwrap();
-    seed(root.path(), &publication);
-    let open_at = |head: &str| {
-        NativeBatchLanding::open(
-            root.path(),
-            &Scope {
-                run: "run-fixture",
-                repo: "demo/repo",
-                branch: "lane/fixture",
-                head,
-                read: &read,
-                root: repo.path(),
-                basis: &basis(&publication),
-                trailers: &["Plan-Item: demo:ONE"],
-            },
-        )
-    };
-    assert_eq!(open_at(&proof).unwrap().publication.head, proof);
-    assert!(open_at(&read).is_ok());
-    let refused = open_at(&code).err().unwrap();
-    assert!(refused.contains("a.rs"), "{refused}");
 }

@@ -41,10 +41,6 @@ pub struct Scope<'a> {
     pub repo: &'a str,
     pub branch: &'a str,
     pub head: &'a str,
-    /// The commit the accepted review read; an ancestor of `head` when only `done.d/` files follow.
-    pub read: &'a str,
-    /// The checkout that holds both commits.
-    pub root: &'a Path,
     pub basis: &'a Value,
     pub trailers: &'a [&'a str],
 }
@@ -161,9 +157,8 @@ impl NativeBatchLanding {
             read(state, scope.run)?,
             &admission.common,
             scope.basis,
-            scope.read,
+            scope.head,
         )?;
-        pg_worker_core::publication_gate::carried(scope.root, scope.read, scope.head)?;
         let publication = vote::publication(scope, &admission, &vote)?;
         Ok(Self {
             state: state.into(),

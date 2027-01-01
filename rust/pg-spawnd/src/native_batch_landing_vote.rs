@@ -54,7 +54,7 @@ pub(super) fn publication(
         || admission.detail.branch.strip_prefix("refs/heads/") != Some(scope.branch)
         || !scope.branch.starts_with("lane/")
         || scope.basis["base"] != admission.detail.base_commit
-        || scope.basis["head"] != scope.read
+        || scope.basis["head"] != scope.head
         || scope.basis["already_on_main"] == true
         || !matches!(scope.basis["mode"].as_str(), Some("current" | "clean"))
         || admission.detail.base_commit == scope.head
@@ -80,7 +80,7 @@ pub(super) fn publication(
             || !known_identity(&seat.served_family)
             || !seats.insert(&seat.run_id)
             || seat.from != delta
-            || seat.through != scope.read
+            || seat.through != scope.head
             || seat.verdict != "ACCEPT"
             || seat.high != 0
         {
@@ -89,7 +89,7 @@ pub(super) fn publication(
         for item in &vote.common.items {
             lines.insert(format!(
                 "Review-Run: {} {} {}",
-                item.key, seat.run_id, scope.read
+                item.key, seat.run_id, scope.head
             ));
         }
     }

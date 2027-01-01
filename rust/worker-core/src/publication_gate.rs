@@ -72,49 +72,6 @@ pub fn proof(root: &Path, base: &str, head: &str) -> Result<(), String> {
     Err(faults.join(" | "))
 }
 
-/// A review of `read` still stands for `head` when the whole difference is files under `done.d/`.
-///
-/// `read` must be an ancestor of `head`. Any other changed path, or a merge that brings other
-/// content, needs a review of the exact head. The proof file itself is always judged on `head`.
-pub fn carried(root: &Path, read: &str, head: &str) -> Result<(), String> {
-    if read == head {
-        return Ok(());
-    }
-    for sha in [read, head] {
-        if !crate::lane_delete::valid_sha(sha) {
-            return Err(format!("{sha} is not a full commit id"));
-        }
-    }
-    crate::git::git(root, &["merge-base", "--is-ancestor", read, head])
-        .map_err(|_| format!("the reviewed commit {read} is not an ancestor of {head}"))?;
-    let changed = crate::git::git(
-        root,
-        &[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            read,
-            head,
-            "--",
-        ],
-    )
-    .map_err(|error| format!("difference of {read}..{head} unreadable: {error}"))?;
-    let prefix = format!("{}/", done_proofs::DIR);
-    let other: Vec<&str> = changed
-        .split('\0')
-        .filter(|path| !path.is_empty() && !path.starts_with(&prefix))
-        .collect();
-    if other.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "the review of {read} does not cover {head}: changed outside done.d/: {}",
-            other.join(", ")
-        ))
-    }
-}
-
 /// The local record of the fast checks of the exact head is green.
 pub fn tests(root: &Path, head: &str) -> Result<(), String> {
     if crate::fast_check_stamp::green(root, head) {

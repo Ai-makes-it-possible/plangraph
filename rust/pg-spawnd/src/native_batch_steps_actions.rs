@@ -489,7 +489,7 @@ impl StepActions for Actions {
         let services = &self.services;
         let items = &self.items;
         let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
-        let review = native_writer::head_accepted(&self.record, &self.host.cwd, head);
+        let review = native_writer::head_accepted(&self.record, head);
         let pushed = self.shell.push_checked(head, stamp, review, || {
             if services.uses_launcher_admission() {
                 services.renew(items, claim)?;

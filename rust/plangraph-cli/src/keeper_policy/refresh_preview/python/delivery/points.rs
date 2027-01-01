@@ -85,6 +85,9 @@ pub(super) fn warm<'py>(
 
 /// The landings of `key` whose proof file covers every done point, or why there is none.
 ///
+/// `commits` run newest first. The newest landing always sets the live-evidence cutoff, so one
+/// that leaves a point unproved refuses the whole delivery, whatever older landings prove.
+///
 /// With `repo` set, a landing without kept facts is read now. Without it, none is read and such a
 /// landing makes the answer unavailable.
 pub(super) fn complete<'py>(
@@ -97,7 +100,8 @@ pub(super) fn complete<'py>(
 ) -> Result<std::result::Result<Vec<Value>, String>> {
     let mut unproved = Vec::new();
     let mut whole = Vec::new();
-    for commit in commits {
+    let mut newest_unproved = false;
+    for (place, commit) in commits.iter().enumerate() {
         let Some(sha) = landing_sha(commit) else {
             return Ok(Err(UNAVAILABLE.into()));
         };
@@ -112,6 +116,8 @@ pub(super) fn complete<'py>(
         let missing = facts.map_or_else(Vec::new, |facts| facts.unproved(done));
         if missing.is_empty() {
             whole.push(commit.clone());
+        } else if place == 0 {
+            newest_unproved = true;
         }
         for point in missing {
             if !unproved.contains(&point) {
@@ -119,7 +125,7 @@ pub(super) fn complete<'py>(
             }
         }
     }
-    if whole.is_empty() {
+    if whole.is_empty() || newest_unproved {
         return Ok(Err(format!(
             "done_points_unproved: {}",
             unproved.join("; ")

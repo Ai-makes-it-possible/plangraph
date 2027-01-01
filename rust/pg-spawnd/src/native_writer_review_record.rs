@@ -37,31 +37,26 @@ pub(crate) fn record_review(record: &mut Value, review: Value) {
     record["reviews"].as_array_mut().unwrap().push(summary);
 }
 
-/// Preserve the seat evidence and writer identity for the exact accepted head.
-/// The record holds an acceptance of this head by stored review seats, or of an ancestor that
-/// only `done.d/` files follow.
-pub(crate) fn head_accepted(
-    record: &Value,
-    root: &std::path::Path,
-    head: &str,
-) -> Result<(), String> {
+/// The record holds an acceptance of exactly this head by stored review seats.
+pub(crate) fn head_accepted(record: &Value, head: &str) -> Result<(), String> {
     let acceptance = record["reviews"]
         .as_array()
         .and_then(|reviews| reviews.last())
         .map(|last| &last["head_acceptance"]);
-    let read = acceptance
-        .filter(|acceptance| {
-            acceptance["seat_runs"]
+    let seated = acceptance.is_some_and(|acceptance| {
+        acceptance["head"].as_str() == Some(head)
+            && acceptance["seat_runs"]
                 .as_array()
                 .is_some_and(|runs| !runs.is_empty())
-        })
-        .and_then(|acceptance| acceptance["head"].as_str());
-    match read {
-        Some(read) => pg_worker_core::publication_gate::carried(root, read, head),
-        None => Err(format!("no accepted review of another family on {head}")),
+    });
+    if seated {
+        Ok(())
+    } else {
+        Err(format!("no accepted review of another family on {head}"))
     }
 }
 
+/// Preserve the seat evidence and writer identity for the exact accepted head.
 pub(crate) fn record_head_acceptance(record: &mut Value, head: &str) -> bool {
     let review = &record["review"];
     let seat_runs = if review["seat_group"].is_string() {

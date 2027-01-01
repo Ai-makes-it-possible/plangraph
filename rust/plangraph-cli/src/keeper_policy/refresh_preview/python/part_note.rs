@@ -346,7 +346,11 @@ pub(in super::super) fn exercise_missing_points(py: &Python) {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-qb", "main"]);
+    // The landing's first parent has adopted the rule, as a real base does.
     std::fs::create_dir_all(dir.path().join("done.d/demo")).unwrap();
+    std::fs::write(dir.path().join("done.d/README.md"), "proofs\n").unwrap();
+    git(&["add", "done.d"]);
+    git(&["commit", "-qm", "base"]);
     std::fs::write(dir.path().join("a.rs"), "fn t() {}\n").unwrap();
     std::fs::write(
         dir.path().join("done.d/demo/P.toml"),
@@ -564,7 +568,10 @@ pub(super) fn exercise_real_part_merge(py: &Python) {
         assert!(output.status.success(), "{output:?}");
     };
     git(&["init", "-qb", "main"]);
-    git(&["commit", "--allow-empty", "-qm", "base"]);
+    std::fs::create_dir_all(repo.join("done.d")).unwrap();
+    std::fs::write(repo.join("done.d/README.md"), "proofs\n").unwrap();
+    git(&["add", "done.d/README.md"]);
+    git(&["commit", "-qm", "base"]);
     for (number, id, trailer, second) in [
         (7, "PART", "Plan-Item-Part", "state = \"missing\"\n"),
         (

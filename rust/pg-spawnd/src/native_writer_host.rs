@@ -834,7 +834,7 @@ impl Driver for Host {
                 || {
                     use pg_worker_core::publication_gate::{proof, require, tests, Evidence};
                     let record = commands::read_record(&self.record_path)?;
-                    let review = crate::native_writer::head_accepted(&record, &self.cwd, head);
+                    let review = crate::native_writer::head_accepted(&record, head);
                     require(Evidence {
                         proof: proof(&self.cwd, &self.base_ref, head),
                         review,
