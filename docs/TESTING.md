@@ -631,3 +631,5 @@ policy or limits file is neither listed nor excluded. See [the page Settings](se
 `cargo test -p pg-hook --test prod_audit_detached` covers the detached audit that the Git hooks
 start. A test that reads a process from `/proc` counts both "not found" and "no such process" as an
 ended process: a process can end between the listing and the read.
+
+A request written into a child pipe never decides the result alone: a child that ends without reading it is judged by its exit status (`host_command::feed_stdin`), and curl reads its header from a file (`host_command::text_stdin`).
