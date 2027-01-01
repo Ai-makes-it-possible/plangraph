@@ -129,7 +129,7 @@ pub fn acquire_at(
             if dir.parent() != Some(root) {
                 return Err(io::Error::other("relocated run target disappeared"));
             }
-            if !seed(primary, dir, copy_budget) {
+            if !adopt(primary, dir) && !seed(primary, dir, copy_budget) {
                 crate::run::record_io::create_private_dir(dir)?;
             }
         }
@@ -180,7 +180,32 @@ fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>>
     None
 }
 
-/// Copy the compiled dependencies of an idle slot to `dir` and publish them by one rename.
+/// Take an idle pool slot itself: it leaves the pool under the run's name, no byte is copied.
+/// The slot's lease and Cargo's own build locks must be free.
+fn adopt(primary: &Path, dir: &Path) -> bool {
+    for slot in cargo_pool::existing_pool_slots(primary) {
+        if slot == primary || slot.is_symlink() || cargo_pool::is_review_slot(&slot) {
+            continue;
+        }
+        let Ok(Some(lease)) = try_exclusive_lease(&slot) else {
+            continue;
+        };
+        let Some(_cargo_locks) = hold_cargo_locks(&slot) else {
+            continue;
+        };
+        if fs::rename(&slot, dir).is_ok() {
+            drop(lease);
+            if let Ok(lock) = cargo_pool::lease_file_path(&slot) {
+                let _ = fs::remove_file(lock);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// Clone the compiled dependencies of an idle slot to `dir` and publish them by one rename.
+/// Skipped at once where the filesystem cannot clone files.
 /// The primary is pinned with a shared lease so a concurrent spawn can still take its lease.
 /// Cargo's own output locks exclude builds while the snapshot is measured and copied.
 fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
@@ -229,18 +254,13 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         let Ok(Some(copy_lease)) = try_exclusive_lease(scratch.path()) else {
             continue;
         };
-        let copied = [Some("--reflink=auto"), Some("--sparse=auto"), None]
-            .into_iter()
-            .any(|flag| {
-                Command::new("cp")
-                    .arg("-a")
-                    .args(flag)
-                    .arg("--")
-                    .args(&entries)
-                    .arg(scratch.path())
-                    .status()
-                    .is_ok_and(|s| s.success())
-            });
+        // Only a filesystem that clones files makes a copy cheap; otherwise the run starts empty.
+        let copied = Command::new("cp")
+            .args(["-a", "--reflink=always", "--"])
+            .args(&entries)
+            .arg(scratch.path())
+            .status()
+            .is_ok_and(|s| s.success());
         let installed = copied && fs::rename(scratch.path(), dir).is_ok();
         let lock = cargo_pool::lease_file_path(scratch.path());
         drop(copy_lease);

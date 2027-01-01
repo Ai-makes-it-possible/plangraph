@@ -17,6 +17,30 @@ use std::{
 #[path = "cargo_run_target/idle_sweep.rs"]
 mod idle_sweep;
 
+/// Whether the filesystem under `dir` clones files; the seed copies only there.
+fn clones(dir: &Path) -> bool {
+    let from = dir.join("clone-probe");
+    fs::write(&from, "x").unwrap();
+    let ok = std::process::Command::new("cp")
+        .args(["--reflink=always"])
+        .arg(&from)
+        .arg(dir.join("clone-probe-copy"))
+        .status()
+        .is_ok_and(|status| status.success());
+    let _ = fs::remove_file(&from);
+    let _ = fs::remove_file(dir.join("clone-probe-copy"));
+    ok
+}
+
+/// The run holds the donor's artifact where files clone, and starts empty where they do not.
+fn assert_cloned_or_empty(run: &Path, tmp: &Path) {
+    assert_eq!(
+        run.join("debug/deps/libdep.rlib").is_file(),
+        clones(tmp),
+        "a seed is copied only where the filesystem clones"
+    );
+}
+
 fn warm(slot: &Path) {
     fs::create_dir_all(slot.join("debug/deps")).unwrap();
     fs::write(slot.join("debug/deps/libdep.rlib"), "compiled").unwrap();
@@ -69,7 +93,7 @@ fn nested_legacy_targets_are_neither_seeded_nor_trimmed_with_the_primary() {
     warm(&legacy);
 
     let run = acquire_run_target(&primary, "run-current", 8).unwrap();
-    assert!(run.path.join("debug/deps/libdep.rlib").is_file());
+    assert_cloned_or_empty(&run.path, tmp.path());
     assert!(!run.path.join("run-12345678").exists());
     cargo_pool::enforce_pool_cap(
         &primary,
@@ -118,7 +142,7 @@ fn a_run_target_is_seeded_from_an_idle_slot_and_cold_without_one() {
     let primary = tmp.path().join("target");
     warm(&primary);
     let seeded = acquire_run_target(&primary, "run-a", u64::MAX).unwrap();
-    assert!(seeded.path.join("debug/deps/libdep.rlib").exists());
+    assert_cloned_or_empty(&seeded.path, tmp.path());
     assert!(
         primary.join("debug/deps/libdep.rlib").exists(),
         "the seed stays"
@@ -166,7 +190,7 @@ fn the_seed_copy_skips_a_source_whose_lease_or_cargo_lock_is_held() {
     unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
     drop(lock);
     let run = acquire_run_target(&primary, "run-free", u64::MAX).unwrap();
-    assert!(run.path.join("debug/deps/libdep.rlib").exists());
+    assert_cloned_or_empty(&run.path, tmp.path());
 }
 
 /// A primary-target seed and legacy spawn may hold shared leases at the same time.
@@ -178,7 +202,46 @@ fn seed_is_compatible_with_a_shared_primary_lease() {
     let _spawn = try_shared_lease(&primary).unwrap().unwrap();
 
     let run = acquire_run_target(&primary, "run-shared", u64::MAX).unwrap();
-    assert!(run.path.join("debug/deps/libdep.rlib").is_file());
+    assert_cloned_or_empty(&run.path, tmp.path());
+}
+
+/// A new run takes an idle pool slot itself: same files, no copy, and the slot leaves the pool.
+#[test]
+fn a_new_run_takes_an_idle_pool_slot_itself_without_copying() {
+    use std::os::unix::fs::MetadataExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let slot = cargo_pool::pool_root(&primary).unwrap().join("slot-1");
+    warm(&slot);
+    let inode = fs::metadata(slot.join("debug/deps/libdep.rlib"))
+        .unwrap()
+        .ino();
+
+    let run = acquire_run_target(&primary, "run-adopt", u64::MAX).unwrap();
+    assert_eq!(
+        fs::metadata(run.path.join("debug/deps/libdep.rlib"))
+            .unwrap()
+            .ino(),
+        inode,
+        "the same file, not a copy"
+    );
+    assert!(!slot.exists(), "the slot left the pool");
+}
+
+/// A leased pool slot stays where it is, and the run starts with an empty folder.
+#[test]
+fn a_leased_pool_slot_is_not_taken_and_an_empty_pool_gives_an_empty_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let slot = cargo_pool::pool_root(&primary).unwrap().join("slot-1");
+    warm(&slot);
+    let _held = try_exclusive_lease(&slot).unwrap().unwrap();
+    let run = acquire_run_target(&primary, "run-busy", u64::MAX).unwrap();
+    assert!(slot.join("debug/deps/libdep.rlib").is_file());
+    assert!(
+        !run.path.join("debug").exists(),
+        "no copy, no borrowed slot"
+    );
 }
 
 /// A large warm target is skipped even when a single run can afford to copy it.
