@@ -9,6 +9,12 @@ summary; several of one run arrive as one `URGENT <n> lines waiting` message tha
 the command listing them. A line stays due until the bus confirms it, so each run sends it again and it can
 arrive twice; a summary that starts with `recovered:` was still due when its condition ended.
 
+If a fleet runner reports a different host, compare its explicit
+`PLANGRAPH_HOST_NAME` with the target ID and aliases in `hosts.json`.
+A valid explicit name takes precedence over the inventory's self ID.
+Treat a mismatch as stale evidence and verify the source before acknowledging
+a finding.
+
 ## Contents
 1. Run endings by layer
 2. A writer told to commit again
