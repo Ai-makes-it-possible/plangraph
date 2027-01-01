@@ -14,7 +14,11 @@ The same observations feed the [placement request](feeder-decision-evidence.md#p
 Once placement is published, a private Settings receipt records the local
 memory floor and effective writer cap. A peer's sample cannot supply this
 computer's answer.
-Host-sync installs the timer on hosts with the `worker` or `wsl` deployment role.
+Host-sync installs the timer on hosts with the `worker`, `wsl` or `keeper` deployment role.
+On the keeper it reads the workers of its registry, which lists them all, so the feeder and the
+spawner there compare every worker; it writes nothing on them. A worker that does not answer
+gets an outage row and never holds up the others. A worker's reading may carry any alias its
+registry entry lists.
 Its rollout probe uses `pg-fleet-series --version`, which prints the binary name
 and version without reading or writing host state.
 Check that `systemctl --user is-active pg-fleet-series.timer` succeeds and that
