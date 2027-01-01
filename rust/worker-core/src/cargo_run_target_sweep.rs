@@ -174,7 +174,7 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                     }
                 };
                 let cancelled = age < TERMINAL_GRACE && sweep_runs::cancelled_target(state, &name);
-                if age < MISSING_GRACE && !cancelled && need.is_none() {
+                if age < MISSING_GRACE && !cancelled {
                     report
                         .skipped
                         .push(format!("{} (idle grace)", dir.display()));
@@ -224,7 +224,7 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                         .push(format!("{} (no recorded owner)", dir.display()));
                     continue;
                 }
-                if age < grace && !cancelled && need.is_none() {
+                if age < grace && !cancelled {
                     report
                         .skipped
                         .push(format!("{} (idle grace)", dir.display()));

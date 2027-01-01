@@ -183,6 +183,11 @@ fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>>
 /// Take an idle pool slot itself: it leaves the pool under the run's name, no byte is copied.
 /// The slot's lease and Cargo's own build locks must be free.
 fn adopt(primary: &Path, dir: &Path) -> bool {
+    adopt_with(primary, dir, |_| ())
+}
+
+/// As `adopt`; `held` sees the slot's old path after its receipt is gone while the lease is held.
+fn adopt_with(primary: &Path, dir: &Path, held: impl FnOnce(&Path)) -> bool {
     for slot in cargo_pool::existing_pool_slots(primary) {
         // `slot-1` is the warm slot owned fast checks reserve: a two-slot host keeps it.
         if slot == primary
@@ -204,6 +209,7 @@ fn adopt(primary: &Path, dir: &Path) -> bool {
             if let Ok(lock) = cargo_pool::lease_file_path(&slot) {
                 let _ = fs::remove_file(lock);
             }
+            held(&slot);
             drop(lease);
             return true;
         }
@@ -386,3 +392,7 @@ mod sweep;
 #[cfg(target_os = "linux")]
 pub(crate) use sweep::sweep_run_targets_under_pressure;
 pub use sweep::{sweep_at_for_tests, sweep_run_targets, trim_run_targets};
+
+#[cfg(test)]
+#[path = "cargo_run_target_adopt_tests.rs"]
+mod adopt_tests;

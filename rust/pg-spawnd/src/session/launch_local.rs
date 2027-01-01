@@ -361,7 +361,7 @@ pub(super) fn local(
     }) {
         Ok(sid) => sid,
         Err(detail) => {
-            if let Some(job) = identity::background_job_id(&stdout) {
+            if let Some(job) = identity::background_job_id(&stdout).filter(|_| peers.is_none()) {
                 let stopped = process::capture(
                     Command::new(argv[0])
                         .args(["stop", job])
@@ -377,21 +377,6 @@ pub(super) fn local(
                 }
                 lifecycle.save("background_job_id", json!(job))?;
                 lifecycle.save("background_stop_acknowledged", json!(stopped))?;
-                if !stopped {
-                    // The writer may still run: the record keeps it as a survivor, so the Cargo
-                    // lease is held until recovery proves it ended.
-                    lifecycle.save("survivors", json!([job]))?;
-                    // The session supervisor repeats the stop until the job ends.
-                    lifecycle.save(
-                        "background_stop",
-                        json!({
-                            "program": argv[0],
-                            "job": job,
-                            "cwd": args.cwd,
-                            "path": settings::tool_path(&paths.home),
-                        }),
-                    )?;
-                }
             }
             let reason = format!("FAILED no session for {name}: {detail}");
             log("failed", Some(&name));
@@ -404,12 +389,6 @@ pub(super) fn local(
     if let Some(proof) = peers.as_ref() {
         if let Err(failure) = ready::check_successor(request, proof, sid) {
             return failure.report(lifecycle, admission, &name, out);
-        }
-    }
-    // Ready proved the session: its Cargo slot is now the checkout's placement.
-    if let Some(slot) = writer_slot.as_mut() {
-        if let Err(error) = slot.bind() {
-            eprintln!("fleet-launch: Cargo slot binding not saved: {error}");
         }
     }
     if !log("started", Some(&name))
