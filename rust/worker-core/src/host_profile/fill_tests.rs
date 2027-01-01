@@ -10,7 +10,11 @@ fn start(fast_free: u64, slow_free: u64, percent: Option<&str>) -> Option<String
     let mounts = std::env::join_paths(["/fast", "/slow"]).unwrap();
     let sample = |path: &Path| {
         Ok(DiskSpace {
-            free: (if path == "fast" { fast_free } else { slow_free }) << 30,
+            free: (if path.starts_with("/fast") {
+                fast_free
+            } else {
+                slow_free
+            }) << 30,
             total: 1000 << 30,
         })
     };
