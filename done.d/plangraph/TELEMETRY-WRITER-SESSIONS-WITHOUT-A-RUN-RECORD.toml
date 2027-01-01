@@ -1,0 +1,41 @@
+item = "plangraph:TELEMETRY-WRITER-SESSIONS-WITHOUT-A-RUN-RECORD"
+
+[[point]]
+text = "By test: session files of both harnesses give the record"
+state = "proved"
+proof = "rust/plangraph-cli/tests/throughput_attribution/sources/sessions.rs::collection_stores_private_harness_sessions_and_coverage"
+
+[[point]]
+text = "By test: session files of both harnesses give the record"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_harness_tests.rs::codex_offsets_and_partial_lines_keep_only_telemetry"
+
+[[point]]
+text = "By test: session files of both harnesses give the record"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_harness_tests.rs::claude_usage_is_counted_once_and_has_no_session_end_marker"
+
+[[point]]
+text = "a growing file is read once"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_harness_tests.rs::codex_offsets_and_partial_lines_keep_only_telemetry"
+
+[[point]]
+text = "a run with a record and a session file counts once"
+state = "proved"
+proof = "rust/plangraph-cli/tests/throughput_attribution/sources/sessions.rs::collection_reconciles_session_measurements_in_both_arrival_orders"
+
+[[point]]
+text = "a prompt with a secret is not in the output"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_harness_tests.rs::codex_offsets_and_partial_lines_keep_only_telemetry"
+
+[[point]]
+text = "a file cut in the middle of a line is read to its last whole line"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_harness_tests.rs::codex_offsets_and_partial_lines_keep_only_telemetry"
+
+[[point]]
+text = "Live: writers, tokens and start to merge show the last 24 hours, and one value of each agrees with a count by hand"
+state = "live"
+proof = "Recount one writer total, one token total and one start-to-merge interval for the last 24 hours and compare all three."

@@ -1,0 +1,21 @@
+item = "plangraph:OWNER-ANSWER-NOTICE-REACHES-A-SESSION"
+
+[[point]]
+text = "By test: an empty folder, one without the overseer's role and a good one"
+state = "proved"
+proof = "rust/plangraph-cli/tests/setup_components/owner_web.rs::owner_web_setup_checks_notice_destination_without_writing"
+
+[[point]]
+text = "the check names the setting and no other value"
+state = "proved"
+proof = "rust/plangraph-cli/tests/setup_components/owner_web.rs::owner_web_setup_checks_notice_destination_without_writing"
+
+[[point]]
+text = "saving works in all three"
+state = "proved"
+proof = "rust/plangraph-cli/tests/owner_web/deliver_recovery.rs::owner_web_saves_with_each_notice_destination"
+
+[[point]]
+text = "Live: on coding-vm the check is ready, and one answer of the owner reaches the events of a session"
+state = "live"
+proof = "Check pg-owner-web readiness on coding-vm and verify one saved answer reaches the waiting session\u2019s events."

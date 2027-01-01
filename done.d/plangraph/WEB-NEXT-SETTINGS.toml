@@ -1,0 +1,31 @@
+item = "plangraph:WEB-NEXT-SETTINGS"
+
+[[point]]
+text = "By test: every key of the listed files is on the page or named as hidden"
+state = "proved"
+proof = "rust/plangraph-cli/src/settings_page/tests/coverage.rs::every_key_of_a_listed_source_is_named_in_the_list"
+
+[[point]]
+text = "a fixture service that runs with another value than its file is marked"
+state = "proved"
+proof = "rust/plangraph-cli/src/settings_page/tests.rs::a_service_that_runs_with_another_value_than_its_file_is_marked"
+
+[[point]]
+text = "a service that does not answer shows 'unknown' with the age of its last answer"
+state = "proved"
+proof = "rust/plangraph-cli/src/settings_page/tests.rs::a_silent_service_is_unknown_with_the_age_of_its_last_answer"
+
+[[point]]
+text = "no secret value and no private path is in settings.json"
+state = "proved"
+proof = "rust/plangraph-cli/src/settings_page/tests/private.rs::no_secret_value_private_path_or_host_address_is_published"
+
+[[point]]
+text = "works at 390x844"
+state = "proved"
+proof = "ui/tests/settings.spec.ts::WEB-NEXT-SETTINGS: settings by subject with source, scope and whether they are in force"
+
+[[point]]
+text = "Live: five settings picked at random on the three hosts show the value that the running service reports"
+state = "live"
+proof = "Compare five randomly selected settings on three computers with the running services\u2019 replies."

@@ -1,0 +1,16 @@
+item = "plangraph:TELEMETRY-REVIEW-ROUNDS-FROM-THE-LANDED-PULL-REQUEST"
+
+[[point]]
+text = "By test: three reviewed heads of one pull request give 3"
+state = "proved"
+proof = "rust/plangraph-cli/src/throughput/page_review_rounds_tests.rs::telemetry_review_rounds_joins_three_exact_heads_through_persisted_history"
+
+[[point]]
+text = "a pull request without a result is a named gap, not 0"
+state = "proved"
+proof = "rust/plangraph-cli/src/throughput/page_review_rounds_tests.rs::telemetry_review_rounds_names_missing_result_after_rejecting_wrong_head"
+
+[[point]]
+text = "Live: the value of one merged pull request of the last day agrees with a count by hand"
+state = "live"
+proof = "Count the reviewed heads of one pull request merged in the last day and compare the displayed total."

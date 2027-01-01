@@ -1,0 +1,56 @@
+item = "plangraph:WEB-NOW-EVERY-AGENT-KIND"
+
+[[point]]
+text = "By test: one row per agent for claude, codex, opencode, gemini, with and without a record"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_processes_tests.rs::every_program_started_by_hand_gets_one_row"
+
+[[point]]
+text = "By test: one row per agent for claude, codex, opencode, gemini, with and without a record"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_processes_tests.rs::a_process_with_a_record_is_one_row_of_that_record"
+
+[[point]]
+text = "helper processes and servers are no agents"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_processes_tests.rs::helpers_and_servers_are_no_agents"
+
+[[point]]
+text = "arguments with a secret are not copied"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_processes_tests.rs::no_text_of_a_command_line_is_copied"
+
+[[point]]
+text = "Live: the rows equal the agent processes on all four computers"
+state = "live"
+proof = "Compare the Now roster with the agent processes on all four computers."
+
+[[point]]
+text = "Test two roles on one daemon, simultaneous providers, takeover, stale or unreadable records, reused process ids and a turn becoming an event wait"
+state = "proved"
+proof = "rust/pg-spawnd/tests/fleet_role_registration.rs::launcher_roles_reach_masked_publication_across_a_turn_boundary"
+
+[[point]]
+text = "Test two roles on one daemon, simultaneous providers, takeover, stale or unreadable records, reused process ids and a turn becoming an event wait"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_inventory_role_tests.rs::two_roles_share_one_daemon_beside_legacy_session"
+
+[[point]]
+text = "Test two roles on one daemon, simultaneous providers, takeover, stale or unreadable records, reused process ids and a turn becoming an event wait"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_inventory_role_tests.rs::newest_generation_wins_and_expiry_does_not_restore_retired_holder"
+
+[[point]]
+text = "Test two roles on one daemon, simultaneous providers, takeover, stale or unreadable records, reused process ids and a turn becoming an event wait"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_inventory_role_tests.rs::dead_reused_unreadable_and_prior_boot_holders_are_omitted"
+
+[[point]]
+text = "Test two roles on one daemon, simultaneous providers, takeover, stale or unreadable records, reused process ids and a turn becoming an event wait"
+state = "proved"
+proof = "rust/pg-spawnd/tests/fleet_role_registration.rs::producer_refuses_missing_authority_and_preserves_generation_on_takeover"
+
+[[point]]
+text = "Verify publication and masked live rows against the roster over one turn boundary"
+state = "live"
+proof = "Follow both providers across a turn boundary and check their published identities, waits and masking against the roster."

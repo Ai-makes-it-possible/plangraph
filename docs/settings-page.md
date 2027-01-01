@@ -82,6 +82,9 @@ share limits and shows `no limit` where a host leaves it unset.
 The drive's optional alarm and idle build cleanup limits appear with the drive's
 placement floor in Places and limits.
 
+The writer order in the feeder policy lists `writer_models.*.weekly_floor_percent` for each
+model: the share of the weekly quota window that must be left before the model may start a run.
+
 A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME` for a source with
 `xdg = true`, from the variable of `named_by` where that is set, else from the home.
 
