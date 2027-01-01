@@ -176,3 +176,19 @@ fn ssh_routes_reject_options_shell_characters_and_malformed_names() {
         assert!(ssh(destination).is_err(), "accepted {destination:?}");
     }
 }
+
+#[test]
+fn input_to_a_child_that_ended_unread_is_no_failure() {
+    let mut child = Command::new("true").stdin(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    child.wait().unwrap();
+    feed_stdin(&mut stdin, &vec![b'x'; 1 << 20]).unwrap();
+}
+
+#[test]
+fn text_stdin_reads_back_from_its_start() {
+    let mut file = text_stdin("header = \"x\"\n").unwrap();
+    let mut text = String::new();
+    io::Read::read_to_string(&mut file, &mut text).unwrap();
+    assert_eq!(text, "header = \"x\"\n");
+}

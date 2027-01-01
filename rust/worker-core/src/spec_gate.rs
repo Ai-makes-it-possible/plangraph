@@ -1,11 +1,11 @@
 //! The client of the Keeper's spec gate (PLAN-CLAIM-GATE): the claim to write a spec and the
 //! report of the recorded claims, for `plangraph spec`.
 
+use crate::host_command;
 use serde_json::Value;
 use std::{
     ffi::{OsStr, OsString},
     fs,
-    io::Write,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -72,27 +72,20 @@ fn request(
     {
         return Err("invalid keeper token".into());
     }
-    let mut child = Command::new("curl")
+    let header = host_command::text_stdin(&format!("header = \"Authorization: Bearer {token}\"\n"))
+        .map_err(|_| "keeper request failed")?;
+    let out = Command::new("curl")
         .args(["-q", "--silent", "--max-time"])
         .arg(format!("{:.3}", timeout.as_secs_f64()))
         .args(["--proto", "=http,https", "--globoff", "--config", "-"])
         .args(args)
         .arg("--")
         .arg(endpoint)
-        .stdin(Stdio::piped())
+        .stdin(header)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
+        .output()
         .map_err(|_| "cannot execute curl")?;
-    child
-        .stdin
-        .take()
-        .ok_or("curl stdin unavailable")?
-        .write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes())
-        .map_err(|_| "keeper request failed")?;
-    let out = child
-        .wait_with_output()
-        .map_err(|_| "keeper request failed")?;
     let reply = serde_json::from_slice::<Value>(&out.stdout);
     if !out.status.success() {
         let message = reply.ok().and_then(|reply| {

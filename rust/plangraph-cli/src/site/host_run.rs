@@ -18,7 +18,6 @@ use pg_worker_core::run::record::new_run_id;
 use pg_worker_core::{cargo_cache, cargo_pool, host_command};
 pub use script::{script, sh_quote, Plan};
 use script::{script_with_work_root, ManagedRoot};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -185,8 +184,8 @@ fn feed(mut command: Command, input: &[u8], end: InputEnd) -> Result<i32, String
         .spawn()
         .map_err(|e| format!("cannot start the host shell: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    stdin
-        .write_all(input)
+    // A host shell that ends before it reads everything answers with its exit code.
+    host_command::feed_stdin(&mut stdin, input)
         .map_err(|e| format!("cannot send to the host: {e}"))?;
     let _connection = match end {
         InputEnd::Eof => {
@@ -194,8 +193,7 @@ fn feed(mut command: Command, input: &[u8], end: InputEnd) -> Result<i32, String
             None
         }
         InputEnd::ClientLifetime => {
-            stdin
-                .write_all(&[0])
+            host_command::feed_stdin(&mut stdin, &[0])
                 .map_err(|e| format!("cannot finish the host script: {e}"))?;
             Some(stdin)
         }
@@ -214,7 +212,7 @@ fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    child.stdin.take()?.write_all(script.as_bytes()).ok()?;
+    host_command::feed_stdin(&mut child.stdin.take()?, script.as_bytes()).ok()?;
     let out = child.wait_with_output().ok()?;
     let line = String::from_utf8_lossy(&out.stdout);
     let kib: u64 = line.split_whitespace().nth(3)?.parse().ok()?;

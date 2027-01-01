@@ -1,0 +1,1 @@
+A Keeper read no longer fails by chance when curl ends before its input is written: the unbounded lane read and the spec gate hand curl the authorization header as a file on stdin like the bounded read, and every other place that piped a request into a child now lets the child's exit status decide when the pipe is already closed.

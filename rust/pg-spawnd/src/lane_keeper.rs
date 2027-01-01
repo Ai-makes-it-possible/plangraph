@@ -12,7 +12,6 @@ use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs,
-    io::{Seek, Write},
     path::Path,
     process::{Command, Stdio},
     sync::Arc,
@@ -407,22 +406,15 @@ fn request(
         ])
         .args(args);
     let header = format!("header = \"Authorization: Bearer {token}\"\n");
+    // Both paths hand the header over as a file: a pipe would lose a finished answer when curl
+    // ends before it reads its input.
+    command.stdin(host_command::text_stdin(&header).map_err(|_| "keeper request failed")?);
     if !bounded {
-        let mut child = command
-            .stdin(Stdio::piped())
+        let out = command
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()
+            .output()
             .map_err(|_| "cannot execute curl")?;
-        child
-            .stdin
-            .take()
-            .ok_or("curl stdin unavailable")?
-            .write_all(header.as_bytes())
-            .map_err(|_| "keeper request failed")?;
-        let out = child
-            .wait_with_output()
-            .map_err(|_| "keeper request failed")?;
         return if out.status.success() {
             serde_json::from_slice(&out.stdout).map_err(|_| "keeper returned invalid JSON".into())
         } else {
@@ -430,12 +422,6 @@ fn request(
         };
     }
     let deadline = Instant::now() + timeout;
-    let mut stdin = tempfile::tempfile().map_err(|_| "keeper request failed")?;
-    stdin
-        .write_all(header.as_bytes())
-        .and_then(|()| stdin.rewind())
-        .map_err(|_| "keeper request failed")?;
-    command.stdin(stdin);
     let out = host_command::capture_until(
         &mut command,
         Some((deadline, deadline)),
@@ -487,6 +473,31 @@ mod tests {
             assert_eq!(error.message.matches("lane_collision").count(), 1);
             assert!(error.message.contains("live lane lane/fixture:FIRST"));
             assert!(error.message.contains("live lane lane/fixture:SECOND"));
+        }
+    }
+
+    #[test]
+    fn a_finished_answer_survives_a_curl_that_never_reads_its_header() {
+        let dir = tempfile::tempdir().unwrap();
+        // A header larger than any pipe buffer: a pipe write fails once curl has ended.
+        let token = dir.path().join("token");
+        fs::write(&token, "a".repeat(1 << 20)).unwrap();
+        let curl = dir.path().join("curl");
+        pg_worker_core::executable_test_support::write_ready_executable(
+            &curl,
+            "#!/bin/sh\nprintf '%s' '{\"work_exists\":{\"lanes\":[\"lane/x\"]}}'\n",
+        );
+        for mode in [ShowMode::Legacy, ShowMode::Bounded, ShowMode::LiveClaim] {
+            let shown = show_with(
+                Command::new(&curl),
+                "http://127.0.0.1",
+                token.as_os_str(),
+                "demo:ONE",
+                Duration::from_secs(10),
+                mode,
+            )
+            .unwrap();
+            assert_eq!(shown["work_exists"]["lanes"][0], "lane/x");
         }
     }
 }

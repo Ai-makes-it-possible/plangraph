@@ -9,7 +9,6 @@ use super::git;
 use super::go_verify::operator_class;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -162,12 +161,12 @@ impl PinnedGate<'_> {
             input.extend_from_slice(p);
             input.push(0);
         }
-        child
-            .stdin
-            .take()
-            .ok_or("gate loader has no stdin")?
-            .write_all(&input)
-            .map_err(|e| e.to_string())?;
+        // A loader that ends early is judged by its exit status and its message.
+        pg_worker_core::host_command::feed_stdin(
+            &mut child.stdin.take().ok_or("gate loader has no stdin")?,
+            &input,
+        )
+        .map_err(|e| e.to_string())?;
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
         if !out.status.success() {
             return Err(format!(

@@ -997,4 +997,4 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
   `PLANGRAPH_THROUGHPUT_REPO` on stderr. Settings file I/O failures roll back the release, including its
   [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
-  `url` crate, by the rules that a browser applies to it.
+  `url` crate, by the rules that a browser applies to it. A request piped to a child is judged by the child's exit status when the pipe is already closed (`host_command::feed_stdin`).

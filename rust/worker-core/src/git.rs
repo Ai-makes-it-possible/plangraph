@@ -137,7 +137,7 @@ pub fn git_stdin(dir: &Path, args: &[&str], input: &str) -> Result<String, GitEr
         .stderr(std::process::Stdio::piped())
         .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
-        std::io::Write::write_all(&mut stdin, input.as_bytes())?;
+        crate::host_command::feed_stdin(&mut stdin, input.as_bytes())?;
     }
     let out = child.wait_with_output()?;
     if out.status.success() {

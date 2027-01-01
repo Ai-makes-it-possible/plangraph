@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -240,11 +240,11 @@ fn request(host: &HostEntry, local: bool, body: &Request) -> Result<Value, Strin
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| "cannot start landing host agent")?;
-    let written = child
-        .stdin
-        .take()
-        .ok_or("no host agent stdin")?
-        .write_all(&serde_json::to_vec(body).map_err(|_| "cannot encode host request")?);
+    // A closed pipe leaves the verdict to the agent's exit status.
+    let written = pg_worker_core::host_command::feed_stdin(
+        &mut child.stdin.take().ok_or("no host agent stdin")?,
+        &serde_json::to_vec(body).map_err(|_| "cannot encode host request")?,
+    );
     let output = child
         .wait_with_output()
         .map_err(|_| "cannot wait for host agent")?;

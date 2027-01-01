@@ -7,7 +7,6 @@ use crate::{
 };
 use crate::{writer_changelog as changelog, writer_docs_map as docs_map};
 use std::{
-    io::Write,
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -130,11 +129,10 @@ pub fn check_result(
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        child
-            .stdin
-            .take()
-            .ok_or(WriterError::Io)?
-            .write_all(message.as_bytes())?;
+        crate::host_command::feed_stdin(
+            &mut child.stdin.take().ok_or(WriterError::Io)?,
+            message.as_bytes(),
+        )?;
         let out = child.wait_with_output()?;
         if !out.status.success()
             || !String::from_utf8_lossy(&out.stdout).lines().any(|line| {

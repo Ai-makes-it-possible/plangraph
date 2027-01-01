@@ -115,3 +115,5 @@ After:
 This historical sequential benchmark rarely hit the lock contention caused by a concurrent
 rebuild. The configured rebuild now captures and publishes outside the request lock. See the
 [Keeper lock timing evidence](keeper/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md).
+
+A request written into a child pipe never decides the result alone: a child that ends without reading it is judged by its exit status (`host_command::feed_stdin`), and curl reads its header from a file (`host_command::text_stdin`).

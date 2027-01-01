@@ -11,6 +11,24 @@ pub fn child_stdin(command: &mut Command, input: Option<Stdio>) -> &mut Command 
     command.stdin(input.unwrap_or_else(Stdio::null))
 }
 
+/// A rewound temporary file holding `text`, as the stdin of a child that reads its settings there
+/// (curl `--config -`). Nothing is piped, so a child that ends before it reads loses nothing.
+pub fn text_stdin(text: &str) -> io::Result<File> {
+    let mut file = tempfile::tempfile()?;
+    io::Write::write_all(&mut file, text.as_bytes())?;
+    file.rewind()?;
+    Ok(file)
+}
+
+/// Write `input` to a child's stdin pipe. A closed pipe is no failure: the child ended without
+/// reading it all, and its exit status and output decide the result.
+pub fn feed_stdin(stdin: &mut impl io::Write, input: &[u8]) -> io::Result<()> {
+    match stdin.write_all(input) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
 /// Build a bounded SSH route from an ASCII host/alias or IP, optionally prefixed by a user.
 pub fn ssh(destination: &str) -> io::Result<Command> {
     fn name(value: &str) -> bool {

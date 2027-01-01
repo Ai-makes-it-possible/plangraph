@@ -51,13 +51,15 @@ fn gh(args: &[&str]) -> Command {
     cmd
 }
 fn notify(executable: &Path, line: &str) -> Result<(), String> {
-    use std::io::Write;
     println!("{line}");
     let mut child = Command::new(executable)
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let written = writeln!(child.stdin.take().ok_or("missing alert stdin")?, "{line}");
+    let written = pg_worker_core::host_command::feed_stdin(
+        &mut child.stdin.take().ok_or("missing alert stdin")?,
+        format!("{line}\n").as_bytes(),
+    );
     let status = child.wait().map_err(|e| e.to_string())?;
     written.map_err(|e| e.to_string())?;
     if !status.success() {

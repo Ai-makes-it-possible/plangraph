@@ -1,6 +1,5 @@
 //! Keeper HTTP response decoding: status first, then body; the error names route and status.
 use super::*;
-use std::io::{Seek, Write};
 
 pub const MERGE_INDEX_EXPIRED: &str = "merge_index_expired";
 pub const MERGE_INDEX_RUNNING: &str = "merge_index_running";
@@ -60,11 +59,8 @@ fn run_curl(
         return Err("invalid keeper token".into());
     }
     let config = format!("header = \"Authorization: Bearer {token}\"\n");
-    let mut input = tempfile::tempfile().map_err(|_| "keeper request failed")?;
-    input
-        .write_all(config.as_bytes())
-        .and_then(|_| input.rewind())
-        .map_err(|_| "keeper request failed")?;
+    let input =
+        pg_worker_core::host_command::text_stdin(&config).map_err(|_| "keeper request failed")?;
     let mut cmd = Command::new("curl");
     cmd.envs(env);
     cmd.args([

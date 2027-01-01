@@ -7,12 +7,12 @@ pub use result::{checked_review, take_result_handle};
 
 use super::{measure_review_patches, plan_review_parts, ReviewLimits};
 use crate::batch_steps::{ReviewRouteCause, ReviewRouteKind, ReviewRouteStage};
+use crate::host_command;
 use crate::run::record::{normalize_item_key, valid_item_key};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
-    io::Write,
     path::Path,
     process::{Command, Stdio},
 };
@@ -231,7 +231,7 @@ fn request(verb: &str, args: &Value) -> Result<Value, ReviewPartsError> {
         .spawn()
         .map_err(|error| command(format!("could not reach split review supervisor: {error}")))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
-    let sent = write!(stdin, "{args}");
+    let sent = host_command::feed_stdin(&mut stdin, args.to_string().as_bytes());
     drop(stdin);
     let result = child
         .wait_with_output()

@@ -235,3 +235,5 @@ The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and
 after the last survivor exits. The Keeper cases cover configured responses
 separately, including when Keeper returns the current checkout's own lane.
+
+A request written into a child pipe never decides the result alone: a child that ends without reading it is judged by its exit status (`host_command::feed_stdin`), and curl reads its header from a file (`host_command::text_stdin`).

@@ -2,7 +2,6 @@
 use super::{build::part_base, cut_gate::py_lines, git, train::Manifest};
 use pg_worker_core::lane_delete::valid_sha;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -41,7 +40,8 @@ fn keeper(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("keeper reader unavailable: {e}"))?;
-    let wrote = child.stdin.take().unwrap().write_all(&payload);
+    let wrote =
+        pg_worker_core::host_command::feed_stdin(&mut child.stdin.take().unwrap(), &payload);
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
