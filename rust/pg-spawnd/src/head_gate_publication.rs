@@ -159,7 +159,7 @@ impl Host {
         )?;
         pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
             // The lease can end while the remote lookup runs: check it again at the write.
-            if args.first() == Some(&"push") {
+            if is_push(args) {
                 pg_spawnd::lane_keeper::confirm_single_publication(
                     &self.record_path,
                     &self.run_id,
@@ -296,6 +296,22 @@ impl Host {
     }
 }
 
+/// Whether a git argument list runs `push`, after any leading global options such as
+/// `--no-replace-objects` or `-c key=value`.
+fn is_push(args: &[&str]) -> bool {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match *arg {
+            "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" => {
+                rest.next();
+            }
+            option if option.starts_with('-') => (),
+            word => return word == "push",
+        }
+    }
+    false
+}
+
 #[cfg(all(test, unix))]
 pub(super) mod tests {
     use super::*;
@@ -378,6 +394,22 @@ pub(super) mod tests {
         observe_admission(host)?;
         FIXTURE_DISK_GB.set(native_writer::DISK_FLOOR_GB - 1);
         Ok(())
+    }
+
+    /// The lane push begins with global options; the lease is still confirmed at the write.
+    #[test]
+    fn a_push_is_found_behind_global_git_options() {
+        assert!(is_push(&["push", "--atomic"]));
+        assert!(is_push(&[
+            "--no-replace-objects",
+            "push",
+            "--atomic",
+            "origin"
+        ]));
+        assert!(is_push(&["-c", "core.hooksPath=x", "-C", "/tmp", "push"]));
+        assert!(!is_push(&["--no-replace-objects", "ls-remote", "origin"]));
+        assert!(!is_push(&["-c", "push", "fetch"]));
+        assert!(!is_push(&[]));
     }
 
     /// Native launch refuses post-install disk pressure before starting the first turn.

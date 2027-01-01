@@ -518,3 +518,32 @@ fn named_pick_uses_one_booking_per_native_attempt() {
     chain_record::write(spawner, &released).unwrap();
     assert!(refusal().contains(second_run));
 }
+
+/// A death between the history anchor and the journal row leaves nothing booked: the next start
+/// is a first attempt. Once the journal names the pick, a missing booking still holds it.
+#[test]
+fn a_start_that_died_after_the_history_anchor_is_retryable_only_before_its_journal_row() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let id = stored_pick(home);
+    let state = booking::state(home);
+    let spawner = state.parent().unwrap();
+    Booking::mark_history(&state, &id).unwrap();
+    let refused = |state: &Path| {
+        start(
+            home,
+            state,
+            spawner,
+            &id,
+            |_| live(10, "original"),
+            |_| Err("runner reached".into()),
+            |_, _, _| (),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(refused(&state), "runner reached");
+    let (_, phase) = Booking::read_attempt(&state, &id).unwrap().unwrap();
+    assert!(phase.is_some());
+    fs::remove_file(Booking::path(&state, &id).unwrap()).unwrap();
+    assert_eq!(refused(&state), "pick_booking_missing");
+}

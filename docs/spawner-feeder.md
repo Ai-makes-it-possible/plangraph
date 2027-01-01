@@ -13,6 +13,10 @@ push addresses go through the same credential check used when storing the pick.
 The native owner verifies the booking before claiming and checks the Keeper
 prerequisites, item revision and epoch, landed spec, stop file, trial setting and
 pick age again before releasing its supervisor into `batch-steps`.
+Registration compares the prompt with the booked brief, which carries the attempt's own report
+path, and refuses a changed prompt before any claim. The budget of a named start is reserved and
+settled with the login that took the claim. A start that died after its history anchor but before
+its journal row is a first attempt again.
 
 The feeder books a fresh run ID and `reviews/status-pick-<run-id>/status.txt`
 before invoking the spawner. `starts.jsonl` records the booking and the matching

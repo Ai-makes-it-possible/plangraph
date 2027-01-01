@@ -39,9 +39,8 @@ pub(super) fn run(home: &Path, env: &Env, id: &str, paths: &[String]) -> i32 {
         options.started = Some(Instant::now());
         let state = booking::state(home);
         let spawner = places::spawner_state(env, home);
-        // The launch carries the caller's own login; only the claim and budget verbs use the
-        // feeder's claims login.
-        let claims = claim_env(env);
+        // The launch carries the caller's own login, and the native registration claims and
+        // reserves with it, so the budget is settled with that login too.
         start(
             home,
             &state,
@@ -50,7 +49,7 @@ pub(super) fn run(home: &Path, env: &Env, id: &str, paths: &[String]) -> i32 {
             |pick| reads::manual(home, env, &options, &state, pick),
             |booked| launch(home, env, &state, booked),
             |booked, outcome, reason| {
-                let keeper = adapters::Keeper { env: &claims };
+                let keeper = adapters::Keeper { env };
                 let end = Instant::now() + Duration::from_secs(10);
                 if let Err(error) =
                     pick_start_budget::settle(&keeper, home, &booked.run, (outcome, reason), end)
@@ -92,7 +91,9 @@ fn start(
     })?;
     let batch = booking::lock_batch(spawner, id)?;
     let previous = Booking::read_attempt(state, id)?;
-    if previous.is_none() && Booking::has_history(state, id)? {
+    // A history anchor with no start row of this pick means the first attempt died between the
+    // two writes: nothing was booked or launched, so the pick starts as a first attempt.
+    if previous.is_none() && Booking::has_history(state, id)? && journal_names(state, id)? {
         return Err("pick_booking_missing".into());
     }
     let died = previous
@@ -213,6 +214,19 @@ fn start(
         return Err(reason);
     }
     Err("pick_receipt_mismatch".into())
+}
+
+/// Whether the start journal holds any row of this pick; a missing journal holds none.
+fn journal_names(state: &Path, id: &str) -> Result<bool, String> {
+    let bytes = match fs::read(state.join("starts.jsonl")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err("pick_start_unreadable".into()),
+    };
+    Ok(bytes
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .any(|row| row["pick_id"] == id))
 }
 
 /// Rewrite the booking with the phase that native registration left, under the batch lock.
@@ -338,8 +352,8 @@ pub(in crate::feeder) fn check_owner(env: &Env, args: &[String]) -> Result<(), S
         return Err("pick booking changed".into());
     }
     booked.check_journal(&kept)?;
-    let claims = claim_env(env);
-    let keeper = adapters::Keeper { env: &claims };
+    // The registration took the claim with its own login; the reservation must use that one.
+    let keeper = adapters::Keeper { env };
     match phase.as_str() {
         "claim" => {
             checks::owner_check(home, env, &booked, None, end)?;

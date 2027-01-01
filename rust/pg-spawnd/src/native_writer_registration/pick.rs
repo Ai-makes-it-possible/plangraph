@@ -18,11 +18,27 @@ pub(super) fn bind(
         return Ok(());
     }
     let home = std::env::var_os("HOME").ok_or("pick_booking_missing")?;
-    let booked = Booking::authorize(&booking::state(Path::new(&home)), card)?
-        .ok_or("pick_booking_missing")?;
+    bind_booked(
+        &booking::state(Path::new(&home)),
+        state,
+        card,
+        prompt,
+        request,
+    )
+}
+
+/// Bind against the bookings kept in `booking_state`.
+fn bind_booked(
+    booking_state: &Path,
+    state: &Path,
+    card: &Value,
+    prompt: &str,
+    request: &mut Value,
+) -> Result<(), String> {
+    let booked = Booking::authorize(booking_state, card)?.ok_or("pick_booking_missing")?;
     if !cfg!(target_os = "linux")
         || request["start"] != true
-        || booked.pick().brief != prompt
+        || booked.brief() != prompt
         || booked.pick().card["run_kind"] != "native-codex"
         || booked.status != booking::status_path(state, &booked.run)?
     {
@@ -97,4 +113,122 @@ pub(super) fn report(record: &Value, launch: &mut Value) -> Result<(), String> {
     launch["card"]["writer_status_path"] = json!(status);
     launch["card"]["review_dir"] = json!(directory);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_worker_core::run::chain_record_pick::{Item, Pick, Sealed, Spec};
+
+    const ID: &str = "run-pick";
+    const RUN: &str = "run-booked";
+    const ITEM: &str = "demo:ONE";
+
+    /// Book a pick the way the feeder does: the selection's brief names the selection's report
+    /// path, and the launch hands the spawner the booking's own brief with the attempt's path.
+    fn booked(booking_state: &Path, state: &Path) -> (Booking, String) {
+        let selection_status = "/selection/reports/status.json";
+        let brief = format!("Report to {selection_status} when done.");
+        let now = chrono::Utc::now();
+        let booking = Booking {
+            sealed: Sealed::new(
+                now,
+                Ok(Pick {
+                    id: ID.into(),
+                    items: vec![Item {
+                        key: ITEM.into(),
+                        epoch: 1,
+                        revision: "r".into(),
+                    }],
+                    spec: Spec {
+                        path: "docs/specs/ONE.md".into(),
+                        digest: "d".into(),
+                        commit: "1".repeat(40),
+                    },
+                    made: now.timestamp(),
+                    valid_until: now.timestamp() + 60,
+                    wish: "demo:WISH".into(),
+                    card: json!({
+                        "batch_id": ID, "item_keys": [ITEM], "run_kind": "native-codex",
+                        "repo": "r", "base_ref": "main",
+                        "writer_status_path": selection_status,
+                        "batch_steps": {"base": "1".repeat(40), "writer_cap": 1},
+                    }),
+                    brief,
+                }),
+            ),
+            run: RUN.into(),
+            status: booking::status_path(state, RUN).unwrap(),
+            pins: vec![booking::Pin {
+                epoch: 1,
+                revision: "r".into(),
+                definition: "d".into(),
+            }],
+            refused: false,
+            unsent: false,
+        };
+        std::fs::write(
+            Booking::path(booking_state, ID).unwrap(),
+            serde_json::to_vec(&booking).unwrap(),
+        )
+        .unwrap();
+        let start = json!({"event":"start","pick_id":ID,"run_id":RUN,"status_path":booking.status});
+        std::fs::write(booking_state.join("starts.jsonl"), format!("{start}\n")).unwrap();
+        let launched = booking.brief();
+        (booking, launched)
+    }
+
+    /// The prompt of a real named launch is the booking's brief with the attempt's report path; the
+    /// sealed brief of the selection names another path and is not what the spawner is given.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_named_launch_binds_with_the_brief_it_was_booked_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let booking_state = dir.path().join("booking");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&booking_state).unwrap();
+        let (booking, launched) = booked(&booking_state, &state);
+        assert_ne!(launched, booking.pick().brief);
+        let request = || json!({"start": true, "record": {"repo": "r", "base_ref": "main"}});
+
+        let mut bound = request();
+        bind_booked(
+            &booking_state,
+            &state,
+            &booking.card(),
+            &launched,
+            &mut bound,
+        )
+        .unwrap();
+        assert_eq!(bound["record"]["run_id"], RUN);
+        assert_eq!(bound["record"]["feeder_pick_id"], ID);
+
+        let mut sealed = request();
+        assert_eq!(
+            bind_booked(
+                &booking_state,
+                &state,
+                &booking.card(),
+                &booking.pick().brief,
+                &mut sealed
+            )
+            .unwrap_err(),
+            "pick launch differs from its booking"
+        );
+
+        let mut changed = request();
+        let edited = format!("{launched} Also do something else.");
+        assert_eq!(
+            bind_booked(
+                &booking_state,
+                &state,
+                &booking.card(),
+                &edited,
+                &mut changed
+            )
+            .unwrap_err(),
+            "pick launch differs from its booking"
+        );
+    }
 }

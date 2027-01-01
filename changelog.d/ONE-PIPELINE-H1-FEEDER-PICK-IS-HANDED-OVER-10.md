@@ -1,0 +1,1 @@
+- Bind a named pick launch to the brief booked for its attempt, confirm the lease at every lane push, reserve the start budget with the claiming login and recover a start that died before its journal row.
