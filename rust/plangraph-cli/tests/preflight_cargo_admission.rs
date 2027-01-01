@@ -197,6 +197,13 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
         "the wait names the holder and its process age: {detail}"
     );
     assert_eq!(detail.matches("PREFLIGHT_WAIT").count(), 1, "{detail}");
+    for line in detail
+        .lines()
+        .filter(|line| line.contains("process running for "))
+    {
+        let age = line.split("process running for ").nth(1).unwrap();
+        assert!(age.chars().next().unwrap().is_ascii_digit(), "{line}");
+    }
     assert!(
         detail.contains(&format!(
             "pg-policy build: cargo lease unavailable: target busy, cache lease held ({own}, process running for "

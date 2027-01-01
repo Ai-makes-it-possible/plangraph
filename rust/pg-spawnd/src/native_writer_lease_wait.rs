@@ -80,7 +80,7 @@ impl Host {
     pub(super) fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
         let pin = self.cargo_build()?;
         let lease = self
-            .wait_for_cargo_lease(&pin.primary, || {
+            .wait_for_cargo_lease(&pin.primary, Order::Open, || {
                 pg_worker_core::cargo_cache::build_writer_lease(&pin, &pin.primary)
             })
             .map_err(|error| error.to_string())?;
@@ -149,27 +149,26 @@ impl Host {
     pub(super) fn wait_for_cargo_lease<T>(
         &self,
         target: &Path,
+        order: Order,
         acquire: impl FnMut() -> io::Result<T>,
     ) -> io::Result<T> {
         let mut waited: Option<Value> = None;
         let bound = bound();
-        let outcome =
-            cargo_lease_wait::wait_for_lease(target, Order::Open, bound, acquire, |holder| {
-                crate::writer_control::stop_requested(&self.record_path)
-                    .map_err(io::Error::other)?;
-                if waited.as_ref().is_none_or(|row| row["holder"] != holder) {
-                    eprintln!(
-                        "native writer {} waits for a Cargo lease: {holder}",
-                        self.run_id
-                    );
-                    let since = chrono::Utc::now().to_rfc3339();
-                    let row = json!({"status":"waiting", "holder":holder, "since":since,
+        let outcome = cargo_lease_wait::wait_for_lease(target, order, bound, acquire, |holder| {
+            crate::writer_control::stop_requested(&self.record_path).map_err(io::Error::other)?;
+            if waited.as_ref().is_none_or(|row| row["holder"] != holder) {
+                eprintln!(
+                    "native writer {} waits for a Cargo lease: {holder}",
+                    self.run_id
+                );
+                let since = chrono::Utc::now().to_rfc3339();
+                let row = json!({"status":"waiting", "holder":holder, "since":since,
                         "contention_observed":true, "wait_budget_ms":bound.as_millis() as u64});
-                    self.record_lease_wait(&row);
-                    waited = Some(row);
-                }
-                Ok(())
-            });
+                self.record_lease_wait(&row);
+                waited = Some(row);
+            }
+            Ok(())
+        });
         if let Some(mut row) = waited {
             row["status"] = json!(if outcome.is_ok() {
                 "acquired"

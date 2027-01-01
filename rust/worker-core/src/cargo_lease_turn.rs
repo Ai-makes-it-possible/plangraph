@@ -30,6 +30,14 @@ impl Turn {
         }
     }
 
+    /// Whether this waiter holds a place in a line; without one it retries at once.
+    pub fn kept(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.ticket.is_some();
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
     /// True once every earlier waiter has left. Without a kept line every waiter is ready.
     pub fn ready(&mut self) -> bool {
         #[cfg(target_os = "linux")]
@@ -141,16 +149,35 @@ mod linux {
         }
     }
 
-    fn lock(fd: &impl AsRawFd, how: libc::c_int) -> bool {
-        loop {
+    /// Lock the folder without ever blocking: short tries, then the caller gives up for now, so a
+    /// stalled holder cannot hold any waiter past its own deadline.
+    fn lock(fd: &impl AsRawFd) -> bool {
+        for _ in 0..50 {
             // SAFETY: the descriptor stays open for the call; flock keeps no pointers.
-            if unsafe { libc::flock(fd.as_raw_fd(), how) } == 0 {
+            if unsafe { libc::flock(fd.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
                 return true;
             }
-            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                return false;
-            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        false
+    }
+
+    fn unlock(fd: &impl AsRawFd) {
+        // SAFETY: the descriptor stays open for the call.
+        unsafe { libc::flock(fd.as_raw_fd(), libc::LOCK_UN) };
+    }
+
+    /// A name for the line of one target that fits a folder entry: the bytes in hex while short,
+    /// else a prefix and a hash of the whole name.
+    fn key(name: &[u8]) -> String {
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        if name.len() <= 100 {
+            return hex(name);
+        }
+        let hash = name.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        format!("{}-{hash:016x}", hex(&name[..48]))
     }
 
     fn entries(folder: &OwnedFd) -> Vec<(u64, std::ffi::OsString)> {
@@ -180,13 +207,7 @@ mod linux {
             let parent = target.parent()?;
             std::fs::create_dir_all(parent).ok()?;
             let parent = std::fs::canonicalize(parent).ok()?;
-            let hex: String = target
-                .file_name()?
-                .as_bytes()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            let (line, top) = (c(&hex), c(FOLDER));
+            let (line, top) = (c(&key(target.file_name()?.as_bytes())), c(FOLDER));
             let parent_fd = OwnedFd::from(File::open(&parent).ok()?);
             // A line folder that another waiter removed between our steps is made again.
             for _ in 0..4 {
@@ -203,8 +224,10 @@ mod linux {
         }
 
         fn take(folder: OwnedFd, parent: &OwnedFd, line: &CString) -> io::Result<Self> {
-            if !lock(&folder, libc::LOCK_EX) {
-                return Err(io::Error::last_os_error());
+            if !lock(&folder) {
+                return Err(io::Error::other(
+                    "the line folder is locked by a stalled waiter",
+                ));
             }
             let number = entries(&folder)
                 .iter()
@@ -229,7 +252,7 @@ mod linux {
             // SAFETY: the call returned a descriptor nothing else owns.
             let file = unsafe { File::from_raw_fd(fd) };
             let locked = lock_nonblocking(&file);
-            lock(&folder, libc::LOCK_UN);
+            unlock(&folder);
             if !locked {
                 return Err(io::Error::other("a fresh ticket could not be locked"));
             }
@@ -245,8 +268,10 @@ mod linux {
 
         /// True when no earlier ticket belongs to a live waiter; dead ones are removed.
         pub fn first(&self) -> bool {
-            if !lock(&self.folder, libc::LOCK_EX) {
-                return true;
+            // A folder another waiter holds for a moment: this waiter is not first yet and asks
+            // again on its next try, so the caller's deadline and stop checks keep running.
+            if !lock(&self.folder) {
+                return false;
             }
             let mut first = true;
             for (number, name) in entries(&self.folder) {
@@ -259,7 +284,7 @@ mod linux {
                 }
                 unlink(&self.folder, &name);
             }
-            lock(&self.folder, libc::LOCK_UN);
+            unlock(&self.folder);
             first
         }
     }

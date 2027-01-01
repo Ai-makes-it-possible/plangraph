@@ -274,4 +274,58 @@ mod tests {
         assert!(begun.elapsed() < Duration::from_millis(200));
         assert!(waiter.join().unwrap().is_err());
     }
+
+    /// A shared request whose first try failed under an exclusive holder is not queued behind an
+    /// older exclusive waiter: once it is compatible it takes the lease and the waiter stays out.
+    #[test]
+    fn a_shared_request_that_first_failed_passes_an_older_exclusive_waiter() {
+        use std::sync::{atomic::AtomicBool, atomic::Ordering::SeqCst, mpsc, Arc};
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("cargo-target");
+        let holder = try_exclusive_lease(&target).unwrap().unwrap();
+        let gate = Arc::new(AtomicBool::new(false));
+        let waiter = std::thread::spawn({
+            let (target, gate) = (target.clone(), gate.clone());
+            move || {
+                wait_for_lease(
+                    &target,
+                    Order::Line,
+                    Duration::from_millis(2500),
+                    || {
+                        if !gate.load(SeqCst) {
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
+                        try_exclusive_lease(&target)?
+                            .ok_or_else(|| io::ErrorKind::WouldBlock.into())
+                    },
+                    |_| Ok(()),
+                )
+                .map(drop)
+            }
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let (sent, received) = mpsc::channel();
+        let publisher = std::thread::spawn({
+            let target = target.clone();
+            move || {
+                let lease = wait_for_lease(
+                    &target,
+                    Order::Open,
+                    Duration::from_secs(5),
+                    || shared(&target),
+                    |_| Ok(()),
+                )
+                .expect("the shared request is served once it is compatible");
+                sent.send(lease).unwrap();
+            }
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        drop(holder);
+        let _shared = received
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the shared request took the lease before the older exclusive waiter");
+        gate.store(true, SeqCst);
+        assert!(waiter.join().unwrap().is_err());
+        publisher.join().unwrap();
+    }
 }

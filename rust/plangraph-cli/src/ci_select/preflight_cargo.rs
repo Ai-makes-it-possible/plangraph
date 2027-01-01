@@ -226,9 +226,13 @@ impl Admission {
         // Every step waits its turn for the bound the fleet states for a Cargo lease; a request
         // deadline that falls inside that wait ends it with the holder named.
         let end = Instant::now() + pg_worker_core::cargo_lease_wait::bound();
+        if let Some(reason) = self.stop_reason() {
+            return Err(failure(reason, "Cargo admission stopped"));
+        }
         // The place in the line is taken before the first attempt, so a newcomer never passes a
         // waiter that came first.
         let mut line = pg_worker_core::cargo_lease_turn::Turn::join(target);
+        let mut behind = false;
         let mut waiting = false;
         loop {
             if let Some(reason) = self.stop_reason() {
@@ -239,16 +243,13 @@ impl Admission {
                     "lease_timeout",
                     format!(
                         "cargo lease unavailable: target busy, {}",
-                        pg_worker_core::disk_runtime::lease_holder_line(target)
+                        cause(target, behind)
                     ),
                 ));
             }
             if Instant::now() >= self.request.deadline {
                 let held = if waiting {
-                    format!(
-                        " while waiting for the lease: {}",
-                        pg_worker_core::disk_runtime::lease_holder_line(target)
-                    )
+                    format!(" while waiting for the lease: {}", cause(target, behind))
                 } else {
                     String::new()
                 };
@@ -257,7 +258,9 @@ impl Admission {
                     format!("Cargo deadline expired before spawn{held}"),
                 ));
             }
-            if line.ready() {
+            let ready = line.ready();
+            behind = !ready;
+            if ready {
                 match cargo_cache::try_preflight_lease(target, pin) {
                     Ok(Some(lease)) => return Ok(lease),
                     Ok(None) => (),
@@ -272,14 +275,14 @@ impl Admission {
             if !waiting {
                 waiting = true;
                 self.emit("wait", "target_busy", None);
-                let how = if pg_worker_core::cargo_lease_turn::ORDERED {
+                let how = if line.kept() {
                     "waiting in order"
                 } else {
                     "waiting, this host keeps no order"
                 };
                 eprintln!(
                     "PREFLIGHT_WAIT cargo target busy, {}, {how}",
-                    pg_worker_core::disk_runtime::lease_holder_line(target)
+                    cause(target, behind)
                 );
             }
             let slice = RETRY.min(
@@ -345,6 +348,15 @@ impl Admission {
             );
         }
         (reason, code, text, binary)
+    }
+}
+
+/// What keeps the request waiting: an earlier request in the line, or the holder of the lease.
+fn cause(target: &Path, behind: bool) -> String {
+    if behind {
+        "queued behind an earlier request".into()
+    } else {
+        pg_worker_core::disk_runtime::lease_holder_line(target)
     }
 }
 
