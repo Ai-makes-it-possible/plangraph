@@ -31,6 +31,39 @@ pub(super) fn with_source_at<T>(
     Ok(value)
 }
 
+/// How long a release build waits for another process to give up the target's lease. The unit
+/// allows 45 minutes in all; the rest is left for the build.
+#[cfg(target_os = "linux")]
+const LEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+#[cfg(target_os = "linux")]
+const LEASE_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Take what `take` returns, trying again every `poll` while it is refused with `WouldBlock`
+/// (another process holds the cache) until `wait` has passed. The holder named by the refusal
+/// is written to the log when the wait starts and once a minute after. Any other error and the
+/// refusal at the end of the wait are returned as they are.
+#[cfg(target_os = "linux")]
+fn wait_while_held<T>(
+    mut take: impl FnMut() -> io::Result<T>,
+    wait: std::time::Duration,
+    poll: std::time::Duration,
+) -> io::Result<T> {
+    let start = std::time::Instant::now();
+    let mut told = None::<std::time::Instant>;
+    loop {
+        match take() {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock && start.elapsed() < wait => {
+                if told.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60)) {
+                    eprintln!("WAIT host-sync cargo target: {error}");
+                    told = Some(std::time::Instant::now());
+                }
+                std::thread::sleep(poll);
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Build from `source` and hold the target lease through artifact publication.
 pub(super) fn with_artifacts<T>(
     repo: &Path,
@@ -52,7 +85,11 @@ pub(super) fn with_artifacts<T>(
         resolve_child()
     })?;
     #[cfg(target_os = "linux")]
-    let _lease = pg_worker_core::cargo_cache::build_writer_lease(&pin, &target)?;
+    let _lease = wait_while_held(
+        || pg_worker_core::cargo_cache::build_writer_lease(&pin, &target),
+        LEASE_WAIT,
+        LEASE_POLL,
+    )?;
     let mut build = Command::new(cargo);
     build
         .current_dir(source.join("rust"))
@@ -95,14 +132,49 @@ fn target_with(
     resolve: impl FnOnce() -> io::Result<pg_worker_core::cargo_build_target::Placement>,
 ) -> io::Result<(pg_worker_core::cargo_build_target::Placement, PathBuf)> {
     let pin = resolve()?;
-    let expected = absolute_target(&pin.primary)?;
     let explicit = absolute_target(&explicit_target(repo)?)?;
-    let target = pg_worker_core::cargo_cache::require_writer_target(
-        repo,
-        Some(explicit.as_os_str()),
-        &expected,
-    )?;
+    let target = admitted_target(repo, &pin, &explicit)?;
     Ok((pin, target))
+}
+
+/// The placement's target, when the unit's `explicit` target names it or the same place on
+/// another build drive of the host: a host with several drives builds where the placement chose,
+/// whichever drive its unit file names. Any other value is refused as before.
+fn admitted_target(
+    repo: &Path,
+    pin: &pg_worker_core::cargo_build_target::Placement,
+    explicit: &Path,
+) -> io::Result<PathBuf> {
+    let expected = absolute_target(&pin.primary)?;
+    let named = if sibling_drive_target(pin, explicit)? {
+        expected.as_path()
+    } else {
+        explicit
+    };
+    pg_worker_core::cargo_cache::require_writer_target(repo, Some(named.as_os_str()), &expected)
+}
+
+/// Whether `explicit` is the placement's target path on one of the other build drives sampled
+/// with it.
+fn sibling_drive_target(
+    pin: &pg_worker_core::cargo_build_target::Placement,
+    explicit: &Path,
+) -> io::Result<bool> {
+    let Some(mount) = &pin.mount else {
+        return Ok(false);
+    };
+    let Ok(suffix) = pin.primary.strip_prefix(mount) else {
+        return Ok(false);
+    };
+    for sample in pin.samples.iter().flatten() {
+        if sample.eligible == Some(false) || sample.mount == *mount {
+            continue;
+        }
+        if absolute_target(&sample.mount.join(suffix))? == explicit {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Resolve an admitted target with any existing symlinks before validating its placement.
@@ -157,4 +229,128 @@ pub(super) fn publish(
         )));
     }
     Ok(installed_digest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_worker_core::cargo_build_target::{Placement, Sample};
+
+    fn sample(mount: &Path, eligible: bool) -> Sample {
+        Sample {
+            mount: mount.to_path_buf(),
+            eligible: Some(eligible),
+            ..Sample::default()
+        }
+    }
+
+    /// A placement on the drive `chosen` of two, with the build folder `plangraph/cargo-target`.
+    fn placement(chosen: &Path, other: &Path, other_eligible: bool) -> Placement {
+        Placement {
+            schema: 1,
+            primary: chosen.join("plangraph/cargo-target"),
+            mount: Some(chosen.to_path_buf()),
+            samples: Some(vec![sample(chosen, true), sample(other, other_eligible)]),
+            ..Placement::default()
+        }
+    }
+
+    fn checkout(dir: &Path) -> PathBuf {
+        let repo = dir.join("checkout");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        repo
+    }
+
+    /// The unit names the first drive and the placement chose the second: the build goes to the
+    /// second drive instead of being refused.
+    #[test]
+    fn a_unit_target_on_another_build_drive_builds_where_the_placement_chose() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("a"), dir.path().join("b"));
+        let pin = placement(&second, &first, true);
+        let unit = first.join("plangraph/cargo-target");
+        let target = admitted_target(&checkout(dir.path()), &pin, &unit).unwrap();
+        assert_eq!(target, second.join("plangraph/cargo-target"));
+    }
+
+    #[test]
+    fn the_unit_target_on_the_chosen_drive_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("a"), dir.path().join("b"));
+        let pin = placement(&first, &second, true);
+        let unit = first.join("plangraph/cargo-target");
+        let target = admitted_target(&checkout(dir.path()), &pin, &unit).unwrap();
+        assert_eq!(target, unit);
+    }
+
+    /// A target that is no drive's build folder, a drive the placement skipped, and a target
+    /// inside the checkout stay refused.
+    #[test]
+    fn a_target_on_no_listed_drive_is_still_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("a"), dir.path().join("b"));
+        let repo = checkout(dir.path());
+        let pin = placement(&second, &first, true);
+        let elsewhere = dir.path().join("c/plangraph/cargo-target");
+        let error = admitted_target(&repo, &pin, &elsewhere).unwrap_err();
+        assert!(
+            error.to_string().contains("must match the configured"),
+            "{error}"
+        );
+        let skipped = placement(&second, &first, false);
+        let unit = first.join("plangraph/cargo-target");
+        let error = admitted_target(&repo, &skipped, &unit).unwrap_err();
+        assert!(
+            error.to_string().contains("must match the configured"),
+            "{error}"
+        );
+        let inside = repo.join("target");
+        let error = admitted_target(&repo, &pin, &inside).unwrap_err();
+        assert!(
+            error.to_string().contains("overlaps the checkout"),
+            "{error}"
+        );
+    }
+
+    /// A target held by another process is waited for; the refusal at the end of the wait and any
+    /// other error come back unchanged.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_held_cache_is_waited_for_until_it_is_free_or_the_wait_ends() {
+        use std::time::Duration;
+        let busy = || io::Error::new(io::ErrorKind::WouldBlock, "cache lease held (holder pid 7)");
+        let mut tries = 0;
+        let taken = wait_while_held(
+            || {
+                tries += 1;
+                if tries < 4 {
+                    Err(busy())
+                } else {
+                    Ok(tries)
+                }
+            },
+            Duration::from_secs(10),
+            Duration::from_millis(1),
+        );
+        assert_eq!(taken.unwrap(), 4);
+        let never: io::Result<()> = wait_while_held(
+            || Err(busy()),
+            Duration::from_millis(30),
+            Duration::from_millis(1),
+        );
+        let error = never.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(error.to_string().contains("holder pid 7"), "{error}");
+        let mut other = 0;
+        let failed: io::Result<()> = wait_while_held(
+            || {
+                other += 1;
+                Err(io::Error::other("disk_low"))
+            },
+            Duration::from_secs(10),
+            Duration::from_millis(1),
+        );
+        assert!(failed.is_err());
+        assert_eq!(other, 1);
+    }
 }
