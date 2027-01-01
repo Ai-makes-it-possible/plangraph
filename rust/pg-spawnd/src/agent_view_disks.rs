@@ -281,7 +281,7 @@ fn read_early(
                     "backing_drive":limit.backing.map(letter),
                     "backing_unknown":limit.unknown,
                     "profiled":limit.floor.is_some(),
-                    "watched":false,
+                    "watched":false, "not_used":limit.not_used,
                     "reason":size.as_ref().err().map(why)});
                     Some((index, row))
                 })

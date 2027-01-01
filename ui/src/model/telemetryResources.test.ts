@@ -25,7 +25,7 @@ test("drive presentation distinguishes a missing reading, a reserve, and Windows
     { host: "tower-1", disks: [{ index: 1, status: "reached" }, { index: 2, status: "date", at: 172800 }] },
   ] } })
   expect(driveForecastText(low!, data.driveForecasts?.hosts[0]?.disks[0])).toBe("Keep-free mark reached")
-  expect(driveForecastText(guest!, data.driveForecasts?.hosts[0]?.disks[1])).toBe("Reaches it on about 1970-01-03")
+  expect(driveForecastText(guest!, data.driveForecasts?.hosts[0]?.disks[1])).toBe("Reaches the limit about 3 January")
   expect(driveForecastText(old!)).toBeNull()
 })
 
@@ -53,7 +53,7 @@ test("WSL reserves use the Free basis while keeping the guest headroom and forec
     .toBe("Keep-free mark reached on Windows drive D:")
   expect(root!.limitGb).toBe(708)
   expect(root!.usableFreeGb! - driveReserve(root!)!).toBe(root!.freeGb! - root!.limitGb!)
-  expect(driveForecastText(root!, { index: 0, status: "date", at: 172800, full: false })).toBe("Reaches it on about 1970-01-03")
+  expect(driveForecastText(root!, { index: 0, status: "date", at: 172800, full: false })).toBe("Reaches the limit about 3 January")
 })
 
 test("full-capacity forecasts give the limiting outcome its own wording", () => {
@@ -70,10 +70,20 @@ test("full-capacity forecasts give the limiting outcome its own wording", () => 
     ] },
   ] } })
   const [date, reached, beyond, flat] = driveForecasts!.hosts[0]!.disks
-  expect(driveForecastText(drive!, date)).toBe("Full on about 1970-01-03")
-  expect(driveForecastText(guest!, date)).toBe("Full on about 1970-01-03")
+  expect(driveForecastText(drive!, date)).toBe("Full on about 3 January")
+  expect(driveForecastText(guest!, date)).toBe("Full on about 3 January")
   expect(driveForecastText({ ...drive!, freeGb: 0 }, reached)).toBe("Full")
   expect(driveForecastText(drive!, beyond)).toBe("Full in more than a year")
   expect(driveForecastText(drive!, flat)).toBe("Not filling")
   expect(driveForecastText({ ...drive!, backingUnknown: true })).toBe("Space on its Windows drive not known")
+})
+
+test("a drive the profile keeps out of use carries its reason", () => {
+  const agents = readAgents({ hosts: [{ host: "tower-1", disks: [
+    { name: "/mnt/scratch", used_gb: 10, free_gb: 80, total_gb: 100, not_used: "failing disk" },
+    { name: "/mnt/work", used_gb: 10, free_gb: 80, total_gb: 100 },
+  ] }] })
+  const [scratch, work] = agents.hosts[0]!.disks!
+  expect(scratch!.notUsed).toBe("failing disk")
+  expect(work!.notUsed).toBeNull()
 })

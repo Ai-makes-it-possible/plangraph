@@ -1,0 +1,29 @@
+item = "plangraph:HOST-DRIVE-FILE-MADE-BY-SETUP-FASTEST-DRIVE-FIRST"
+[[point]]
+text = "By test: drives are ordered by measured speed"
+state = "proved"
+proof = "rust/worker-core/src/host_profile/propose/tests.rs::drives_are_ordered_by_measured_speed_not_by_room"
+[[point]]
+text = "real starts fill the first to min_free_gb, move on, return after cleaning"
+state = "proved"
+proof = "rust/worker-core/src/host_profile/fill_tests.rs::the_first_drive_is_filled_to_its_floor_then_the_next_and_the_first_again_after_cleanup"
+[[point]]
+text = "no percentage for a listed drive"
+state = "proved"
+proof = "rust/worker-core/src/host_profile/fill_tests.rs::no_percentage_applies_to_a_listed_drive_unless_one_is_set_explicitly"
+[[point]]
+text = "rollout leaves an existing file unchanged"
+state = "proved"
+proof = "rust/plangraph-cli/tests/site_host_profile.rs::propose_writes_a_missing_profile_and_never_replaces_one"
+[[point]]
+text = "a Settings change reaches the file, a stale one does not"
+state = "proved"
+proof = "rust/plangraph-cli/src/site/host_profile_set/tests.rs::a_change_against_an_older_reading_is_refused_and_a_current_one_goes_through"
+[[point]]
+text = "the Windows drive behind each image is found by evidence, the smaller free space counts, a wrong mapping fails a test and alarms"
+state = "proved"
+proof = "rust/plangraph-cli/src/oversight/checks/host_drives.rs::a_floor_too_low_for_the_drive_behind_the_disk_and_a_contradiction_are_findings"
+[[point]]
+text = "Live on tower-1, ws-build, dell-build: speeds and real drives are right, a start lands on the first drive with room, one owner change is read back"
+state = "live"
+proof = "preview of host-profile propose on the three hosts against their hand-written files, then the first real start after the file is adopted"

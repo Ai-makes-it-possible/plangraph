@@ -279,6 +279,27 @@ fn wsl_disks_keep_local_free_and_use_the_smaller_backing_free() {
     assert_eq!(found[0]["usable_free_gb"], Value::Null);
 }
 
+/// A drive the profile keeps out of use says why and gives no floor and no usable free space.
+#[test]
+fn an_excluded_drive_is_named_not_used_with_its_reason_and_no_usable_space() {
+    let table = format!(
+        "{FIVE}/dev/sdf /mnt/pgwork-c ext4 rw 0 0\n/dev/sdg /mnt/pgwork-excluded ext4 rw 0 0"
+    );
+    let found = profiled_rows(
+        &table,
+        &[
+            ("/mnt/pgwork-c", 12, None),
+            ("/mnt/pgwork-excluded", 30, None),
+        ],
+        false,
+        |_| Ok(size(100, 70, 30)),
+    );
+    assert_eq!(found[5]["not_used"], Value::Null);
+    assert_eq!(found[5]["limit_gb"], 12.0);
+    assert_eq!(found[6]["not_used"], "kernel log shows I/O errors");
+    assert_eq!(found[6]["limit_gb"], Value::Null);
+}
+
 /// A home folder contributes its floor to the VHDX-backed mount that holds it.
 #[test]
 fn home_folder_uses_its_holding_mounts_vhdx() {
@@ -360,7 +381,10 @@ fn profiled_rows(
             alarm_free_gb: None,
             cleanup_free_gb: None,
             ssd: false,
-            exclude: None,
+            // A fixture path ending in `-excluded` is a drive the profile keeps out of use.
+            exclude: path
+                .ends_with("-excluded")
+                .then(|| "kernel log shows I/O errors".to_owned()),
             wsl: letter.map(|letter| WslDisk {
                 vhdx: format!("{letter}:\\fixture.vhdx"),
                 task: "fixture".into(),

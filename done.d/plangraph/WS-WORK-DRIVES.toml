@@ -1,0 +1,5 @@
+item = "plangraph:WS-WORK-DRIVES"
+[[point]]
+text = "By check on the workstation: worktrees, caches and build directories of new runs sit on the two work disks; the WSL root is under 80% used; a run is refused with a named reason when every work disk is under its floor; a cleaning run is recorded with the space it freed; 15 writers built in parallel without a disk refusal."
+state = "live"
+proof = "lane-onebin live proof on the workstation; refusal under the floors: fill_tests.rs::the_first_drive_is_filled_to_its_floor_then_the_next_and_the_first_again_after_cleanup"

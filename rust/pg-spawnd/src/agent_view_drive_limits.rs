@@ -22,6 +22,8 @@ pub(super) struct DriveLimit {
     pub(super) floor: Option<u64>,
     pub(super) backing: Option<char>,
     pub(super) unknown: bool,
+    /// Why the profile keeps every listed drive of this mount out of use.
+    pub(super) not_used: Option<String>,
 }
 
 /// Home folders can share root. A configured backing disk needs its own mount.
@@ -105,10 +107,20 @@ pub(super) fn limits(
             let backing = guest
                 .then(|| backing(mount, &profiles, context.root))
                 .flatten();
+            let not_used = profiles
+                .iter()
+                .map(|drive| drive.exclude.clone())
+                .collect::<Option<Vec<_>>>()
+                .and_then(|reasons| reasons.into_iter().next());
             DriveLimit {
-                floor: profiles.iter().map(|drive| drive.min_free_gb).max(),
+                floor: profiles
+                    .iter()
+                    .filter(|drive| drive.exclude.is_none())
+                    .map(|drive| drive.min_free_gb)
+                    .max(),
                 backing,
                 unknown: guest && backing.is_none(),
+                not_used,
             }
         })
         .collect();

@@ -35,7 +35,7 @@ test("Drives keeps all computers and reports Windows caps and missing values in 
     await expect(drives.getByText("12 GiB", { exact: true })).toBeVisible()
     await expect(drives.getByText("on Windows drive E:", { exact: true })).toBeVisible()
     await expect(drives.getByText("50 GiB free inside Linux, keeps 5 GiB there", { exact: true })).toBeVisible()
-    await expect(drives.getByText("Reaches it on about 2026-12-27", { exact: true })).toBeVisible()
+    await expect(drives.getByText("Reaches the limit about 27 December", { exact: true })).toBeVisible()
     await expect(drives.getByRole("heading", { name: "coding-vm" }).locator("..")).toContainText(/No result came in time/i)
     expect(await drives.evaluate((a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), await chart.elementHandle())).toBe(true)
     await chart.getByLabel("About Disk used").press("Enter")
@@ -70,10 +70,10 @@ test("drive rows align on wide screens and fit four labeled readings on phones",
   await expect(row("soon")).toBeVisible()
   await expect(row(".cache")).toHaveCount(0)
   await expect(row("offline")).toContainText("A file or folder")
-  const warning = row("soon").getByText("Within 30 days", { exact: true })
+  const warning = row("soon").getByText(/^Reaches the limit about/)
   await expect(warning).toBeVisible()
   expect(await warning.evaluate((label) => label.closest(".text-warn") !== null)).toBe(true)
-  await expect(row("later").getByText("Within 30 days", { exact: true })).toHaveCount(0)
+  expect(await row("later").getByText(/^Reaches the limit about/).evaluate((label) => label.closest(".text-warn") !== null)).toBe(false)
   expect(await row("soon").getByRole("term").allTextContents()).toEqual(["Used", "Free", "Size", "Keep free"])
 
   const boxes = async (name: string) => {
@@ -82,7 +82,7 @@ test("drive rows align on wide screens and fit four labeled readings on phones",
       entry.getByRole("heading", { name, exact: true }),
       entry.locator("[aria-hidden=true]").first(),
       ...(await entry.locator("dd").all()),
-      entry.getByText(/Reaches it on about/),
+      entry.getByText(/Reaches the limit about/),
     ]
     return Promise.all(cells.map(async (cell) => (await cell.boundingBox())!))
   }
@@ -179,7 +179,7 @@ test("WSL reserves share the Free basis in Drives and the guest basis in Disk us
   await expect(row("/").getByText("732.5 GiB free inside Linux, keeps 708 GiB there", { exact: true })).toBeVisible()
   await expect(row("/mnt/image").getByText("292.6 GiB free inside Linux, keeps 276 GiB there", { exact: true })).toBeVisible()
   await expect(row("/mnt/reached").getByText("Keep-free mark reached", { exact: true })).toBeVisible()
-  await expect(row("/").getByText("Reaches it on about 2026-12-30", { exact: true })).toBeVisible()
+  await expect(row("/").getByText("Reaches the limit about 30 December", { exact: true })).toBeVisible()
   const chart = page.getByRole("region", { name: "Disk used", exact: true })
   const plot = chart.getByRole("img", { name: /^Disk used/ })
   await plot.press("End")

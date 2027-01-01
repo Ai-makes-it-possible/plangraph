@@ -171,7 +171,7 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
 function disk(value: Disk, sizeNumber?: (value: number) => string) {
   const { usedGb, freeGb, totalGb, reason } = value
   const known = usedGb !== null && freeGb !== null && totalGb !== null
-  const text = known ? `${compactStorage(usedGb, null, sizeNumber)} used, ${compactStorage(freeGb, null, sizeNumber)} free of ${compactStorage(totalGb, null, sizeNumber)}` : reasonWords(reason)
+  const text = value.notUsed ? `not used: ${value.notUsed}` : known ? `${compactStorage(usedGb, null, sizeNumber)} used, ${compactStorage(freeGb, null, sizeNumber)} free of ${compactStorage(totalGb, null, sizeNumber)}` : reasonWords(reason)
   return { ...value, text }
 }
 

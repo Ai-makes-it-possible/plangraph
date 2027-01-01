@@ -150,6 +150,9 @@ export function chartRows(chart: Chart, filters: Filters, start: number, today: 
 
 /** Format calendar days in UTC, independent of the reader's timezone. */
 export const utcDay = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10)
+/** The UTC day in words, such as `12 January`. */
+export const utcDayWords = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })
 
 /** Name the start of a row: its day, and its hour in an hourly chart. */
 export const utcRow = (seconds: number, step: number) =>

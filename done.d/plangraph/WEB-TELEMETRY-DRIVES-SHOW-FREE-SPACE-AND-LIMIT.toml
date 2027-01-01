@@ -1,0 +1,17 @@
+item = "plangraph:WEB-TELEMETRY-DRIVES-SHOW-FREE-SPACE-AND-LIMIT"
+[[point]]
+text = "By test: each drive row has used, free, size and limit or not measured"
+state = "proved"
+proof = "ui/src/model/telemetryResources.test.ts::drive presentation distinguishes a missing reading, a reserve, and Windows headroom"
+[[point]]
+text = "a WSL drive shows the smaller free space and names its Windows drive"
+state = "proved"
+proof = "rust/pg-spawnd/src/agent_view_disks_tests.rs::wsl_disks_keep_local_free_and_use_the_smaller_backing_free"
+[[point]]
+text = "the day of the limit comes from at least 3 days of history and is absent for a drive that does not fill"
+state = "proved"
+proof = "ui/src/model/telemetryResources.test.ts::full-capacity forecasts give the limiting outcome its own wording"
+[[point]]
+text = "Live: pictures of Telemetry, wide and phone, with the drives of all four computers"
+state = "live"
+proof = "ui/tests/telemetry-drives.spec.ts pictures after the merge"

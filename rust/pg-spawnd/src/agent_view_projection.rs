@@ -191,7 +191,8 @@ fn disks(found: &Value) -> Value {
                 "usable_free_gb":number("usable_free_gb"),"windows_drive":drive_letter(&row["windows_drive"]),
                 "backing_drive":drive_letter(&row["backing_drive"]),"backing_unknown":row["backing_unknown"] == true,
                 "profiled":row["profiled"] == true,
-                "watched":row["watched"] == true,"reason":reason})
+                "watched":row["watched"] == true,"reason":reason,
+                "not_used":row["not_used"].as_str().filter(|text| !text.is_empty() && text.len() <= 200)})
         })
         .collect()
 }

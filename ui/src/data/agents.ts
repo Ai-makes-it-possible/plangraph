@@ -54,6 +54,8 @@ export interface Disk {
   profiled: boolean
   /** Admission writes its work there. */
   watched: boolean
+  /** The profile keeps this drive out of use, for this reason. */
+  notUsed?: string | null
   reason: string | null
 }
 
@@ -128,7 +130,7 @@ export function readAgents(value: unknown): AgentsFile {
             const name = str(d.name)
             const numbers = { usedGb: measured(d.used_gb), freeGb: measured(d.free_gb), totalGb: measured(d.total_gb) }
             const drive = str(d.backing_drive)
-            return name ? { name, index, ...numbers, watched: d.watched === true, reason: str(d.reason), profiled: d.profiled === true,
+            return name ? { name, index, ...numbers, watched: d.watched === true, notUsed: str(d.not_used), reason: str(d.reason), profiled: d.profiled === true,
               limitGb: measured(d.limit_gb), usableFreeGb: measured(d.usable_free_gb),
               backingDrive: drive && /^[A-Z]:$/.test(drive) ? drive : null, backingUnknown: d.backing_unknown === true } : null
           })

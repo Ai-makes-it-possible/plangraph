@@ -1,6 +1,6 @@
 import type { AgentsFile, Disk } from "@/data/agents"
 import type { readResourceHistory } from "@/data/resourceHistory"
-import { DAY, FIVE_MINUTES, utcDay, type Chart, type DriveForecast, type Series, type TelemetryRange } from "@/data/telemetry"
+import { DAY, FIVE_MINUTES, utcDayWords, type Chart, type DriveForecast, type Series, type TelemetryRange } from "@/data/telemetry"
 import { compactStorage } from "@/lib/format"
 
 type History = ReturnType<typeof readResourceHistory>
@@ -72,7 +72,7 @@ export function driveForecastText(disk: Disk, forecast?: DriveForecast) {
   switch (forecast?.status) {
     case "date":
       if (forecast.at !== null) return forecast.full
-        ? `Full on about ${utcDay(forecast.at)}` : `Reaches it on about ${utcDay(forecast.at)}`
+        ? `Full on about ${utcDayWords(forecast.at)}` : `Reaches the limit about ${utcDayWords(forecast.at)}`
       break
     case "short_history": return "Less than three days of history"
     case "not_filling": return "Not filling"
