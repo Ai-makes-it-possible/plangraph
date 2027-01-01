@@ -24,9 +24,16 @@ fn version_works_without_host_configuration() {
     );
     assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
     for args in [
+        &[][..],
         &["unknown"][..],
         &["--version", "extra"],
         &["sample", "extra"],
+        &["observe"],
+        &["observe", "fern"],
+        &["observe", "fern", "extra"],
+        &["observe", ""],
+        &["observe", "--version"],
+        &["observe", "../fern"],
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -34,6 +41,8 @@ fn version_works_without_host_configuration() {
             output.stderr,
             b"pg-fleet-series: usage: pg-fleet-series sample\n"
         );
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
     }
 }
 

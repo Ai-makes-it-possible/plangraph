@@ -2,6 +2,7 @@ use super::*;
 include!("proc_fixture/readback.rs");
 include!("proc_fixture/capacity_cases.rs");
 mod shadow_gaps;
+mod shipped_order;
 mod writer_takeover;
 
 /// A live decision on a fixture host: 16 000 000 kB available (3 slots above the 3 GB floor

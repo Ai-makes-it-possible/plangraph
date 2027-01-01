@@ -1,0 +1,1 @@
+- The feeder can serve a second writer model whose one account must meet both its ordinary and its weekly floor, and `provider_limit_until` names the earliest reset of an account with fresh windows; the shipped policy still names only Sol.

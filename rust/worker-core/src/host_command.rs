@@ -137,11 +137,25 @@ pub(crate) fn output_file_before<T>(
             if status.success() {
                 stdout.rewind()?;
                 decode(stdout)
+            } else if ended_by_timeout(status) {
+                Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
             } else {
                 Err(io::Error::other("command failed"))
             }
         },
     )
+}
+
+/// Whether `timeout` ended the command: its own exit status, the status a transport passes on for
+/// a command killed with `--signal=KILL`, or the kill signal itself when no transport lies between.
+fn ended_by_timeout(status: std::process::ExitStatus) -> bool {
+    const TIMED_OUT: i32 = 124;
+    const KILLED: i32 = 137;
+    #[cfg(unix)]
+    let signalled = std::os::unix::process::ExitStatusExt::signal(&status) == Some(9);
+    #[cfg(not(unix))]
+    let signalled = false;
+    matches!(status.code(), Some(TIMED_OUT | KILLED)) || signalled
 }
 
 /// Run one command within the supplied deadline and preserve its exit status.

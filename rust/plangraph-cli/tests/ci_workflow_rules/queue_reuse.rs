@@ -379,3 +379,28 @@ fn the_publisher_runs_on_main_whatever_the_selection_says() {
     assert_eq!(publisher["needs"], "select");
     assert!(!publisher.to_string().contains("needs.select.outputs"));
 }
+
+/// The cache keys hash the lock files at the start of a job and the jobs save at its end: a lock file that
+/// an unlocked cargo call rewrites in between saves under another key, and the push skip never sees its own.
+#[test]
+fn the_lock_files_the_cache_keys_hash_need_no_update() {
+    let root = super::root();
+    for manifest in ["rust/Cargo.toml", "rust/worker/Cargo.toml"] {
+        let out = Command::new("cargo")
+            .args([
+                "metadata",
+                "--locked",
+                "--format-version",
+                "1",
+                "--manifest-path",
+            ])
+            .arg(root.join(manifest))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{manifest}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

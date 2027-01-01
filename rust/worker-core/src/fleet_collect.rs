@@ -1,10 +1,12 @@
 //! One observation of each writer host supplies both durable fleet projections.
 mod local;
+mod publication;
 mod route;
 
 pub use local::collect_local;
 pub use route::{peer, readiness};
 
+use self::publication::CollectedHost;
 use crate::{
     admission::{self, Capabilities, Demand, HostReading, RunClass},
     fleet_series::{self, Rss, Sample},
@@ -18,7 +20,7 @@ use std::{
     ffi::OsString,
     io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// One physical probe and its accompanying observations.
@@ -67,6 +69,13 @@ pub struct Readiness {
     pub cargo_free_bytes: Option<u64>,
 }
 
+/// A placement projection paired with the original sweep time at full precision.
+#[derive(Debug)]
+pub struct CheckedReadiness {
+    reading: Readiness,
+    checked_at: Duration,
+}
+
 /// Use the same state overrides as placement readers.
 pub fn state_path(home: &Path, lookup: impl Fn(&str) -> Option<OsString>) -> PathBuf {
     let env = |name| {
@@ -81,10 +90,14 @@ pub fn state_path(home: &Path, lookup: impl Fn(&str) -> Option<OsString>) -> Pat
 
 /// Current timestamp for file freshness and observation reporting.
 pub fn now() -> u64 {
+    precise_now().as_secs()
+}
+
+/// Wall-clock time for readiness validation and publication.
+pub fn precise_now() -> Duration {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs()
 }
 
 /// Include registered writer hosts and computers serving a worker deployment role.
@@ -106,13 +119,36 @@ fn has_deploy_role(host: &HostEntry, role: &str) -> bool {
     })
 }
 
-/// Serialize each collection round and evaluate freshness at its final timestamp.
+/// Publish a round supplied with whole-second evidence.
 pub fn publish<T: Into<Snapshot>>(
     state: &Path,
     registry: &HostRegistry,
-    clock: impl FnOnce() -> u64,
+    clock: impl Fn() -> u64,
     read: impl Fn(&HostEntry) -> io::Result<T> + Sync,
     ready: impl Fn(&HostEntry) -> Result<Readiness, String> + Sync,
+) -> io::Result<()> {
+    publish_checked(
+        state,
+        registry,
+        || Duration::from_secs(clock()),
+        read,
+        |host| {
+            let reading = ready(host)?;
+            Ok(CheckedReadiness {
+                checked_at: Duration::from_secs(reading.capabilities.checked_at),
+                reading,
+            })
+        },
+    )
+}
+
+/// Serialize each collection round and reevaluate readiness at publication.
+pub fn publish_checked<T: Into<Snapshot>>(
+    state: &Path,
+    registry: &HostRegistry,
+    clock: impl Fn() -> Duration,
+    read: impl Fn(&HostEntry) -> io::Result<T> + Sync,
+    ready: impl Fn(&HostEntry) -> Result<CheckedReadiness, String> + Sync,
 ) -> io::Result<()> {
     let dir = state.join("fleet");
     ensure_private_dir(&dir)?;
@@ -143,20 +179,21 @@ pub fn publish<T: Into<Snapshot>>(
             .map(|(host, job)| (host, job.join().expect("fleet read panicked")))
             .collect::<Vec<_>>()
     });
-    let now = clock();
+    let now = clock().as_secs();
     let mut hosts = Vec::new();
     let mut history_errors = Vec::new();
     for (host, observation) in results {
+        let mut checked_at = None;
         let (mut sample, mut reading, error) = match observation {
             Ok((row, readiness)) => {
                 let ts = row.observation.probe.ts_ms / 1000;
                 match admission::reading_age(now, ts) {
                     Ok(()) => {
-                        let current_readiness = readiness.and_then(|ready| {
-                            admission::host_ready_age(now, ready.capabilities.checked_at)?;
-                            Ok(ready)
+                        let readiness = readiness.map(|ready| {
+                            checked_at = Some(ready.checked_at);
+                            ready.reading
                         });
-                        let (sample, reading) = project(host, row, current_readiness);
+                        let (sample, reading) = project(host, row, readiness);
                         (sample, reading, None)
                     }
                     Err(reason) => (
@@ -180,17 +217,14 @@ pub fn publish<T: Into<Snapshot>>(
         let history_error = fleet_series::append_minute(&dir, &mut sample)
             .err()
             .map(|error| format!("{} history: {error}", host.id));
-        println!(
-            "{}",
-            serde_json::json!({"host":host.id,"at":now,"reading_at":reading.ts,
-            "readiness_at":reading.capabilities.as_ref().map(|ready| ready.checked_at),
-            "readiness_refusal":reading.readiness_refusal,
-            "running_writers":reading.running_writers,"writer_occupancy_refusal":reading.writer_occupancy_refusal,
-            "runs":sample.reachable.then_some(sample.runs),"ready":sample.reachable.then_some(sample.ready),
-            "collected":reading.observation_error.is_none(),"reason":reading.observation_error,"history_error":history_error})
-        );
-        history_errors.extend(history_error);
-        hosts.push(reading);
+        history_errors.extend(history_error.iter().cloned());
+        hosts.push(CollectedHost {
+            reading,
+            checked_at,
+            runs: sample.reachable.then_some(sample.runs),
+            ready: sample.reachable.then_some(sample.ready),
+            history_error,
+        });
     }
     // Identical registry snapshots need the same seed on every collecting worker.
     let demand = workers(registry)
@@ -200,7 +234,7 @@ pub fn publish<T: Into<Snapshot>>(
             mem_mb: 4096,
             cores: 1.0,
         });
-    admission::shadow::write_writer(state, now, demand, &hosts)?;
+    publication::write(state, &clock, demand, &mut hosts)?;
     if history_errors.is_empty() {
         Ok(())
     } else {
