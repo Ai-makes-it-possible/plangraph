@@ -39,26 +39,35 @@ export function groupSettings(settings: Setting[], query: string, onlyDiffers: b
     .map(([subject, rows]) => ({ subject, settings: rows.sort((a, b) => marked(a) - marked(b)) }))
 }
 
-/** Whether the running service uses the setting, in one line. */
+export const READ_BY_COMPUTER = "Read by this computer"
+
+/** The latest comparison with the reported value, in one line. */
 export function stateOf(setting: Setting, now: number, span = duration): string {
   const on = setting.seenOn ? ` on ${setting.seenOn}` : ""
-  if (setting.inForce === "yes") return `In force${on}`
-  if (setting.inForce === "no") return `Differs${on}: the service runs with ${setting.hidden ? "hidden" : setting.running ?? "another value"}`
+  if (setting.inForce === "yes") {
+    if (!setting.registry) return `In force${on}`
+    return setting.seenOn ? `${READ_BY_COMPUTER} (${setting.seenOn})` : READ_BY_COMPUTER
+  }
+  if (setting.inForce === "no") {
+    const report = setting.registry ? "this computer read" : "the service runs with"
+    return `Differs${on}: ${report} ${setting.hidden ? "hidden" : setting.running ?? "another value"}`
+  }
   const age = secondsSince(setting.answeredAt, now)
   const answered = age === null ? "Never answered." : `Last answer ${span(age)} ago.`
-  return `Unknown: ${setting.reason ?? "no report"}. ${answered}`
+  return `${setting.registry ? "Not known" : "Unknown"}: ${setting.reason ?? "no report"}. ${answered}`
 }
 
-/** Only a fresh running-service report can confirm this wish. */
+/** Confirm a wish when a fresh report matches the requested file value. */
 export function wishState(setting: Setting, wish: SettingWish, change: SettingChange | undefined): string {
   if (wish.unreadable) return "The saved edit could not be read."
   if (change?.state === "unknown") return `Unknown: ${change.reason ?? "the proposal could not be read"}`
   if (change?.state === "refused") return `Refused: ${change.reason ?? "the proposal was refused"}`
   if (change?.state === "undone") return "Undone"
   const value = change?.target ?? wish.value
-  if (value !== null && setting.value === String(value) && setting.running === String(value)
+  if ((!setting.registry || setting.inForce === "yes")
+      && value !== null && setting.value === String(value) && setting.running === String(value)
       && instant(setting.answeredAt) >= instant(wish.at)) {
-    return "In force"
+    return setting.registry ? READ_BY_COMPUTER : "In force"
   }
   return change?.state === "waiting" ? "Waiting" : "Saved"
 }

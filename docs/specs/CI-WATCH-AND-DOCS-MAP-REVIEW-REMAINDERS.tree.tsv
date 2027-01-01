@@ -1,0 +1,16 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/land/main_state.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/land/main_gh.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/land/main_state_tests.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/land/main_gh_tests.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/ci_watch/main_freeze.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/ci_watch/main_freeze_gh_tests.rs	write	yes	E1	implementation (changed)
+docs/ci-watch.md	write	yes	E1	implementation (changed)
+changelog.d/CI-WATCH-AND-DOCS-MAP-REVIEW-REMAINDERS.md	write	yes	E1	change record (new)
+capabilities.d/CI-WATCH-AND-DOCS-MAP-REVIEW-REMAINDERS.toml	write	yes	E1	capability and documentation (new)
+rust/plangraph-cli/src/ci_watch/main_freeze_gh.rs	write	yes	E1	implementation scope (changed)
+rust/plangraph-cli/src/ci_watch/main_freeze_tests.rs	write	yes	E1	complete Attempt fixture (changed)
+rust/plangraph-cli/src/land/main_skipped_tests.rs	write	yes	E1	complete Attempt fixture (changed)
+rust/plangraph-cli/src/oversight/checks/repo_tests.rs	write	yes	E1	complete Attempt fixture (changed)
+rust/plangraph-cli/src/ci_watch/queue_runs_tests.rs	read	yes	E1	base contract
+rust/worker-core/src/writer_docs_map_tests.rs	read	yes	E1	base contract

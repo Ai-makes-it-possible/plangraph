@@ -44,13 +44,21 @@ export function storage(values: readonly number[], number = basicNumber) {
   }) }
 }
 
-const threeDigits = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 }).format
+export const GIB = "GiB"
+export const BYTES_PER_GIB = 2 ** 30
 
-/** Format compact GB readings separately, sharing the unit only when both amounts use it. */
-export function compactStorage(used: number, total: number | null, significant = threeDigits): string {
-  const amount = (gb: number) => gb >= 1000
-    ? { text: significant(gb / 1000), unit: "TB" }
-    : { text: significant(gb), unit: "GB" }
+/** Keep fractional storage readings legible, including small nonzero samples. */
+export const storageNumber = (locale?: string) => new Intl.NumberFormat(locale, {
+  maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: "morePrecision",
+}).format
+
+const formatStorage = storageNumber()
+
+/** Format each published GiB amount independently, sharing a unit only when it matches. */
+export function compactStorage(used: number, total: number | null, format = formatStorage): string {
+  const amount = (gib: number) => gib >= 1024
+    ? { text: format(gib / 1024), unit: "TiB" }
+    : { text: format(gib), unit: GIB }
   const first = amount(used)
   if (total === null) return `${first.text} ${first.unit}`
   const last = amount(total)

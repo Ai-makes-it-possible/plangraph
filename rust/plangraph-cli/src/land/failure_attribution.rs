@@ -5,6 +5,7 @@ use crate::ci_watch::{
     github::{Gh, Github},
     logs, open_heads,
 };
+use crate::github_answers::Store;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -105,6 +106,7 @@ fn selection(manifest: &Manifest) -> Vec<PartIn> {
 /// Read the exact attempt's failed jobs with the same test parser as CI Watch.
 pub(super) fn attempt_tests(
     gh: &mut impl Github,
+    answers: &Store,
     manifest: &Manifest,
     run: u64,
     attempt: u64,
@@ -124,7 +126,7 @@ pub(super) fn attempt_tests(
         ));
     }
     let mut tests = BTreeSet::new();
-    for job in gh.pages(&format!("{endpoint}/jobs?per_page=100"), Some("jobs"))? {
+    for job in answers.completed_attempt_jobs(gh, run, attempt)? {
         // The rollup repeats upstream failures and cannot supply its own test IDs.
         if !crate::ci_watch::failed(&job) || job["name"] == "ci-gate" {
             continue;
@@ -155,6 +157,15 @@ pub(super) fn attempt_tests(
 
 /// Read a frozen train and print a fresh build command after removing the implicated stack.
 pub(super) fn run(home: &Path, flags: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
+    run_with_forge(home, flags, |repo| Gh { repo: repo.into() })
+}
+
+/// Execute the attribution command with the forge resolved from the frozen train's repository.
+fn run_with_forge<G: Github>(
+    home: &Path,
+    flags: &BTreeMap<String, String>,
+    forge: impl FnOnce(&str) -> G,
+) -> Result<Vec<String>, String> {
     let need = |flag: &str| {
         flags
             .get(flag)
@@ -193,16 +204,16 @@ pub(super) fn run(home: &Path, flags: &BTreeMap<String, String>) -> Result<Vec<S
         &protected,
     )?;
     let origin = git::out(repo, &["remote", "get-url", "origin"])?;
-    let mut gh = Gh {
-        repo: crate::ci_watch::github::repository(&origin)?,
-    };
-    let tests = attempt_tests(&mut gh, &manifest, run, attempt)?;
+    let slug = crate::ci_watch::github::repository(&origin)?;
+    let mut gh = forge(&slug);
+    let answers = Store::new(&crate::land_queue::state::dir(home), &slug);
+    let tests = attempt_tests(&mut gh, &answers, &manifest, run, attempt)?;
     let heads = manifest
         .parts
         .iter()
         .map(|part| (part.pr, part.head.as_str()))
         .collect();
-    let part_failures = open_heads::part_failure_owners(home, &gh.repo, &heads)?;
+    let part_failures = open_heads::part_failure_owners(home, &slug, &heads)?;
     let Some((dropped, remaining)) = attribute(repo, &manifest, &tests, &part_failures)? else {
         return Ok(vec![format!(
             "{candidate}: missing unique test ownership in part CI evidence or frozen test-file diffs"

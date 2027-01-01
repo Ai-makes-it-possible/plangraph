@@ -1,37 +1,108 @@
-//! Read published evidence over the same registry SSH/WSL routes used by the spawner.
-use super::{has_deploy_role, local::snapshot_path, Observation, Readiness};
+//! Read published snapshots and readiness over the registry's SSH and WSL routes.
+#[path = "route_identity.rs"]
+mod identity;
+
+use super::{
+    has_deploy_role, local::snapshot_path, CheckedReadiness, Observation, Readiness, Snapshot,
+};
 use crate::{
     admission::{check_host_ready, Capabilities, HostReadyError},
     host_command,
-    hosts::{HostEntry, HostRegistry},
+    hosts::{valid_id, HostEntry, HostRegistry, Os},
     run::record_file::{read_json, ReadError},
 };
 use chrono::{DateTime, Utc};
+use serde::{de::IgnoredAny, Deserialize};
 use serde_json::Value;
 use std::{
     io,
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
-const READ_LIMIT: Duration = Duration::from_secs(6);
+const SNAPSHOT_LIMIT: Duration = Duration::from_secs(5);
+const CONTROLLER_LIMIT: Duration = Duration::from_secs(5);
+const REMOTE_TIMEOUT: &str = "exec /usr/bin/timeout --signal=KILL 4s";
+const CONTROLLER: &str = "PG_FLEET_READY_CONTROLLER";
 
-/// Read one peer's private snapshot. The remote end does no measurement on this request.
-pub fn peer(host: &HostEntry) -> io::Result<Observation> {
-    let path = snapshot_path(host);
-    serde_json::from_slice(&remote_file(host, &path)?).map_err(io::Error::other)
+/// Read one peer's timer-published snapshot through the existing transport.
+pub fn peer(host: &HostEntry) -> io::Result<Snapshot> {
+    parse_snapshot(&remote_file(host, &snapshot_path(host))?)
 }
 
-/// Use the readiness timer's existing results, locally or from the registry's keeper.
+/// Decode typed fields separately so an out-of-range number has a schema location.
+fn parse_snapshot(bytes: &[u8]) -> io::Result<Snapshot> {
+    #[derive(Deserialize)]
+    struct StateDisk {
+        state_disk_free_bytes: Option<u64>,
+    }
+    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(snapshot_error(
+            bytes,
+            "invalid peer snapshot schema at root",
+        ));
+    }
+    let observation = serde_json::from_slice::<Observation>(bytes).map_err(|error| {
+        snapshot_error(
+            bytes,
+            &format!(
+                "invalid peer snapshot schema in observation at line {}, column {}",
+                error.line(),
+                error.column()
+            ),
+        )
+    })?;
+    let disk = serde_json::from_slice::<StateDisk>(bytes).map_err(|_| {
+        snapshot_error(
+            bytes,
+            "invalid peer snapshot schema at state_disk_free_bytes",
+        )
+    })?;
+    Ok(Snapshot {
+        observation,
+        state_disk_free_bytes: disk.state_disk_free_bytes,
+    })
+}
+
+/// Check JSON grammar independently of numeric representation and suppress payload values.
+fn snapshot_error(bytes: &[u8], schema: &str) -> io::Error {
+    let reason = match serde_json::from_slice::<IgnoredAny>(bytes) {
+        Err(error) => format!(
+            "invalid peer snapshot JSON at line {}, column {}",
+            error.line(),
+            error.column()
+        ),
+        Ok(_) => schema.to_owned(),
+    };
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+/// Use the readiness timer's existing results, locally or from the registry's controller.
 /// Keep the original check time so a new collector pass cannot renew old capabilities.
 pub fn readiness(
     home: &Path,
     registry: &HostRegistry,
     host: &HostEntry,
-) -> Result<Readiness, String> {
+) -> Result<CheckedReadiness, String> {
+    readiness_with(home, registry, host, Utc::now, read_controller, machine_id)
+}
+
+/// Resolve and validate existing evidence at the time each report finishes reading.
+fn readiness_with(
+    home: &Path,
+    registry: &HostRegistry,
+    host: &HostEntry,
+    clock: impl Fn() -> DateTime<Utc>,
+    read_controller: impl FnOnce(&HostEntry, &str) -> io::Result<Vec<u8>>,
+    machine_id: impl Fn(Option<&HostEntry>) -> io::Result<String>,
+) -> Result<CheckedReadiness, String> {
+    if !valid_id(&host.id) {
+        return Err("invalid host-ready identity".into());
+    }
     let relative = format!(".local/state/plangraph/host-ready/{}.json", host.id);
     let local_error = match read_json(&home.join(&relative)) {
-        Ok(row) => match parse_ready(&row, host, Utc::now()) {
+        Ok(row) => match parse_ready(&row, host, clock()) {
             Ok(ready) => return Ok(ready),
             Err(error @ HostReadyError::Failed(_)) => return Err(error.to_string()),
             Err(error) => error.to_string(),
@@ -39,31 +110,111 @@ pub fn readiness(
         Err(ReadError::Missing) => "missing host-ready report".into(),
         Err(ReadError::Invalid) => "unreadable host-ready report".into(),
     };
-    let mut keepers = registry
+    let remote = controller(registry).and_then(|controller| {
+        prove_distinct(registry, controller, machine_id)?;
+        let bytes = read_controller(controller, &relative).map_err(|err| err.to_string())?;
+        let row =
+            serde_json::from_slice(&bytes).map_err(|_| "invalid host-ready JSON".to_owned())?;
+        parse_ready(&row, host, clock()).map_err(|err| err.to_string())
+    });
+    remote.map_err(|error| format!("local: {local_error}; controller: {error}"))
+}
+
+/// Prefer the worker's explicit registry selection, or require one keeper declaration.
+fn controller(registry: &HostRegistry) -> Result<&HostEntry, String> {
+    let local = registry.self_host();
+    let mut candidates = registry
         .hosts
         .iter()
-        .filter(|entry| has_deploy_role(entry, "keeper"));
-    let Some(keeper) = keepers
+        .filter(|entry| match local.env.get(CONTROLLER) {
+            Some(name) if !name.trim().is_empty() => std::iter::once(&entry.id)
+                .chain(&entry.aliases)
+                .any(|alias| crate::hosts::same_name(alias, name)),
+            Some(_) => false,
+            None => has_deploy_role(entry, "keeper"),
+        });
+    let selected = candidates
         .next()
-        .filter(|keeper| keeper.id != registry.self_host().id && keepers.next().is_none())
-    else {
-        return Err(local_error);
+        .ok_or_else(|| "no registered readiness controller".to_owned())?;
+    if candidates.next().is_some() {
+        return Err("ambiguous readiness controller".into());
+    }
+    validate_controller_route(registry, selected).map_err(|error| error.to_string())?;
+    Ok(selected)
+}
+
+/// Require a distinct controller with a supported SSH transport.
+fn validate_controller_route(registry: &HostRegistry, host: &HostEntry) -> io::Result<()> {
+    if host.id == registry.self_host().id {
+        return Err(io::Error::other("refusing self SSH"));
+    }
+    if host.os != Os::Linux {
+        return Err(io::Error::other("no POSIX or WSL guest route"));
+    }
+    let route = host
+        .ssh_route()
+        .ok_or_else(|| io::Error::other("no SSH route"))?;
+    if identity::is_self_route(registry, host, &route) {
+        return Err(io::Error::other("refusing self SSH"));
+    }
+    ssh_command(&route, host.wsl_distro.as_deref()).map(drop)
+}
+
+/// A route that only shares a short label with this host must reach another machine.
+/// Refuse when both machine identities are equal, or when either cannot be read.
+fn prove_distinct(
+    registry: &HostRegistry,
+    controller: &HostEntry,
+    machine_id: impl Fn(Option<&HostEntry>) -> io::Result<String>,
+) -> Result<(), String> {
+    let ambiguous = controller.ssh_route().is_some_and(|route| {
+        identity::classify(registry, controller, &route) == identity::Route::Ambiguous
+    });
+    if !ambiguous {
+        return Ok(());
+    }
+    let local = machine_id(None)
+        .map_err(|err| format!("controller identity unproven: local machine id: {err}"))?;
+    let remote = machine_id(Some(controller))
+        .map_err(|err| format!("controller identity unproven: controller machine id: {err}"))?;
+    if local.eq_ignore_ascii_case(&remote) {
+        return Err("refusing self SSH".into());
+    }
+    Ok(())
+}
+
+/// Read the stable machine identity of this computer or of an SSH or WSL controller.
+fn machine_id(controller: Option<&HostEntry>) -> io::Result<String> {
+    let path = Path::new("/etc/machine-id");
+    let bytes = match controller {
+        None => std::fs::read(path)?,
+        Some(host) => remote_file(host, path)?,
     };
-    // Resolve the home in the guest shell. The outer quotes keep the script together
-    // when Windows SSH assembles the WSL command line.
-    let command = format!("exec cat -- ~/{relative}");
-    let bytes = if keeper.wsl_distro.is_some() {
-        read_ssh(keeper, &["sh", "-c", &format!("\"{command}\"")])
+    let id = String::from_utf8_lossy(&bytes).trim().to_owned();
+    if id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(id)
     } else {
-        read_ssh(keeper, &[&command])
-    };
-    let remote = bytes
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| {
-            serde_json::from_slice(&bytes).map_err(|_| "invalid host-ready JSON".into())
-        })
-        .and_then(|row| parse_ready(&row, host, Utc::now()).map_err(|error| error.to_string()));
-    remote.map_err(|error| format!("local: {local_error}; keeper: {error}"))
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid machine id",
+        ))
+    }
+}
+
+/// Read only the canonical report in the controller's home, with a destination process cap.
+fn read_controller(host: &HostEntry, relative: &str) -> io::Result<Vec<u8>> {
+    // The canonical ID is validated before interpolation. The guest command contains
+    // no Windows-shell substitutions, including when PowerShell is the default shell.
+    let request = format!("{REMOTE_TIMEOUT} cat -- ~/{relative}");
+    if host.wsl_distro.is_some() {
+        read_ssh(
+            host,
+            &["sh", "-c", &format!("\"{request}\"")],
+            CONTROLLER_LIMIT,
+        )
+    } else {
+        read_ssh(host, &[&request], CONTROLLER_LIMIT)
+    }
 }
 
 /// Read an absolute footprint path through either a POSIX shell or the WSL launcher.
@@ -79,29 +230,39 @@ fn remote_file(host: &HostEntry, path: &Path) -> io::Result<Vec<u8>> {
         {
             return Err(io::Error::other("invalid WSL snapshot path"));
         }
-        read_ssh(host, &["cat", "--", word])
+        read_ssh(
+            host,
+            &["/usr/bin/timeout", "--signal=KILL", "4s", "cat", "--", word],
+            SNAPSHOT_LIMIT,
+        )
     } else {
         read_ssh(
             host,
-            &[&format!("cat -- '{}'", word.replace('\'', "'\\''"))],
+            &[&format!(
+                "{REMOTE_TIMEOUT} cat -- '{}'",
+                word.replace('\'', "'\\''")
+            )],
+            SNAPSHOT_LIMIT,
         )
     }
 }
 
 /// Apply one hard cap including command startup, and accept only the bounded stdout.
-fn read_ssh(host: &HostEntry, args: &[&str]) -> io::Result<Vec<u8>> {
+fn read_ssh(host: &HostEntry, args: &[&str], limit: Duration) -> io::Result<Vec<u8>> {
     let route = host
         .ssh_route()
         .ok_or_else(|| io::Error::other("no SSH route"))?;
-    let mut command = host_command::ssh(&route)?;
-    if let Some(distro) = host.wsl_distro.as_deref() {
+    let mut command = ssh_command(&route, host.wsl_distro.as_deref())?;
+    host_command::output_before(command.args(args), limit, Some(Instant::now() + limit))
+}
+
+/// Assemble the registry's existing POSIX or WSL SSH transport.
+fn ssh_command(route: &str, distro: Option<&str>) -> io::Result<Command> {
+    let mut command = host_command::ssh(route)?;
+    if let Some(distro) = distro {
         command.args(host_command::wsl_exec(distro, None)?);
     }
-    host_command::output_before(
-        command.args(args),
-        READ_LIMIT,
-        Some(Instant::now() + READ_LIMIT),
-    )
+    Ok(command)
 }
 
 /// Retain only readiness fields that the shared chooser actually uses as evidence.
@@ -109,11 +270,9 @@ fn parse_ready(
     row: &Value,
     host: &HostEntry,
     now: DateTime<Utc>,
-) -> Result<Readiness, HostReadyError> {
-    let checked_at = check_host_ready(row, &host.id, now, None)?
-        .timestamp()
-        .try_into()
-        .map_err(|_| HostReadyError::InvalidTime)?;
+) -> Result<CheckedReadiness, HostReadyError> {
+    let checked = check_host_ready(row, &host.id, now, None)?;
+    let checked_at = u64::try_from(checked.timestamp()).map_err(|_| HostReadyError::InvalidTime)?;
     let gb_to_bytes = |value: &Value| value.as_u64()?.checked_mul(1 << 30);
     let disk_failed = row["failures"].as_array().is_some_and(|failures| {
         failures.iter().any(|failure| {
@@ -149,7 +308,7 @@ fn parse_ready(
     } else {
         gb_to_bytes(&row["disk_free_gb"])
     };
-    Ok(Readiness {
+    let reading = Readiness {
         capabilities: Capabilities {
             checked_at,
             sandbox_ok: row["sandbox_ok"].as_bool(),
@@ -164,6 +323,10 @@ fn parse_ready(
         },
         work_free_bytes,
         cargo_free_bytes: row["cargo_build"]["free_bytes"].as_u64(),
+    };
+    Ok(CheckedReadiness {
+        reading,
+        checked_at: Duration::new(checked_at, checked.timestamp_subsec_nanos()),
     })
 }
 
@@ -191,7 +354,7 @@ fn local_readiness_uses_the_sweep_verdict_and_disk_fields() {
     ]});
     let write = |row: &Value| std::fs::write(dir.join("fern.json"), row.to_string()).unwrap();
     write(&row);
-    let ready = readiness(home.path(), &registry, host).unwrap();
+    let ready = readiness(home.path(), &registry, host).unwrap().reading;
     assert_eq!(ready.capabilities.checked_at, at.timestamp() as u64);
     assert_eq!(ready.capabilities.sandbox_ok, Some(true));
     assert_eq!(ready.work_free_bytes, Some(80 << 30));
@@ -204,12 +367,11 @@ fn local_readiness_uses_the_sweep_verdict_and_disk_fields() {
     );
     row["work_drives"] = Value::Null;
     row["work_mounts"] = json!({"work-a":120,"work-b":90});
-    assert_eq!(
-        parse_ready(&row, host, now).unwrap().work_free_bytes,
-        Some(90 << 30)
-    );
+    let mounts = parse_ready(&row, host, now).unwrap().reading;
+    assert_eq!(mounts.work_free_bytes, Some(90 << 30));
     row["failures"] = json!(["disk: below floor"]);
-    assert_eq!(parse_ready(&row, host, now).unwrap().work_free_bytes, None);
+    let disk_failed = parse_ready(&row, host, now).unwrap().reading;
+    assert_eq!(disk_failed.work_free_bytes, None);
     row["ok"] = json!(false);
     row["failures"] = json!(["doctor: failed", "session: stopped"]);
     write(&row);
@@ -226,6 +388,10 @@ fn local_readiness_uses_the_sweep_verdict_and_disk_fields() {
     write(&row);
     assert_eq!(
         readiness(home.path(), &registry, host).unwrap_err(),
-        "host-ready identity mismatch"
+        "local: host-ready identity mismatch; controller: refusing self SSH"
     );
 }
+
+#[cfg(test)]
+#[path = "route_cases.rs"]
+mod cases;

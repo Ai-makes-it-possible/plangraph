@@ -1,0 +1,1 @@
+Give the pool build of the PostgreSQL integration fixtures the limit of its hosted twin (30 minutes, 1785 seconds), because a pool run starts with an empty target, cargo home and compiler cache and the cold build took 1004 to 1154 seconds against a 1065 second limit. No step is skipped and no test is removed.

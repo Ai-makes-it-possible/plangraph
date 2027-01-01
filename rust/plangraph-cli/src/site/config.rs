@@ -14,6 +14,7 @@ pub const DEFAULT_PATH: &str = ".config/plangraph/site.toml";
 #[serde(deny_unknown_fields, default)]
 pub struct SiteConfig {
     pub paths: Paths,
+    pub work_places: Option<WorkPlaces>,
     pub host_run: HostRun,
     pub keeper: Keeper,
     pub resume: Resume,
@@ -25,6 +26,15 @@ pub struct SiteConfig {
     /// Keeper project name -> its repository and pause, for `sessions.waiting`.
     pub projects: BTreeMap<String, Project>,
     pub sessions_waiting: SessionsWaiting,
+}
+
+/// Local writer directories and the mount paths excluded from growing work data.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WorkPlaces {
+    pub hand_writer_root: Option<String>,
+    pub build_root: Option<String>,
+    pub must_not_grow: Vec<String>,
 }
 
 /// `[projects.NAME]`: one Keeper project.

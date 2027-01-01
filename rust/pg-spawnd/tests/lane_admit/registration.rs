@@ -22,6 +22,7 @@ fn keeper_batch(state: &Path, repo: &Path) -> Value {
         .unwrap();
     let base = std::str::from_utf8(&base.stdout).unwrap().trim();
     std::fs::write(state.join("token"), "fixture-token").unwrap();
+    crate::keeper_cli_fixture::bridge(state);
     write_private_executable(
         state.join("pg"),
         r#"#!/bin/sh
@@ -33,7 +34,7 @@ claim-batch)
 release)
     printf '%s\n' "$3" >> "$PG_TOKEN_FILE.released"
     test -z "$FIXTURE_FAIL_RELEASE" || exit 91
-    printf '{}';;
+    printf '{"key":"%s"}' "$3";;
 *) exit 99;;
 esac
 "#,
@@ -274,8 +275,9 @@ with patch.object(asyncio, 'create_subprocess_exec', run), \
 fn batch_placement_and_registration_share_the_local_registry_id() {
     let state = tempfile::tempdir().unwrap();
     let state = state.path();
-    let config = state.join("plangraph");
-    std::fs::create_dir(&config).unwrap();
+    let config_home = state.join("config");
+    let config = config_home.join("plangraph");
+    std::fs::create_dir_all(&config).unwrap();
     std::fs::write(
         config.join("hosts.json"),
         include_str!("../../../../docs/schemas/examples/hosts.example.json"),
@@ -296,7 +298,7 @@ fn batch_placement_and_registration_share_the_local_registry_id() {
         super::lane_request_with(state, request, |command| {
             keeper_environment(command, state, "demo:ONE");
             command
-                .env("XDG_CONFIG_HOME", state)
+                .env("XDG_CONFIG_HOME", &config_home)
                 .env_remove("PLANGRAPH_HOST_NAME")
                 .env_remove("PLANGRAPH_PLACED_HOST")
                 .env_remove("PLANGRAPH_PLACEMENT_REASON");
@@ -861,6 +863,7 @@ fn direct_registration_validates_the_owner_incident_against_the_admitted_roster(
         state.path(),
         "plangraph",
         r#"#!/bin/sh
+if [ "$1 $2 $3" = "keeper-policy client --" ]; then shift 3; exec "${0%/*}/pg" "$@"; fi
 test "$1 $2 $3" = "batch admit --record-owner-incident" || exit 91
 IFS= read -r card
 case "$card" in *'"item_keys":["demo:INCIDENT"]'*) ;; *) exit 92 ;; esac
@@ -899,7 +902,7 @@ fn owner_incident_timeout_leaves_no_writer_or_claim() {
     pg_worker_core::executable_test_support::write_ready_script(
         state,
         "plangraph",
-        "#!/bin/sh\ntest \"$1 $2 $3\" = 'batch admit --record-owner-incident' || exit 91\nprintf '%s\\n' \"$$\" > \"$PG_TOKEN_FILE.incident\"\nexec sleep 20\n",
+        "#!/bin/sh\nif [ \"$1 $2 $3\" = 'keeper-policy client --' ]; then shift 3; exec \"${0%/*}/pg\" \"$@\"; fi\ntest \"$1 $2 $3\" = 'batch admit --record-owner-incident' || exit 91\nprintf '%s\\n' \"$$\" > \"$PG_TOKEN_FILE.incident\"\nexec sleep 20\n",
     );
     let error = super::lane_request_with(
         state,

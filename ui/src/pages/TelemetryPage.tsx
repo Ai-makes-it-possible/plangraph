@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { AgentsFile } from "@/data/agents"
 import { projectName, type GroupsFile } from "@/data/groups"
 import { loadFile, type Loaded } from "@/data/load"
@@ -10,7 +10,6 @@ import { pageRange, SPANS, telemetryView, utcInput, type Track } from "@/model/t
 import { Note } from "@/shell/Note"
 import { PageTitle } from "@/shell/PageTitle"
 import { diskDetails, historyRange, resourceCharts } from "@/model/telemetryResources"
-import { Colours } from "./ProjectMark"
 import { useResourceHistory } from "@/data/resourceHistory"
 import { hasPicture, TelemetryCard } from "./TelemetryCard"
 import { TelemetryDates, TelemetryFilters, TelemetrySpans } from "./TelemetryControls"
@@ -32,7 +31,6 @@ export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?:
   const from = options.get("from") ?? undefined
   const to = options.get("to") ?? undefined
   const data = file?.ok ? file.data : null
-  const projects = useContext(Colours)
   const selected = data && pageRange(data.charts, data.today, span, from, to)
   const wantsHistory = !!(selected && (span === "1" || (span === "own" && selected.to > selected.from && selected.to - selected.from <= DAY &&
     selected.to > data.today - DAY && selected.from < data.today + DAY)))
@@ -43,10 +41,10 @@ export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?:
     const bounds = historyRange(history)
     const range = span === "1" && bounds && bounds.to > data.today ? bounds : pageRange(data.charts, data.today, span, from, to)
     const charts = resourceCharts(data.charts, history, range, wantsHistory && !!historyFile)
-    const view = telemetryView(charts, { project, computer, model }, grouping, range, data.today, projects,
-      (series) => diskDetails(agents, history, series))
+    const view = telemetryView(charts, { project, computer, model }, grouping, range, data.today,
+      (series) => diskDetails(agents, history, series), data.charts, agents?.hosts.map(({ host }) => host))
     return { range, view }
-  }, [data, project, computer, model, grouping, span, from, to, wantsHistory, history, historyFile, projects, agents])
+  }, [data, project, computer, model, grouping, span, from, to, wantsHistory, history, historyFile, agents])
 
   return (
     <div className="mx-auto grid w-full max-w-7xl gap-3 p-3 sm:p-4">

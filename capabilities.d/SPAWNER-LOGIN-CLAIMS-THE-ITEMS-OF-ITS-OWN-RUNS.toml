@@ -1,2 +1,5 @@
 ["pg-spawnd batch-steps"]
 documentation = "docs/operations/batch-step-runner-actions.md"
+
+["Keeper lease requests with a spawner login"]
+documentation = "docs/KEEPER.md#cli-pg"

@@ -1,31 +1,30 @@
 import { useId, useRef } from "react"
 import { Info } from "lucide-react"
-import { Trend } from "@/components/Trend"
+import { Trend, TrendSwatch } from "@/components/Trend"
 import { DAY, type Chart, type TelemetryRange } from "@/data/telemetry"
-import { compactStorage, secondsSince } from "@/lib/format"
+import { compactStorage, GIB, secondsSince } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
-import { metricInk } from "@/model/metricColours"
-import { telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
+import { plotKey, telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
 import { TelemetryExport } from "./TelemetryExport"
 
 type Formats = ReturnType<typeof useFormats>
-const ink = "inline-block h-0 w-4 shrink-0 border-t-2"
 
 /** The newest measured row, ignoring gaps at the end. */
 const newest = (track: Track) => track.rows.findLast(({ value }) => value !== null)
 
 /** Use hours for seconds and percent for disks with known capacity. */
-function reading(value: number, chart: Chart, format: Formats["significant"], capacity?: number) {
-  return capacity ? `${format(Math.round(value / capacity * 100))} %`
-    : chart.unit === "seconds" ? `${format(value / 3600)} h` : format(value)
+function reading(value: number, chart: Chart, { significant, storageNumber }: Formats, capacity?: number) {
+  return capacity ? `${significant(Math.round(value / capacity * 100))} %`
+    : chart.unit === "seconds" ? `${significant(value / 3600)} h`
+    : chart.unit === GIB ? compactStorage(value, null, storageNumber) : significant(value)
 }
 
 /** Add used and total storage to a percentage and name partial daily sums. */
 function latestText(track: Track, chart: Chart, today: number, formats: Formats) {
   const row = newest(track)
   if (row?.value == null) return null
-  const value = reading(row.value, chart, formats.significant, track.capacity)
-  const size = track.capacity && compactStorage(row.value, track.capacity, formats.significant)
+  const value = reading(row.value, chart, formats, track.capacity)
+  const size = track.capacity && compactStorage(row.value, track.capacity, formats.storageNumber)
   const partial = chart.step === DAY && !chart.average && row.until === null && row.at === today
   return `${value}${size ? ` · ${size}` : ""}${partial ? " · today so far" : ""}`
 }
@@ -37,8 +36,7 @@ const canPlot = (tracks: Track[]) => tracks.some(({ rows }) => rows.filter(({ va
 function pictureGroups({ chart, tracks }: Measurement) {
   const pictures = new Map<string, Track[]>()
   for (const track of tracks) {
-    const computer = chart.id === "disk" ? track.computer ?? "All computers" : ""
-    const key = JSON.stringify([computer, !!track.capacity])
+    const key = plotKey(chart, track.computer, track.capacity)
     const prior = pictures.get(key)
     if (prior) prior.push(track)
     else pictures.set(key, [track])
@@ -53,7 +51,8 @@ export const hasPicture = ({ tracks }: Measurement) => canPlot(tracks)
 function Picture({ tracks, label, axis, chart, suggestWeek }: {
   tracks: Track[]; label: string; axis: TelemetryRange & { shortened: boolean }; chart: Chart; suggestWeek: boolean
 }) {
-  const { axisDate, axisTime, significant } = useFormats()
+  const formats = useFormats()
+  const { axisDate, axisTime, significant } = formats
   if (!tracks.length) return null
   if (!canPlot(tracks) || axis.from >= axis.to) {
     return <p className="text-xs text-muted-foreground">{chart.step === DAY
@@ -69,7 +68,7 @@ function Picture({ tracks, label, axis, chart, suggestWeek }: {
     return { label: `${id} ${label}`, colour, values: anchors.map((at) => byTime.get(at) ?? null) }
   })
   const high = percent ? 100 : Math.max(1, ...measured.map(({ value }) => value!))
-  const format = (value: number) => percent ? `${significant(Math.round(value))} %` : reading(value, chart, significant)
+  const format = (value: number) => percent ? `${significant(Math.round(value))} %` : reading(value, chart, formats)
   const date = (at: number) => axisDate(at * 1000)
   const clock = (at: number) => axisTime(at * 1000)
   const time = (at: number) => chart.step === DAY ? date(at) : `${date(at)} ${clock(at)}`
@@ -104,7 +103,7 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
   const publication = publishedAt ?? (chart.step < DAY ? chart.through : null)
   const axis = telemetryAxis(range, chart.step, publication, Math.min(range.to, ...observations))
   const pictures = pictureGroups(entry)
-  const unit = chart.unit === "seconds" ? "" : chart.id === "disk" && tracks.every(({ capacity }) => capacity) ? "%" : chart.unit
+  const unit = chart.unit === "seconds" || chart.unit === GIB || tracks.every(({ capacity }) => capacity) ? "" : chart.unit
   return (
     <section aria-labelledby={id} className={`grid min-w-0 content-start gap-2 rounded-xl border bg-card p-3 ${chart.id === "disk" && hasPicture(entry) ? "min-[1100px]:col-span-2" : ""}`}>
       <div className="flex min-w-0 items-start gap-1">
@@ -141,9 +140,11 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
             {!single && <div className="flex min-w-0 flex-wrap gap-x-2" aria-label="Series" role="group">
               {lines.map((track) => <button key={track.id} type="button" aria-pressed={shown(track.id)} onClick={() => toggle(track.id)}
                 className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-1 rounded px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring aria-pressed:font-medium aria-[pressed=false]:line-through">
-                <span {...metricInk(track.colour)} className={`${ink} border-current ${track.colour.dashed ? "border-dashed" : ""}`} aria-hidden />
+                <TrendSwatch colour={track.colour} point />
                 <span className="min-w-0 wrap-anywhere">{track.label} <span className="tabular-nums text-muted-foreground">{latestText(track, chart, today, formats)}</span></span>
               </button>)}
+              {new Set(lines.map(({ colour }) => JSON.stringify(colour))).size < lines.length &&
+                <p className="basis-full text-xs text-muted-foreground">Line styles repeat.</p>}
             </div>}
             <Picture tracks={single ? lines : lines.filter(({ id }) => shown(id))} label={[chart.title, computer].filter(Boolean).join(" · ")}
               axis={axis} chart={chart} suggestWeek={range.to - range.from < 7 * DAY} />

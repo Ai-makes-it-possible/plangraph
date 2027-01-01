@@ -37,7 +37,8 @@ fn invalid(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
-fn durable_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Atomically publish a private file and sync its parent directory.
+pub fn durable_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_private(path, bytes)?;
     #[cfg(unix)]
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -348,11 +349,21 @@ pub fn publish_recovered_checked(
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
 pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
+    chain_changed_after(state, run, || Ok(()))
+}
+
+/// Publish the chain file under the journal lock before waking page consumers.
+pub(super) fn chain_changed_after(
+    state: &Path,
+    run: &str,
+    commit: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let path = super::record::run_dir(state, run)
         .map_err(io::Error::other)?
         .join("record.json");
     let journal = Journal::open(state)?;
     let published = journal.recover()?;
+    commit()?;
     match super::record_file::read_json(&path) {
         Ok(row) => {
             let relative = path

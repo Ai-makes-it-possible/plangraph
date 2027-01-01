@@ -1,7 +1,7 @@
 use super::*;
 use pg_worker_core::{
     admission::Capabilities,
-    fleet_collect::{self as collector, Observation, Readiness},
+    fleet_collect::{self as collector, Observation, Readiness, Snapshot},
     host_probe::HostProbe,
     hosts::{HostEntry, HostRegistry},
 };
@@ -81,6 +81,15 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
     };
     let build = feeder.at("build-mount");
     fs::create_dir_all(build.join("plangraph/cargo-target")).unwrap();
+    fs::create_dir_all(state.join("fleet")).unwrap();
+    let disk_bytes = pg_worker_core::disk_runtime::disk_space(&state.join("fleet"))
+        .unwrap()
+        .free;
+    let snapshot = |observation| {
+        let mut row = serde_json::to_value(observation).unwrap();
+        row["state_disk_free_bytes"] = json!(disk_bytes);
+        serde_json::from_value::<Snapshot>(row).unwrap()
+    };
     let tick = || {
         let output = feeder
             .feed_command()
@@ -94,7 +103,7 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
         &state,
         &registry,
         || at,
-        |host| Ok(observation(&host.id, 0)),
+        |host| Ok(snapshot(observation(&host.id, 0))),
         ready,
     )
     .unwrap();
@@ -112,6 +121,10 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
                 "{row}"
             );
             assert_eq!(placement["candidates"][host]["rank"], index + 1, "{row}");
+            assert_eq!(
+                placement["candidates"][host]["state_disk_free_bytes"], disk_bytes,
+                "{row}"
+            );
             // The feeder's separate runs fixture is empty, so its fallback would report zero.
             assert_eq!(placement["candidates"][host]["running_writers"], 2, "{row}");
         }
@@ -140,7 +153,7 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
                             "fixture peer timed out",
                         ));
                     }
-                    Ok(observation(&host.id, 0))
+                    Ok(snapshot(observation(&host.id, 0)))
                 },
                 ready,
             )
@@ -164,6 +177,10 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
         candidates["juniper"]["refusal"],
         "unknown: host unreachable"
     );
+    assert_eq!(
+        candidates["juniper"]["observation_error"],
+        "fixture peer timed out"
+    );
     let series = fs::read_to_string(state.join("fleet/juniper.ndjson")).unwrap();
     let last: Value = serde_json::from_str(series.lines().last().unwrap()).unwrap();
     assert_eq!(last["reachable"], false);
@@ -180,7 +197,7 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
             if host.id == "heather" {
                 row.running_writers = None;
             }
-            Ok(row)
+            Ok(snapshot(row))
         },
         ready,
     )
@@ -190,6 +207,8 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
     assert_eq!(row["rank"], Value::Null);
     assert_eq!(row["load_per_core"], Value::Null);
     assert!(row["refusal"].as_str().unwrap().ends_with("s old"), "{row}");
+    assert_eq!(row["observation_error"], "unknown: reading 121 s old");
+    assert!(row["state_disk_free_bytes"].is_null(), "{row}");
     let unknown = &stale["placement"]["candidates"]["heather"];
     assert_eq!(unknown["running_writers"], Value::Null);
     assert_eq!(unknown["rank"], Value::Null);
@@ -197,4 +216,31 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
         unknown["refusal"],
         "unknown: writer occupancy (sample did not report a count)"
     );
+
+    let diagnostics = [
+        ("heather", "invalid peer snapshot JSON at line 2, column 12"),
+        (
+            "juniper",
+            "invalid peer snapshot schema at state_disk_free_bytes",
+        ),
+    ];
+    collector::publish(
+        &state,
+        &registry,
+        || at,
+        |host| {
+            if let Some((_, reason)) = diagnostics.iter().find(|(id, _)| *id == host.id) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, *reason));
+            }
+            Ok(snapshot(observation(&host.id, 0)))
+        },
+        ready,
+    )
+    .unwrap();
+    let partial = tick();
+    for (host, reason) in diagnostics {
+        let row = &partial["placement"]["candidates"][host];
+        assert_eq!(row["observation_error"], reason, "{row}");
+        assert_eq!(row["refusal"], "unknown: host unreachable", "{row}");
+    }
 }

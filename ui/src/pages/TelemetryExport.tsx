@@ -35,7 +35,7 @@ export function TelemetryExport({ chart, tracks, pageRange, today }: {
     setOpen(true)
   }
   const download = () => {
-    const contents = format === "csv" ? telemetryCsv(rows, chart.step, range)
+    const contents = format === "csv" ? telemetryCsv(rows, chart.step, range, chart.unit)
       : JSON.stringify(telemetryRecords(rows, chart.step, range), null, 2)
     const link = document.createElement("a")
     const url = URL.createObjectURL(new Blob([contents], {

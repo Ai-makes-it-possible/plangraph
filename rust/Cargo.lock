@@ -2629,6 +2629,7 @@ dependencies = [
  "postgres",
  "rand 0.9.5",
  "regex",
+ "same-file",
  "saphyr",
  "serde",
  "serde_json",

@@ -60,6 +60,7 @@ fn green_jobs(tier: &str) -> Vec<Job> {
         .collect()
 }
 
+/// Start with a fixture that has no recorded job or step finish times.
 fn attempt(
     number: u32,
     status: &str,
@@ -74,6 +75,7 @@ fn attempt(
         conclusion: conclusion.map(Into::into),
         started,
         concluded: started,
+        completion_times: vec![],
         tier: tier.into(),
         jobs,
     }
@@ -106,6 +108,95 @@ fn green_run(id: u64, event: &str) -> Run {
 
 fn state(runs: &[Run], now: i64) -> State {
     evaluate(&matrix(), runs, 0, now, T)
+}
+
+/// A full push's successful first attempt cannot admit landing while a rerun still has work.
+#[test]
+fn a_progressing_rerun_keeps_a_full_main_tip_pending_after_a_green_push() {
+    let mut push = green_run(7, "push");
+    let began = 1_000;
+    let finished_job = began + T + 60;
+    let mut rerun = attempt(
+        2,
+        "in_progress",
+        None,
+        began,
+        "hosted",
+        vec![job("rust", "failure")],
+    );
+    rerun.completion_times = vec![finished_job];
+    let mut schedule = green_run(8, "schedule");
+    schedule.attempts.push(rerun.clone());
+    push.attempts.push(rerun);
+    let now = finished_job + 1;
+    let verdict = state(std::slice::from_ref(&push), now);
+    assert_eq!(verdict, State::Pending);
+    assert_eq!(admit(&verdict, None), Err("main_pending"));
+    assert_eq!(
+        admit(&verdict, Some("EXCEPTION:main-red-fix")),
+        Err("main_pending")
+    );
+    assert!(
+        matches!(state(std::slice::from_ref(&push), finished_job + T),
+        State::Red { blocking } if blocking[0].attempt == 2 && blocking[0].stalled)
+    );
+
+    let rerun = push.attempts.last_mut().unwrap();
+    rerun.status = "completed".into();
+    rerun.conclusion = Some("failure".into());
+    rerun.concluded = now;
+    assert!(matches!(state(std::slice::from_ref(&push), now),
+        State::Red { blocking } if blocking[0].attempt == 2 && !blocking[0].stalled));
+    let rerun = push.attempts.last_mut().unwrap();
+    rerun.conclusion = Some("success".into());
+    rerun.jobs = green_jobs("hosted");
+    assert_eq!(
+        state(&[push.clone(), schedule.clone()], now),
+        State::Pending
+    );
+    schedule.refname = "fixture-other-ref".into();
+    assert_eq!(state(&[push.clone(), schedule], now), State::Green);
+    assert_eq!(state(&[push], now), State::Green);
+}
+
+/// Main admission uses the same inactivity boundary as the stalled verdict.
+#[test]
+fn stall_age_resets_only_on_valid_attempt_progress() {
+    let started = 1_000;
+    let recent = started + 2 * T;
+    let future = recent + 2 * T;
+    for (case, times, last_progress) in [
+        ("no completions", vec![], started),
+        ("invalid completions", vec![0, started - 1, future], started),
+        (
+            "latest valid completion",
+            vec![recent, future, started + T, 0, started - 1],
+            recent,
+        ),
+    ] {
+        let mut current = attempt(1, "in_progress", None, started, "hosted", vec![]);
+        current.completion_times = times;
+        let runs = [run(7, "push", vec![current])];
+        let pending = state(&runs, last_progress + T - 1);
+        assert_eq!(pending, State::Pending, "{case}");
+        assert_eq!(
+            admit(&pending, Some("EXCEPTION:main-red-fix")),
+            Err("main_pending"),
+            "{case}"
+        );
+
+        let red = state(&runs, last_progress + T);
+        assert!(
+            matches!(&red, State::Red { blocking } if blocking.len() == 1 && blocking[0].stalled),
+            "{case}: {red:?}"
+        );
+        assert_eq!(admit(&red, None), Err("main_red"), "{case}");
+        assert_eq!(
+            admit(&red, Some("EXCEPTION:main-red-fix")),
+            Ok(()),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -255,6 +346,97 @@ fn a_hung_first_scheduled_attempt_blocks_at_the_bound() {
         state(&[green_run(1, "push"), sched], T),
         State::Red { .. }
     ));
+}
+
+#[test]
+fn non_push_first_attempt_keeps_a_full_tip_pending_after_the_original_bound() {
+    let started = 150;
+    let progress = started + T - 1;
+    let age_bound = started + T;
+    for event in ["workflow_dispatch", "repository_dispatch"] {
+        let mut first = attempt(
+            1,
+            "in_progress",
+            None,
+            started,
+            "hosted",
+            vec![job("rust", "failure")],
+        );
+        first.completion_times = vec![progress];
+        let mut runs = [green_run(1, "push"), run(2, event, vec![first])];
+
+        assert_eq!(state(&runs, age_bound - 1), State::Green, "{event}");
+        let pending = state(&runs, age_bound);
+        assert_eq!(pending, State::Pending, "{event}");
+        assert_eq!(admit(&pending, None), Err("main_pending"));
+        assert_eq!(
+            admit(&pending, Some("EXCEPTION:main-red-fix")),
+            Err("main_pending")
+        );
+        assert_eq!(state(&runs, progress + T - 1), State::Pending, "{event}");
+        assert!(matches!(state(&runs, progress + T), State::Red { blocking }
+            if blocking[0].run == 2 && blocking[0].attempt == 1 && blocking[0].stalled));
+
+        runs[1].refname = "fixture-other-ref".into();
+        assert_eq!(state(&runs, age_bound), State::Green, "{event}");
+        runs[1].refname = "main".into();
+        let attempt = &mut runs[1].attempts[0];
+        attempt.status = "completed".into();
+        attempt.conclusion = Some("failure".into());
+        attempt.concluded = age_bound + 1;
+        assert!(
+            matches!(state(&runs, age_bound + 1), State::Red { blocking }
+            if blocking[0].run == 2 && !blocking[0].stalled)
+        );
+        let attempt = &mut runs[1].attempts[0];
+        attempt.conclusion = Some("success".into());
+        attempt.jobs = green_jobs("hosted");
+        assert_eq!(admit(&state(&runs, age_bound + 1), None), Ok(()));
+    }
+}
+
+#[test]
+fn scheduled_attempt_one_blocks_full_and_fast_admission_after_the_original_bound() {
+    let started = 150;
+    let progress = started + T;
+    for mut runs in [
+        vec![green_run(1, "push")],
+        vec![
+            fast_run(1, "success", 100),
+            full_attempt(5, 1, Some("success"), 50),
+        ],
+    ] {
+        let mut baseline = attempt(
+            1,
+            "in_progress",
+            None,
+            started,
+            "hosted",
+            vec![job("rust", "failure")],
+        );
+        baseline.completion_times = vec![progress];
+        runs.push(run(2, "schedule", vec![baseline]));
+
+        let verdict = state(&runs, progress + 1);
+        assert_eq!(verdict, State::Pending, "fast push: {}", runs[0].fast);
+        assert_eq!(admit(&verdict, None), Err("main_pending"));
+        assert_eq!(
+            admit(&verdict, Some("EXCEPTION:main-red-fix")),
+            Err("main_pending")
+        );
+        assert!(matches!(state(&runs, progress + T), State::Red { blocking }
+            if blocking[0].run == 2 && blocking[0].attempt == 1 && blocking[0].stalled));
+
+        let baseline = &mut runs.last_mut().unwrap().attempts[0];
+        baseline.status = "completed".into();
+        baseline.conclusion = Some("failure".into());
+        assert!(matches!(state(&runs, progress + 1), State::Red { blocking }
+            if blocking[0].run == 2 && !blocking[0].stalled));
+        let baseline = &mut runs.last_mut().unwrap().attempts[0];
+        baseline.conclusion = Some("success".into());
+        baseline.jobs = green_jobs("hosted");
+        assert_eq!(admit(&state(&runs, progress + 1), None), Ok(()));
+    }
 }
 
 #[test]
@@ -583,6 +765,40 @@ fn a_fast_only_tip_is_green_when_the_latest_full_attempt_and_the_fast_run_are_gr
         full_attempt(5, 1, Some("success"), 50),
     ];
     assert_eq!(state(&runs, 200), State::Green);
+}
+
+/// Admission on a fast-forwarded tip waits for a progressing scheduled rerun on main.
+#[test]
+fn a_fast_forwarded_tip_waits_for_its_progressing_scheduled_rerun() {
+    let mut schedule = green_run(7, "schedule");
+    let mut rerun = attempt(
+        2,
+        "in_progress",
+        None,
+        150,
+        "hosted",
+        vec![job("rust", "failure")],
+    );
+    rerun.completion_times = vec![150 + T];
+    schedule.attempts.push(rerun);
+    let mut runs = [
+        fast_run(10, "success", 100),
+        full_attempt(5, 1, Some("success"), 50),
+        schedule,
+    ];
+    let now = 151 + T;
+    let pending = state(&runs, now);
+    assert_eq!(pending, State::Pending);
+    assert_eq!(admit(&pending, None), Err("main_pending"));
+    assert_eq!(
+        admit(&pending, Some("EXCEPTION:main-red-fix")),
+        Err("main_pending")
+    );
+    assert!(
+        matches!(state(&runs, 150 + 2 * T), State::Red { blocking } if blocking[0].run == 7 && blocking[0].stalled)
+    );
+    runs[2].refname = "fixture-other-ref".into();
+    assert_eq!(state(&runs, now), State::Green);
 }
 
 #[test]

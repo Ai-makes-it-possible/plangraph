@@ -1,5 +1,8 @@
 //! Keep successful renewals and work distinct at the existing lease writer.
+mod bindings;
 mod watchdog;
+
+pub(super) use bindings::last_claim_binding;
 
 #[cfg(test)]
 pub(super) use watchdog::evaluate;
@@ -40,12 +43,13 @@ pub(super) fn install_text(py: &Python) -> Result<()> {
 /// Record successful single and batch renewals inside their original write transaction.
 unsafe extern "C" fn renew(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
+        let store = args.tuple_at(0)?;
+        let principal = args.tuple_at(1)?;
+        let item = args.tuple_at(2)?;
         let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
             return Ok(None);
         };
-        let store = args.tuple_at(0)?;
-        let principal = args.tuple_at(1)?;
-        let mut claim: Claim = args.tuple_at(2)?.decode_json()?;
+        let mut claim: Claim = item.decode_json()?;
         let now = args.tuple_at(4)?;
         let iso: String = store.method("_iso", &[&now])?.decode_json()?;
         let mut value: Value = reply.decode_json()?;
@@ -117,31 +121,83 @@ struct Episode {
     stamp: String,
 }
 
+struct Event {
+    seq: i64,
+    stamp: String,
+    kind: String,
+    payload: Value,
+}
+
+enum Selection {
+    WorkWindow,
+    ClaimHistory,
+}
+
+/// Open the shared ordered claim event reader on the caller's connection.
+fn events<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    key: &str,
+    selection: Selection,
+) -> Result<Option<Object<'py>>> {
+    let key = py.text(key)?;
+    let (filter, params, suffix) = match selection {
+        Selection::WorkWindow => (
+            "seq >= (SELECT MAX(seq) FROM events WHERE key=?
+                     AND type IN ('claimed','item_reopened','legacy_state_set'))
+             AND type IN ('claimed','item_reopened','legacy_state_set','item_defined',
+                          'changes_requested','review_withdrawn')",
+            py.arguments(&[&key, &key])?,
+            "",
+        ),
+        Selection::ClaimHistory => (
+            "type IN ('claimed','legacy_state_set')",
+            py.arguments(&[&key])?,
+            " LIMIT 1",
+        ),
+    };
+    let sql = format!(
+        "SELECT seq,ts,type,payload FROM events WHERE key=? AND {filter} ORDER BY seq DESC{suffix}"
+    );
+    store
+        .attr("conn")?
+        .attr("execute")?
+        .call_unprinted(&[&py.text(&sql)?, &params], &[])
+}
+
+/// Decode the next event, keeping a database exception distinct from an empty cursor.
+fn next_event(py: &Python, cursor: &Object<'_>) -> Result<Option<Option<Event>>> {
+    let Some(row) = cursor.attr("fetchone")?.call_unprinted(&[], &[])? else {
+        return Ok(None);
+    };
+    if !row.truth()? {
+        return Ok(Some(None));
+    }
+    let cell = |i| row.method("__getitem__", &[&py.int(i)?]);
+    Ok(Some(Some(Event {
+        seq: cell(0)?.decode_json()?,
+        stamp: py.decode(&cell(1)?)?,
+        kind: py.decode(&cell(2)?)?,
+        payload: serde_json::from_str(&py.decode(&cell(3)?)?)
+            .map_err(|_| "invalid Keeper claim event")?,
+    })))
+}
+
 /// Find the current work window without counting time before a review return or epoch change.
 fn episode(py: &Python, store: &Object<'_>, claim: &Claim) -> Result<Option<Episode>> {
-    let key = py.text(&claim.key)?;
-    let cursor = query(
-        py,
-        store,
-        "SELECT seq,ts,type,payload FROM events WHERE key=? AND
-        seq >= (SELECT MAX(seq) FROM events WHERE key=?
-                AND type IN ('claimed','item_reopened','legacy_state_set'))
-        AND type IN ('claimed','item_reopened','legacy_state_set','item_defined',
-                     'changes_requested','review_withdrawn') ORDER BY seq DESC",
-        &[&key, &key],
-    )?;
+    let cursor =
+        events(py, store, &claim.key, Selection::WorkWindow)?.ok_or("read Keeper claim window")?;
     let mut reset = None;
     loop {
-        let row = cursor.method("fetchone", &[])?;
-        if !row.truth()? {
+        let Some(Event {
+            seq,
+            stamp,
+            kind,
+            payload,
+        }) = next_event(py, &cursor)?.ok_or("read Keeper claim event")?
+        else {
             return Ok(None);
-        }
-        let cell = |i| row.method("__getitem__", &[&py.int(i)?]);
-        let kind = py.decode(&cell(2)?)?;
-        let payload: Value = serde_json::from_str(&py.decode(&cell(3)?)?)
-            .map_err(|_| "invalid Keeper claim event")?;
-        let seq = cell(0)?.decode_json()?;
-        let stamp = py.decode(&cell(1)?)?;
+        };
         match kind.as_str() {
             "claimed" | "item_reopened" | "legacy_state_set" => {
                 if payload["claimed_by"].as_str() != claim.claimed_by.as_deref()

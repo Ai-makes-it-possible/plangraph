@@ -21,6 +21,7 @@ mod seed;
 mod writer_tests;
 
 use super::merge_scope::cursor::Ledger;
+use crate::site::keeper_as::{self, CLAIM_RUN_ENV};
 use installation::{interpreter, shared_library, validate_prefix};
 use options::{Options, USAGE};
 use python::named_close::NamedPage;
@@ -164,7 +165,10 @@ pub(super) fn client(args: &[String]) -> Result<i32> {
     let executable = installation::executable(executable)?;
     let py = match installation::load(&executable) {
         Ok(py) => py,
-        Err(reason) if crate::site::keeper_as::compatibility_client_verb(rest) => {
+        Err(reason)
+            if keeper_as::compatibility_client_verb(rest)
+                && !keeper_as::run_bound_lease_write(rest) =>
+        {
             use std::os::unix::process::CommandExt;
             eprintln!(
                 "warning: using the Keeper compatibility client: {}",

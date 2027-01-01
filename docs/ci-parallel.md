@@ -41,9 +41,11 @@ main, the `tests` runs on exactly that tip (push, schedule, workflow_dispatch) w
 list, and the ref again; a ref or run listing that moved during the read starts the pass over, and three
 failed passes answer `state_unknown`. It answers `green`, `pending`, `red` (with the blocking runs and their
 failure sets) or `ref_not_forward_only` (main's protection must forbid force push and deletion). A run blocks
-until one of its own attempts is complete-green, so a green scheduled run never hides a failed push run; an
-attempt older than the bound T (twice the median of the last 20 green push runs, at least 30 minutes) counts
-as stalled.
+until one of its own attempts is complete-green, so a green scheduled run never hides a failed push run.
+An unfinished attempt stalls after the [CI Watch inactivity interval](ci-watch.md#main-freeze-handler-and-batch-failures)
+elapses. A progressing rerun keeps the tip pending even if the previous push attempt succeeded.
+Once the first scheduled baseline has run for that interval, recent progress keeps an otherwise
+green tip pending, including after a fast-forward.
 
 A run of another ref on the commit counts as soon as it exists when its event tests its ref's head commit (push, dispatch, schedule); a pull request run counts only when a `ci-full` status of the commit, created by the CI publisher (the Actions bot; `PLANGRAPH_CI_APP_ID` overrides), names its run, attempt and the tip's own tree (`run <id> attempt <n> tree <sha>`); a pull request run reports the tip as its head but may have tested a merge ref, so it needs that status whatever its branch is called. An attempt of such a run newer than the listed ones keeps the state pending until its status appears, and the evidence attempt of a landed tip must have succeeded. A tip that reached main by a tested fast-forward runs only the fast jobs on main (matrix tier `fast`); a run counts as fast-only only when it is the branch's own push run, the commit carries a `land-auth` success status created by the identity named in `PLANGRAPH_LAND_APP_ID`, and that status (description `attempt <id> evidence run <run id> attempt <n>`, the App's format) names another run as the evidence, otherwise a short job list is judged against the full matrix and reads red; its full CI
 ran before it became the tip. Its state is the latest applicable generation: the latest concluded full attempt on the

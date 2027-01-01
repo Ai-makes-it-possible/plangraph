@@ -130,7 +130,7 @@ export function SettingsPage({ owner }: { owner: Owner }) {
                   return (
                     <section key={subject} className="grid min-w-0 gap-2">
                       <h2 className="text-base font-semibold">{/^ai registry$/i.test(subject) ? "AI registry" : subject}</h2>
-                      <p className="text-xs text-muted-foreground">Running value known for {number(settings.filter(({ inForce, running }) => inForce !== "unknown" || running !== null).length)} of {number(settings.length)}</p>
+                      <p className="text-xs text-muted-foreground">{settings.some(({ registry }) => registry) ? "Reported" : "Running"} value known for {number(settings.filter(({ inForce, running }) => inForce !== "unknown" || running !== null).length)} of {number(settings.length)}</p>
                       {[...sections].map(([name, rows], i) => {
                         const key = JSON.stringify([searching ? "search" : area, subject, name])
                         const sectionOpen = opened[key] ?? (searching || sections.size <= 5 || i === 0)

@@ -51,4 +51,4 @@ Written by the implementer before the code; no separate design review ran.
 
 ### Resource history
 
-Each card shows the computer name and agent count before the last 24 hours of processor, memory and disk use. Each line shares the time axis and scales from zero to allowance, or to the observed maximum. Unavailable readings leave gaps. Warning counts remain visible above the closed Details section, which contains the observed minimum, median and maximum, places, machine totals and source and contact ages. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.
+Each card shows the computer name and agent count before the last 24 hours of processor, memory and disk use. Each line shares the time axis and scales from zero to allowance, or to the observed maximum. Unavailable readings leave gaps. Warning counts remain visible above the closed Details section, which contains the observed minimum, median and maximum, a progress bar for places used out of the allowance, machine totals and source and contact ages. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.

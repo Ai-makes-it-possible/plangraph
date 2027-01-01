@@ -3,7 +3,7 @@
 //! claim that holds it, and the claim requests of `lane_claim`.
 
 use crate::{
-    lane_claim::{holder, leased, Call, Verb},
+    lane_claim::{check_claim_binding, holder, leased, Call, Verb},
     lane_guard::{refuse_held, Lane, Refusal},
 };
 use pg_worker_core::host_command;
@@ -46,14 +46,22 @@ fn lanes_of(key: &str, show: &Value) -> Result<Vec<Lane>, String> {
 
 /// The claim on `show`'s item as a lane, unless the launcher presents that very claim and its
 /// lease still runs.
-fn claim_lane(key: &str, show: &Value, presented: &BTreeMap<String, u64>) -> Option<Lane> {
+fn claim_lane(
+    key: &str,
+    show: &Value,
+    presented: &BTreeMap<String, u64>,
+) -> Result<Option<Lane>, String> {
+    if presented.contains_key(key) {
+        // Admission has no launch record yet. Run-bound epochs require a known run.
+        check_claim_binding(show, None)?;
+    }
     let epoch = show["epoch"].as_u64();
     let own = epoch.is_some() && presented.get(key).copied() == epoch && leased(show);
-    (show["state"] == "claimed" && !own).then(|| Lane {
+    Ok((show["state"] == "claimed" && !own).then(|| Lane {
         name: holder(show),
         keys: vec![key.to_owned()],
         source: "keeper",
-    })
+    }))
 }
 
 /// Confirm every key against Keeper and return whether an override was needed. `presented` are
@@ -121,7 +129,7 @@ fn lanes(
     let mut held = Vec::new();
     for key in keys {
         let answer = fetch(key).and_then(|show| {
-            let claim = claim_lane(key, &show, presented);
+            let claim = claim_lane(key, &show, presented)?;
             lanes_of(key, &show).map(|remote| (remote, claim))
         });
         let (remote, claim) = match answer {
@@ -215,6 +223,20 @@ pub fn login() -> Option<Call> {
     }))
 }
 
+/// Start the native Keeper client with the original login environment and a run ID.
+pub fn lease_cli(run_id: &str) -> Command {
+    let mut command = Command::new("plangraph");
+    command
+        .args(["keeper-policy", "client", "--"])
+        .env("PG_CLAIM_RUN_ID", run_id);
+    if let Some(python) =
+        std::env::var_os("PG_KEEPER_PYTHON").or_else(|| std::env::var_os("PG_SPAWND_PYTHON"))
+    {
+        command.env("PG_KEEPER_PYTHON", python);
+    }
+    command
+}
+
 /// Read current claim identities and item update timestamps from the Keeper snapshot.
 #[cfg(target_os = "linux")]
 pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
@@ -269,21 +291,21 @@ fn show(
     )
 }
 
-/// Read a claim from Keeper itself, without the CLI's offline snapshot fallback.
-#[cfg(target_os = "linux")]
-pub fn live_claim(key: &str, tools: &str) -> Result<Value, String> {
+/// Read a claim directly from Keeper within the caller's deadline.
+pub fn live_claim(
+    key: &str,
+    tools: impl AsRef<OsStr>,
+    deadline: Option<Instant>,
+) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required to confirm a claim")?;
     let (url, token_file) = login.parts()?;
     let mut curl = Command::new("curl");
     curl.env("PATH", tools);
-    show_with(
-        curl,
-        url,
-        token_file,
-        key,
-        Duration::from_secs(15),
-        ShowMode::LiveClaim,
-    )
+    let limit = Duration::from_secs(15);
+    let timeout = deadline.map_or(limit, |end| {
+        end.saturating_duration_since(Instant::now()).min(limit)
+    });
+    show_with(curl, url, token_file, key, timeout, ShowMode::LiveClaim)
 }
 
 enum ShowMode {

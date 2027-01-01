@@ -147,6 +147,8 @@ fn a_prless_refusal_queues_a_return_without_inventing_claim_receipts() {
 
 #[test]
 fn legacy_sending_attaches_only_the_original_run_receipts() {
+    use pg_worker_core::run::chain_record::{self, Admission, Common, Item, Receipt};
+
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let original = "run-original";
@@ -155,10 +157,41 @@ fn legacy_sending_attaches_only_the_original_run_receipts() {
         original,
         "fixture",
         json!({"role":"implement","item_key":"p:I","batch_key":"p:BATCH",
-            "round_cause":"initial","claim_epochs":{"p:I":7,"p:OTHER":8}}),
+            "round_cause":"initial","claim_epochs":{"p:I":7},"keeper_owned_epochs":{"p:UNBOUND":9}}),
         pg_worker_core::run::record::Status::Completed,
     )
     .ok()
+    .unwrap();
+    chain_record::write(
+        state,
+        &Receipt {
+            common: Common {
+                schema: chain_record::SCHEMA,
+                batch_id: "p:BATCH".into(),
+                writer_run_id: original.into(),
+                repository: "fixture/repo".into(),
+                items: vec![Item {
+                    key: "p:OTHER".into(),
+                    revision: "fixture-revision".into(),
+                }],
+                time: chrono::Utc::now(),
+                attempt: 1,
+                state: "admitted".into(),
+                reason: None,
+            },
+            detail: Admission {
+                claimant: "fixture-spawner".into(),
+                epochs: [("p:OTHER".into(), 8)].into(),
+                launch_claimed: Some(["p:OTHER".into()].into()),
+                run_bound: true,
+                implicit_launch: None,
+                computer: "fixture".into(),
+                branch: "refs/heads/fixture".into(),
+                base_commit: "a".repeat(40),
+                reserved_head: None,
+            },
+        },
+    )
     .unwrap();
     refused_run(state);
     let path = job_file(state);
@@ -179,11 +212,17 @@ fn legacy_sending_attaches_only_the_original_run_receipts() {
     assert_eq!(run_pending(state, &ports)[0].1, "done");
     let saved = load(&path).ok().unwrap();
     assert_eq!(saved["claims"]["p:I"]["epoch"], 7);
+    assert!(saved["claims"]["p:I"]["run_id"].is_null());
+    assert_eq!(saved["claims"]["p:OTHER"]["run_id"], original);
+    assert_eq!(saved["claims"]["p:OTHER"]["holder"], "fixture-spawner");
+    assert!(saved["claims"].get("p:UNBOUND").is_none());
     assert_eq!(saved["origin_run_id"], original);
     assert_eq!(ports.claim_epochs.borrow()["p:I"], 99);
     assert!(!ports.claim_epochs.borrow().contains_key("p:OTHER"));
     assert_eq!(ports.count("release p:I 7"), 1);
     assert_eq!(ports.count("release p:OTHER 8"), 1);
+    assert_eq!(ports.count("claim run run-original"), 1);
+    assert_eq!(ports.count("claim holder fixture-spawner"), 1);
     assert_eq!(ports.count("route "), 1);
 }
 

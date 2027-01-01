@@ -1,0 +1,20 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1	Time server refresh, close, publication and cursor settlement (changed, replace in place)
+rust/plangraph-cli/src/merge_close/daemon.rs	write	yes	E1	Time preflight and transport and render the timing summary (changed)
+rust/plangraph-cli/tests/merge_close_busy.rs	write	yes	E1	Exercise scheduled replies and timeouts (changed)
+docs/keeper-operations.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-CLOSING-PASS-CLOSES-BUT-REPORTS-FAILURE-AT-ITS-TIME-LIMIT.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/LE-CLOSING-PASS-CLOSES-BUT-REPORTS-FAILURE-AT-ITS-TIME-LIMIT.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/timing.rs	write	yes	E1	Own stage receipt assembly outside the nearly full daemon module (new, at most 400 lines)
+docs-map.d/d33f50d684c9a8a74ce08519dc1f1d5ec67b4011809cfc4a44088ffd72660017.map	write	yes	E1	New source mapping (new, one fragment)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/scheduled_tests.rs	write	yes	E1	Assert that the real server measures its scheduled stages (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_pages.rs	write	yes	E2	Time and record page results at commit (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/scheduled_tests/fixture.rs	write	yes	E2	Drive the actual scheduled endpoint (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs	write	yes	E2	Skip only verified unchanged history scan (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E2	Expose authenticated pass read-back (changed)
+rust/plangraph-cli/src/keeper_deployment_schema.rs	write	yes	E2	Add durable transactional closure receipts, coordinate migration version (changed)
+rust/plangraph-cli/src/merge_close.rs	read	yes	E1	Base entry point or shared contract
+deploy/systemd/pg-merge-close.service	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/test_support.rs	read	yes	E1	Caller or validation contract

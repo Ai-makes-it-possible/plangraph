@@ -39,6 +39,11 @@ token and deadline for [settings proposals](settings-page.md#edit-a-setting), in
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
   A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
   A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
+  Main admission uses the [CI Watch inactivity rule](ci-watch.md#main-freeze-handler-and-batch-failures)
+  to decide when an unfinished attempt stalls.
+  A rerun that is still making progress keeps an otherwise green tip pending.
+  The same applies to the first scheduled baseline once its elapsed time
+  reaches the inactivity interval, including on a fast-forwarded tip.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -800,11 +805,12 @@ build's `--base`, `--name`, unused `--parts` output path, `--accept-dir`,
 `--grant-digest` and `--snapshot-position`. Supply the original
 `--resolution-log` for a train with adopted conflict resolutions.
 
-The command checks the train replay and reads the failed jobs of that exact
-attempt. It checks the CI Watch ledger for the same named test on each part's
-frozen PR head and checks which part exclusively changed the pytest or Rust
-integration test file. It reads Cargo package names from the failed train's
-committed manifests.
+The command checks the train replay and verifies the exact failed attempt live.
+It shares complete job lists for that finished attempt with automatic tick
+recovery and reads failed job logs from GitHub. It checks the CI Watch ledger
+for the same named test on each part's frozen PR head and checks which part
+exclusively changed the pytest or Rust integration test file. It reads Cargo
+package names from the failed train's committed manifests.
 When the evidence identifies the same single part for every failure, the
 command prints that part number and writes the remaining parts and their
 original replay bases to `--parts`. The printed build command uses the new

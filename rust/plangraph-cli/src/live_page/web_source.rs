@@ -78,3 +78,22 @@ pub(super) fn tree(
     }
     Ok(())
 }
+
+/// Keep the groups source clock when a new release rewrites the copied bytes.
+pub(super) fn groups(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    Ok(
+        file_with_metadata(path, "groups.json")?.map(|(bytes, metadata)| {
+            let Ok(mut groups) =
+                serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+            else {
+                return bytes;
+            };
+            let stamp = metadata
+                .modified()
+                .ok()
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).timestamp());
+            groups.insert("source_modified_at".into(), serde_json::json!(stamp));
+            serde_json::Value::Object(groups).to_string().into_bytes()
+        }),
+    )
+}

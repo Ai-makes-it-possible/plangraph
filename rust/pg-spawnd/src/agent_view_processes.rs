@@ -1,6 +1,7 @@
 //! The agent processes of one computer, read from its process table.
 //!
 //! A command line is read and dropped: only the fields of `Running` leave this module.
+use crate::agent_view_harness::checkout;
 use crate::agent_view_programs::{classify, item_key, Agent};
 use crate::agent_view_signs::session_sign;
 use crate::agent_view_waits::{rank, started_in, wait_of, Wait};
@@ -20,6 +21,7 @@ const BYTES: u64 = 262_144;
 
 /// One running agent, reduced to what may be published and what joins it to a record.
 pub(super) struct Running {
+    pub(super) writer: bool,
     pub(super) program: &'static str,
     pub(super) name: String,
     pub(super) model: Option<String>,
@@ -30,6 +32,7 @@ pub(super) struct Running {
     pub(super) started: Option<f64>,
     /// Its own process and those above it up to the next agent, each with its start time.
     pub(super) identities: Vec<(u32, u64)>,
+    worker_identity_count: usize,
     /// The id of its Claude session.
     pub(super) session: Option<String>,
     /// Its last sign of life, in seconds since the epoch.
@@ -41,6 +44,13 @@ pub(super) struct Running {
     pub(super) wait: Option<Wait>,
 }
 
+impl Running {
+    /// The agent process and its wrapper, with any other ancestors excluded.
+    pub(super) fn worker_identities(&self) -> &[(u32, u64)] {
+        &self.identities[..self.worker_identity_count]
+    }
+}
+
 struct Process {
     parent: u32,
     start: u64,
@@ -48,6 +58,24 @@ struct Process {
     item: Option<String>,
     /// What its command line says that an agent above it waits for.
     wait: Option<Wait>,
+}
+
+/// Read at most the requested bytes, without waiting for a pipe to open.
+pub(super) fn read_text(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// The first bytes of a regular file or of a process table entry, as text.
@@ -65,6 +93,18 @@ fn stat(line: &str) -> Option<(u32, u64)> {
         .then_some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
 }
 
+/// The process identity and command line read from one process directory.
+fn command(
+    folder: &Path,
+    mut read: impl FnMut(&Path) -> Option<String>,
+) -> Option<(u32, u64, String)> {
+    let path = folder.join("stat");
+    let (parent, start) = stat(&read(&path)?)?;
+    let line = read(&folder.join("cmdline")).unwrap_or_default();
+    let (_, after) = stat(&read(&path)?)?;
+    (start == after).then_some((parent, start, line))
+}
+
 /// The processes of the table. One that ends or hides while it is read is left out.
 fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
     let mut found = HashMap::new();
@@ -78,10 +118,9 @@ fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
             continue;
         };
         let folder = entry.path();
-        let Some((parent, start)) = text(&folder.join("stat")).and_then(|line| stat(&line)) else {
+        let Some((parent, start, line)) = command(&folder, text) else {
             continue;
         };
-        let line = text(&folder.join("cmdline")).unwrap_or_default();
         let argv: Vec<_> = line.split_terminator('\0').map(str::to_owned).collect();
         let agent = classify(&argv);
         let item = agent
@@ -132,22 +171,9 @@ fn brief_item(folder: &Path) -> Option<String> {
     item_key(&text(&input)?).map(str::to_owned)
 }
 
-/// The last part of the branch checked out at `folder`, when it has the shape of an item.
-fn branch_item(folder: &Path) -> Option<String> {
-    let (at, marker) = folder
-        .ancestors()
-        .take(32)
-        .map(|at| (at, at.join(".git")))
-        .find(|(_, marker)| marker.exists())?;
-    let git = if marker.is_dir() {
-        marker
-    } else {
-        at.join(text(&marker)?.strip_prefix("gitdir: ")?.trim())
-    };
-    let head = text(&git.join("HEAD"))?;
-    let branch = head.trim().strip_prefix("ref: refs/heads/")?;
+/// The last part of the checked-out branch, when it has the shape of an item.
+fn branch_item(branch: &str) -> Option<String> {
     let last = branch.rsplit('/').next()?;
-    // The shape of an item key, with a project put before it for the one test of that shape.
     let key = format!("any:{last}");
     (item_key(&key) == Some(key.as_str())).then(|| last.to_owned())
 }
@@ -276,6 +302,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         if let Some((pid, outer)) = outer {
             identities.push((pid, outer.start));
         }
+        let worker_identity_count = identities.len();
         let (parent, between) = above(&table, top);
         identities.extend(between);
         let folder = proc.join(pid.to_string());
@@ -285,18 +312,29 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         });
         let session = registry(home, pid, process.start);
         let folder_name = cwd.as_deref().and_then(|cwd| named(cwd, home));
+        let branch = cwd.as_deref().and_then(checkout::branch);
+        let writer = branch
+            .as_ref()
+            .is_some_and(|(_, name)| checkout::writer_branch(name));
         let item = process
             .item
             .clone()
             .or_else(|| first.item.clone())
             .or_else(|| brief_item(&folder))
-            .or_else(|| cwd.as_deref().and_then(branch_item));
+            .or_else(|| {
+                branch
+                    .as_ref()
+                    .filter(|_| writer)
+                    .and_then(|(root, _)| checkout::brief_item(root))
+            })
+            .or_else(|| branch.as_ref().and_then(|(_, name)| branch_item(name)));
         let mut wait = below(&table, &children, pid);
         if asks(&session, &wait) {
             wait = Some(Wait::Code("owner"));
         }
         let own = session["sessionId"].as_str();
-        found.push(Running {
+        let running = Running {
+            writer,
             program: agent.program,
             name: session_name(&session, folder_name.as_deref())
                 .unwrap_or_else(|| format!("{}-{pid}", agent.program)),
@@ -308,6 +346,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             folder: folder_name,
             started: boot.map(|boot| boot + first.start as f64 / ticks),
             identities,
+            worker_identity_count,
             session: own.map(str::to_owned),
             above: parent,
             started_in: text(&folder.join("environ"))
@@ -315,7 +354,16 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
                 .filter(|started| Some(started.as_str()) != own),
             wait,
             sign: session_sign(home, &session),
-        });
+        };
+        // Details from a recycled PID must never be attached to the old worker's identity.
+        let still_same = |&(pid, start): &(u32, u64)| {
+            text(&proc.join(pid.to_string()).join("stat"))
+                .and_then(|line| stat(&line))
+                .is_some_and(|(_, found)| found == start)
+        };
+        if running.worker_identities().iter().all(still_same) {
+            found.push(running);
+        }
     }
     Ok(found)
 }

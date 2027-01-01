@@ -1,0 +1,40 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":true}
+cards:
+  CITED-DECISIONS-EXIST-ON-MAIN:
+    outcome: "Enforce cited decisions at admission, preserve all protected decision rows, and flag delayed publication."
+    read_set:
+      - "rust/plangraph-cli/src/land/finish_row.rs"
+      - "tools/ci_commit_gate.py"
+      - "rust/plangraph-cli/src/decision_ledger/transfer.rs"
+    write_set:
+      - "rust/plangraph-cli/src/land/queue_admit.rs"
+      - "rust/plangraph-cli/src/land/queue_admit/cited_decisions.rs"
+      - "docs-map.d/12176a252ec35cde00d5e8c47ec33ab5dfe4628568a7bf6559d18888a51508b4.map"
+      - "rust/plangraph-cli/tests/deploy_guard_core/queue.rs"
+      - "docs/landing-train.md"
+      - "capabilities.d/CITED-DECISIONS-EXIST-ON-MAIN.toml"
+      - "changelog.d/CITED-DECISIONS-EXIST-ON-MAIN.md"
+      - "rust/plangraph-cli/src/land/go_publish_snapshot.rs"
+      - "rust/plangraph-cli/src/land/go_publish.rs"
+      - "rust/plangraph-cli/src/land/cli.rs"
+      - "rust/plangraph-cli/src/land_queue/mod.rs"
+      - "rust/plangraph-cli/src/land_queue/send.rs"
+      - "rust/pg-policy/src/cited_decisions.rs"
+      - "rust/pg-policy/src/main.rs"
+      - "rust/pg-policy/tests/cited_decisions.rs"
+      - "rust/plangraph-cli/src/oversight/checks/mod.rs"
+      - "rust/plangraph-cli/src/oversight/checks/decision_prs.rs"
+      - "docs/operations/oversight-inbox.md"
+      - "rust/pg-policy/src/lib.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=deploy_guard_core) & test(=queue::queue_admission_binds_head_and_overdue_deployment)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --no-tests=fail -E 'binary(=cited_decisions) & test(=append_only_from_pinned_revisions)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'kind(lib) & binary(=plangraph_cli) & test(=oversight::checks::decision_prs::tests::a_conflicted_or_stale_row_pr_is_reported_once)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 32500

@@ -16,10 +16,10 @@ path so an older editable installation cannot silently change adapter contracts;
 additional caller module paths are preserved.
 
 `--dry-run` prints one JSON decision without claiming work, spawning writers,
-writing prompts or appending live events. `--record-shadow` persists the
-shadow decision. Live ticks append one JSON line to
-`~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter
-errors. Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
+writing prompts or appending live events. `--record-shadow` persists the shadow decision.
+A sample with `pick_state_error` reports a pick-store fault alongside its ordinary placement evidence.
+Live ticks append one JSON line to `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter errors.
+Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that
 starts a writer and then hits a capacity limit reports the final refusal list.
 Routine admission refusals exit 0 so the timer stays healthy; adapter/envelope/
@@ -39,8 +39,49 @@ to adopt a unique admission that names the status file reserved for that attempt
 empty, unavailable or ambiguous, the result is unknown and the claims are kept; see
 [one decision](#one-decision-and-what-is-read-before-each-start). A later refusal preserves the
 successful decision and its earlier launches.
+The [Pick receipt fixture](spawner/PICK-RECEIPT-A2.md) shows how a sealed roster binds to the revisions granted at admission.
 Set `PLANGRAPH_PYTHON` to choose the adapter interpreter. The default is `python3`.
 There is no LLM in scheduling. Claims never update priority.
+
+## Trial picks
+
+On Linux, a valid local `~/.config/plangraph/feeder-live.toml` with `live = false`
+enables pick recording during `plangraph feed --once --dry-run --record-shadow --live-facts`.
+The feeder takes the first item of the ordinary native proposal after checking
+its Keeper revision, prerequisites, registered wish, card risk tags and canonical
+landed spec packet. It seals the item key, epoch and revision, a digest of the three packet files, and the
+`origin/main` commit that supplies the packet and writer instructions. The record
+also seals the repository, effective fetch and push addresses, CI and landing
+commands, complete writer card and brief, writer cap, run kind and one-hour
+validity window.
+
+The landed-packet check reports `waits_for_owner` for unanswered questions,
+open card approvals, and a write scope that overlaps `.github/workflows`,
+including a parent directory. It reads raw lines with one closed rule. Every
+line that reads as a question heading holds the pick: ATX or setext, any
+number of `#`, behind any indent, quote or list marker. Two cases pass. The
+heading stands in a closed fence that opens at column zero directly after a
+blank line, with no other fence mark before it. Or its section, up to the next
+heading of the same or a higher level, is exactly one line that says `none`.
+Anything unclear holds.
+The existing card risk and sensitive filename checks still apply. Ordinary
+high-tier admission runs its own question scan before proposing work.
+
+Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
+to absolute executable paths for the scheduled process. An unavailable command
+reports `pick_batch_provider_unavailable`. Login data in any effective origin
+address reports `touches_secrets`. The origin must meet the native batch runner's
+repository rules. The store checks the stop file and trial setting at replacement
+and accepts observations in the order their reads began. Ticks using supplied
+facts leave the shared pick store alone.
+
+Run `plangraph feed --once --readback --live-facts` to see `waiting_pick` with
+the verified ID, item, wish and validity window. The private record lives at
+`~/.local/state/plangraph/feeder/waiting-pick`. The trial records a pick for
+inspection and makes no launch or claim from that record. A torn, unreadable or
+modified record appears as `pick_state_error` alongside the ordinary proposal.
+A tick without a selection withdraws the waiting pick and exposes its
+`trial_reason` on the tick and on readback.
 
 ## Activity boundaries
 
@@ -151,6 +192,7 @@ The native supervisor samples CPU under the drive reservation lock before choosi
 publishing the start. A CPU refusal leaves the drive cursors and checkout directories in place.
 It carries the launch's status path so a feeder tick can settle a queue continuation as capacity
 and return the start budget.
+Native writers also check [backing space](operations/writer-work-drive-backing.md) before choosing a configured work drive.
 
 Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
 for each record that says `running` and has no end, as the listing did: a run whose supervisor has
@@ -360,6 +402,7 @@ After installing the units and before enabling the timer, run
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
 RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for prerequisite holds, placement and start budgets. The [attended inbox](operations/oversight-inbox.md#feeder-shadow) shows shadow coverage.
+The feeder checks [readiness expiry](feeder-placement-readiness-expiry.md) when it ranks hosts.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer

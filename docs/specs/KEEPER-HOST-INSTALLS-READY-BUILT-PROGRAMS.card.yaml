@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-HOST-INSTALLS-READY-BUILT-PROGRAMS": {
+      "outcome": "Install compatible prebuilt releases on the Keeper host without invoking Cargo or rustc.",
+      "read_set": [
+        "docs/schemas/examples/hosts.example.json",
+        "rust/plangraph-cli/src/host_sync_release/rollout_config.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/host_profile.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/build.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_handoff.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_handoff_protocol.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "configuration/hosts/example-host.toml",
+        "docs/host-tools.md",
+        "deploy/systemd/README.md",
+        "docs/KEEPER.md",
+        "changelog.d/KEEPER-HOST-INSTALLS-READY-BUILT-PROGRAMS.md",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/claude_hooks.rs",
+        "rust/plangraph-cli/src/host_sync_release/release_bundle.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/prebuilt_bundle.rs",
+        "docs-map.d/e301e662a5b459084c303960234b91b905df6ae9805ca3282de8526e0d66bfc7.map",
+        "docs-map.d/58bd967c3f7c8365ee7865eec054552286c93e4f55af17b75b01c120c01a4f7d.map",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 36000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

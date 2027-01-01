@@ -188,8 +188,12 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
     else if (open.size) closeAll()
   }
   useEffect(() => {
+    const supportsPopover = globalThis.CSS?.supports?.("selector(:popover-open)")
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) escape.current()
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      // The browser dismisses an open full-title popover after the keydown handlers.
+      if (supportsPopover && document.querySelector("[data-full-title]:popover-open")) return
+      escape.current()
     }
     addEventListener("keydown", onKey)
     return () => removeEventListener("keydown", onKey)

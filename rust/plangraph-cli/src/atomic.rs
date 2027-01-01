@@ -145,6 +145,16 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with(path, bytes, |_| Ok(()))
 }
 
+/// Check publication controls after syncing the staged bytes, just before replacing the name.
+pub(crate) fn write_checked(
+    path: &Path,
+    bytes: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    regular(path)?;
+    stage_checked(path, |file| file.write_all(bytes), check)
+}
+
 /// Replace a file that other readers share (a tracked file): the replacement keeps the
 /// existing file's permissions instead of the private temp file's 0600.
 pub fn write_keeping_permissions(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -223,6 +233,15 @@ pub(crate) fn stage_replacement(
     path: &Path,
     prepare: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    stage_checked(path, prepare, || Ok(()))
+}
+
+/// Stage and sync the file before checking whether its replacement is permitted.
+fn stage_checked(
+    path: &Path,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent"))?;
@@ -234,6 +253,7 @@ pub(crate) fn stage_replacement(
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     prepare(file.as_file_mut())?;
     file.as_file().sync_all()?;
+    check()?;
     file.persist(path).map_err(|e| e.error)?;
     #[cfg(unix)]
     File::open(parent)?.sync_all()?;
