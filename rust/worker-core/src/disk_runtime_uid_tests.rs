@@ -345,6 +345,24 @@ fn unreadable_session_helpers_allow_hand_writer_cleanup() {
     }
 }
 
+/// Wait until the child shows its own command line: right after the spawn the kernel still
+/// reports the test process's command line until the child has run `exec`.
+fn wait_for_command_line(pid: &str, path: &Path) {
+    let needle = path.to_string_lossy().into_owned();
+    let limit = Instant::now() + Duration::from_secs(30);
+    loop {
+        let line = fs::read(Path::new("/proc").join(pid).join("cmdline")).unwrap_or_default();
+        if String::from_utf8_lossy(&line).contains(&needle) {
+            return;
+        }
+        assert!(
+            Instant::now() < limit,
+            "child {pid} never showed its command line"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A process that only names a clone on its command line still holds it, bare or after `=`.
 #[test]
 fn a_command_line_path_is_a_process_reference() {
@@ -363,8 +381,9 @@ fn a_command_line_path_is_a_process_reference() {
             .unwrap(),
     );
     let pid = child.0.id().to_string();
+    wait_for_command_line(&pid, &bare);
     symlink(Path::new("/proc").join(&pid), proc.join(&pid)).unwrap();
-    let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(3)).unwrap();
+    let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(30)).unwrap();
     for path in [&bare, &named] {
         assert!(rows.blocks(path), "{rows:?}");
     }
