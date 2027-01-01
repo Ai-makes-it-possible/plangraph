@@ -2,6 +2,8 @@
 use super::{build_bin, build_policy, policy_lease, CheckRunner, Checks, Lease, Policy, MANIFEST};
 use crate::{host_command, run::record_io, work_copies::Disposable};
 use serde::{Deserialize, Serialize};
+#[path = "writer_publish_cache.rs"]
+mod cache;
 #[path = "writer_publish_environment.rs"]
 mod environment;
 pub use environment::{default_scrub_words, private_remote, python_interpreter};
@@ -33,6 +35,8 @@ const STATUS_LIMIT: Duration = Duration::from_secs(20);
 const UNCHECKED: &str =
     "protected policy could not be checked in time (timed out); retry with the managed pre-push hook";
 const CI_MANIFEST: &str = "rust/plangraph-cli/Cargo.toml";
+const POLICY: &str = "pg-policy";
+const CI_CLI: &str = "plangraph";
 
 /// Run Git against its real objects and outside any Git environment inherited by a hook.
 pub fn publication_git(repository: &Path) -> Command {
@@ -157,28 +161,57 @@ fn prepare_with(
     }
     run_git(publication_git(root).args(["update-ref", MAIN, base]))
         .map_err(|_| "writer publication: cannot set the protected hook checkout pin")?;
-    let lease = lease(root, &mut cargo).map_err(|error| {
-        format!(
-            "writer publication: policy lease: {}",
-            crate::redact::redact(&error)
-        )
-    })?;
+    // A program built from this very commit by this toolchain is reused after the checks of the
+    // cache; only what is missing is built, under the lease.
+    let cache = locate_cache(&cargo, root, base);
+    let wants_ci = with_ci_cli && root.join(CI_MANIFEST).is_file();
+    let kept_policy = cache
+        .as_ref()
+        .and_then(|c| c.take(POLICY, "head-gate-policy-"));
+    let kept_ci = cache
+        .as_ref()
+        .filter(|_| wants_ci)
+        .and_then(|c| c.take(CI_CLI, "ci-cli-"));
+    let lease = if kept_policy.is_none() || (wants_ci && kept_ci.is_none()) {
+        lease(root, &mut cargo).map_err(|error| {
+            format!(
+                "writer publication: policy lease: {}",
+                crate::redact::redact(&error)
+            )
+        })?
+    } else {
+        None
+    };
     cargo
         .env_remove("PG_POLICY_BIN")
         .env("GIT_NO_REPLACE_OBJECTS", "1");
     // The legacy hook's preflight builds the CI CLI in its own temporary tree when
     // none is named; build it here, where the build lease is held and no clock runs.
-    let mut ci_builder =
-        (with_ci_cli && root.join(CI_MANIFEST).is_file()).then(|| duplicate(&cargo));
-    let executable = build_policy(&mut cargo, root)
-        .map_err(|error| format!("writer publication: {}", crate::redact::redact(&error)))?;
-    let ci_cli = match ci_builder.as_mut() {
-        Some(builder) => Some(
-            build_bin(builder, root, CI_MANIFEST, "plangraph", "ci-cli-").map_err(|error| {
+    let mut ci_builder = (wants_ci && kept_ci.is_none()).then(|| duplicate(&cargo));
+    let executable = match kept_policy {
+        Some(program) => program,
+        None => {
+            let built = build_policy(&mut cargo, root).map_err(|error| {
                 format!("writer publication: {}", crate::redact::redact(&error))
-            })?,
-        ),
-        None => None,
+            })?;
+            if let Some(cache) = &cache {
+                cache.keep(POLICY, &built);
+            }
+            built
+        }
+    };
+    let ci_cli = match ci_builder.as_mut() {
+        Some(builder) => {
+            let built =
+                build_bin(builder, root, CI_MANIFEST, "plangraph", "ci-cli-").map_err(|error| {
+                    format!("writer publication: {}", crate::redact::redact(&error))
+                })?;
+            if let Some(cache) = &cache {
+                cache.keep(CI_CLI, &built);
+            }
+            Some(built)
+        }
+        None => kept_ci,
     };
     let digest = digest(&executable)?;
     // Both staged programs are private copies and nothing after them reads the target: the
@@ -415,6 +448,34 @@ fn detached(repository: &Path, revision: &str) -> Result<Disposable, String> {
         Ok(())
     })
     .map_err(|_| "writer publication: cannot create committed checkout".into())
+}
+
+/// The cache of programs for this protected commit and toolchain, beside the writer build target
+/// on the host's work drive. Without a resolved target or a toolchain that names itself there is
+/// none, and everything is built as before.
+fn locate_cache(cargo: &Command, root: &Path, base: &str) -> Option<cache::Cache> {
+    #[cfg(target_os = "linux")]
+    {
+        let parent = crate::cargo_build_target::resolve_writer().ok()?.primary;
+        let mut version = Command::new(cargo.get_program());
+        version.arg("-vV").current_dir(root);
+        for (key, value) in cargo.get_envs() {
+            match value {
+                Some(value) => version.env(key, value),
+                None => version.env_remove(key),
+            };
+        }
+        let output =
+            host_command::capture_with_environment(&mut version, Duration::from_secs(20)).ok()?;
+        let mut identity = output.stdout;
+        identity.extend_from_slice(&output.stderr);
+        (!identity.is_empty()).then(|| cache::Cache::new(&parent, base, &identity))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (cargo, root, base);
+        None
+    }
 }
 
 /// Get the common Git directory so sibling worktrees share one repository identity.

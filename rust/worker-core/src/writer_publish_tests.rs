@@ -329,6 +329,8 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         )
         .env("FIXTURE_ARTIFACT", cargo_json)
         .env("FIXTURE_BUILD_DIRS", fixture.join("build-dirs"));
+    let mut unused = duplicate(&cargo);
+    unused.env("FIXTURE_EXPECTED", "a-target-that-no-build-uses");
     let staged = prepare_publication(&root, &base, cargo).unwrap();
     let record: Record = serde_json::from_slice(&fs::read(staged.record()).unwrap()).unwrap();
     // The staged policy is a private copy: the build lease ends with the build, so the legacy
@@ -354,6 +356,27 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     assert_eq!(built_in.len(), 2);
     for dir in &built_in {
         assert_eq!(dir, &record.checkout.canonicalize().unwrap());
+    }
+    // The identical commit reuses both programs: a build that would fail is never started.
+    #[cfg(target_os = "linux")]
+    {
+        let again = prepare_publication(&root, &base, unused).unwrap();
+        assert_eq!(
+            fs::read_to_string(fixture.join("build-dirs"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+        assert_eq!(
+            fs::read(again.ci_cli().unwrap()).unwrap(),
+            b"protected ci cli artifact"
+        );
+        let again: Record = serde_json::from_slice(&fs::read(again.record()).unwrap()).unwrap();
+        assert_eq!(
+            fs::read(again.executable).unwrap(),
+            b"protected policy artifact"
+        );
     }
     assert_eq!(git(&record.checkout, &["rev-parse", "HEAD"]), base);
     // The legacy preflight gets the CI CLI built here instead of building it cold.

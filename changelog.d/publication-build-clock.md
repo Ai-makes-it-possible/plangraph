@@ -1,0 +1,1 @@
+Count the build of a writer publication only while it stands still (five minutes without output or processor time, one hour at most) instead of 540 seconds in all, and reuse the policy and CI programs built from the identical protected commit by the same toolchain after checking owner, mode, links and digest.

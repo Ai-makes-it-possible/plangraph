@@ -115,7 +115,8 @@ fn build_bin(
     prefix: &str,
 ) -> Result<tempfile::TempPath, String> {
     crate::rust_build::configure_policy_probe(cargo);
-    let output = crate::host_command::capture(
+    // The clock counts a build that stands still, not the wait for the lease or the compiling.
+    let output = crate::build_clock::run(
         cargo.current_dir(cwd).args([
             "build",
             "--quiet",
@@ -126,7 +127,8 @@ fn build_bin(
             bin,
             "--message-format=json",
         ]),
-        Duration::from_secs(540),
+        crate::build_clock::IDLE,
+        crate::build_clock::HARD,
     )
     .map_err(|e| format!("build {bin}: {e}"))?;
     let messages = || {
