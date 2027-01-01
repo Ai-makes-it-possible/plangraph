@@ -81,6 +81,7 @@ fn refresh(
     let state = state_path(home);
     fs::create_dir_all(&state)?;
     let _lock = crate::atomic::try_lock(&state.join("host-rollout"))?;
+    super::stale_lock::clear(repo, &state)?;
     let pending = state.join("rollout-restore.json");
     recover_manual(repo, home, xdg_config, &pending)?;
     let expected = fetch_main(repo)?;

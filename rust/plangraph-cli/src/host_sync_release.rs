@@ -58,6 +58,8 @@ pub(super) mod refresh_main;
 mod restart_plan;
 #[path = "host_sync_release/rollout.rs"]
 pub(super) mod rollout;
+#[path = "host_sync_release/stale_lock.rs"]
+mod stale_lock;
 pub(super) use restart_plan::{apply_run as apply_restart, run as plan_restart};
 
 pub(crate) use super::plan::cargo_path;
