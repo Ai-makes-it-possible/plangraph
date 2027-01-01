@@ -34,6 +34,7 @@ fn rows(
         &|_| {},
         DriveContext {
             drives: &Vec::new,
+            root: &|| None,
             wsl: false,
             exists: Path::is_dir,
         },
@@ -374,6 +375,7 @@ fn profiled_rows(
         &|_| {},
         super::DriveContext {
             drives: &|| drives.clone(),
+            root: &|| None,
             wsl,
             exists: |path| {
                 matches!(

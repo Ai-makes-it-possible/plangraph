@@ -248,7 +248,8 @@ fn read_early(
                     .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
             })
             .collect();
-        let project = |drives: &[_]| {
+        let project = |drives: &[_], root: &dyn Fn() -> Option<char>| {
+            let context = DriveContext { root, ..context };
             let (limits, missing) =
                 drive_limits::limits(&found, table, home, &context, drives, until);
             let mut named = HashSet::new();
@@ -295,12 +296,12 @@ fn read_early(
             }
             (points, rows)
         };
-        let mut measured = project(&[]);
-        // The checkout may stall. Keep the measured rows available before reading its profile.
+        let mut measured = project(&[], &|| None);
+        // Hand over measured rows before reading the checkout or Windows registry.
         early(&measured.1);
         let drives = (context.drives)();
-        if !drives.is_empty() {
-            measured = project(&drives);
+        if !drives.is_empty() || context.wsl {
+            measured = project(&drives, context.root);
         }
         let (points, mut rows) = measured;
         let folders = marked.join().unwrap_or_default();
@@ -348,9 +349,16 @@ pub(super) fn section(from: &Sources, early: &Early) -> Value {
     };
     let wsl = fs::read_to_string("/proc/sys/kernel/osrelease")
         .is_ok_and(|release| pg_worker_core::wsl::is_wsl(&release));
-    section_from_mounts(from, early, &table, wsl, Arc::new(statvfs), || {
-        watched(from)
-    })
+    let root = || pg_worker_core::wsl::root_drive(&from.state, from.until);
+    section_from_mounts(
+        from,
+        early,
+        &table,
+        wsl,
+        Arc::new(statvfs),
+        || watched(from),
+        &root,
+    )
 }
 
 /// Measure the disk section with the captured mount table and its filesystem probes.
@@ -361,6 +369,7 @@ fn section_from_mounts(
     wsl: bool,
     sizes: Sizes,
     folders: impl FnOnce() -> Vec<PathBuf> + Send,
+    root: &dyn Fn() -> Option<char>,
 ) -> Value {
     let part = |rows: &[Value]| json!({"used":rows.len(),"rows":rows});
     let ahead = |rows: &[Value]| early(part(rows));
@@ -377,6 +386,7 @@ fn section_from_mounts(
                     .profile()
                     .map_or_else(Vec::new, |profile| profile.drives)
             },
+            root,
             wsl,
             exists: Path::is_dir,
         },

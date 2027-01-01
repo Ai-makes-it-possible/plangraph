@@ -13,6 +13,7 @@ use std::{
 
 pub(super) struct DriveContext<'a> {
     pub(super) drives: &'a dyn Fn() -> Vec<Drive>,
+    pub(super) root: &'a dyn Fn() -> Option<char>,
     pub(super) wsl: bool,
     pub(super) exists: fn(&Path) -> bool,
 }
@@ -101,7 +102,9 @@ pub(super) fn limits(
         .zip(profiles)
         .map(|(mount, profiles)| {
             let guest = context.wsl && mount.linux;
-            let backing = guest.then(|| backing(mount, &profiles)).flatten();
+            let backing = guest
+                .then(|| backing(mount, &profiles, context.root))
+                .flatten();
             DriveLimit {
                 floor: profiles.iter().map(|drive| drive.min_free_gb).max(),
                 backing,
@@ -112,13 +115,16 @@ pub(super) fn limits(
     (limits, absent)
 }
 
-/// Accept one backing letter, preferring the configured VHDX over the mount names.
-fn backing(mount: &Mount, profiles: &[&Drive]) -> Option<char> {
+/// Prefer a configured VHDX, then root's registered VHDX, then the mount names.
+fn backing(mount: &Mount, profiles: &[&Drive], root: &dyn Fn() -> Option<char>) -> Option<char> {
     let mut letters: BTreeSet<_> = profiles
         .iter()
         .filter_map(|drive| drive.wsl.as_ref()?.vhdx.chars().next())
         .map(|letter| letter.to_ascii_uppercase())
         .collect();
+    if letters.is_empty() && mount.point == Path::new("/") {
+        letters.extend(root());
+    }
     if letters.is_empty() {
         letters.extend(
             mount

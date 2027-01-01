@@ -25,15 +25,21 @@ export function diskDetails(agents: AgentsFile | undefined, history: History | u
     ? published : undefined
   const sameRelease = !drive || !history?.generated || !agents?.generatedAt || history.generated === agents.generatedAt
   const matching = sameRelease ? named : undefined
-  return { name: matching?.name, capacity: matching?.totalGb || undefined, freeGb: matching?.freeGb, limitGb: matching?.limitGb }
+  return { name: matching?.name, capacity: matching?.totalGb || undefined, freeGb: matching && driveFree(matching), limitGb: matching?.limitGb }
+}
+
+/** Free space the filesystem and its Windows backing can both accommodate. */
+export function driveFree(disk: Disk) {
+  return disk.backingDrive || disk.backingUnknown ? disk.usableFreeGb : disk.freeGb
 }
 
 /** Lay out used space from the left, available space from the right and the reserve boundary. */
-export function driveLayout({ usedGb, freeGb, totalGb, limitGb }: Disk) {
+export function driveLayout(disk: Disk) {
+  const { usedGb, freeGb, totalGb, limitGb } = disk
   if (usedGb === null || freeGb === null || totalGb === null || totalGb <= 0) return null
   const percentage = (amount: number) => Math.min(100, Math.max(0, amount / totalGb * 100))
   const used = percentage(usedGb)
-  return { used, free: Math.min(100 - used, percentage(freeGb)), mark: limitGb === null ? null : percentage(totalGb - limitGb) }
+  return { used, free: Math.min(100 - used, percentage(driveFree(disk) ?? 0)), mark: limitGb === null ? null : percentage(totalGb - limitGb) }
 }
 
 /** Give each absent estimate its own explanation when the drive has a reading. */
@@ -42,9 +48,9 @@ export function driveForecastText(disk: Disk, forecast?: DriveForecast) {
   switch (forecast?.status) {
     case "date":
       if (forecast.at !== null) return forecast.full
-        ? `Full on about ${utcDay(forecast.at)}` : `Estimated limit date ${utcDay(forecast.at)} UTC`
+        ? `Full on about ${utcDay(forecast.at)}` : `Reaches it on about ${utcDay(forecast.at)}`
       break
-    case "reached": return forecast.full ? "Full" : "limit reached"
+    case "reached": return forecast.full ? "Full" : "Keep-free mark reached"
     case "short_history": return "Less than three days of history"
     case "not_filling": return "Not filling"
     case "beyond_year": return forecast.full ? "Full in more than a year" : "Estimated limit is more than 365 days away"

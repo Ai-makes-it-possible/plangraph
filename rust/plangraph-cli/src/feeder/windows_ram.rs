@@ -111,21 +111,9 @@ fn discover_interop() -> Result<PathBuf, String> {
 /// Pick the newest listening WSL stream socket. The kernel table excludes abandoned files
 /// and lets the probe select a live socket without opening a second interop connection.
 fn newest_interop_socket(dir: &Path, sockets: &str) -> Option<std::path::PathBuf> {
-    sockets
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            if fields.nth(3)? != "00010000" || fields.next()? != "0001" {
-                return None;
-            }
-            let path = Path::new(fields.nth(2)?);
-            if path.parent() != Some(dir) || !path.file_name()?.to_str()?.ends_with("_interop") {
-                return None;
-            }
-            Some((fs::metadata(path).ok()?.modified().ok()?, path))
-        })
-        .max()
-        .map(|(_, path)| path.to_path_buf())
+    pg_worker_core::wsl::interop_sockets(dir, sockets)
+        .into_iter()
+        .next()
 }
 
 /// The Windows free RAM from `read`; a failed read uses the cached last value while it is at

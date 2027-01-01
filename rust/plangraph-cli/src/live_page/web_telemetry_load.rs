@@ -223,8 +223,8 @@ mod drive_tests {
         let mut inventory = json!({"generated_at":"fixture-release","hosts":[{
             "host":"tower-1","readable":true,"last_contact_at":"fixture",
             "disks":[
-                {"name":"E:","windows_drive":"E:","free_gb":39},
-                {"name":"/guest","limit_gb":10,"free_gb":50,"backing_drive":"E:","usable_free_gb":39},
+                {"name":"D:","windows_drive":"D:","free_gb":56},
+                {"name":"/","limit_gb":10,"free_gb":750,"backing_drive":"D:","usable_free_gb":56},
                 {"name":"/full","free_gb":0},
                 {"name":"/later","free_gb":400},
                 {"name":"/flat","free_gb":8},
@@ -246,8 +246,8 @@ mod drive_tests {
         assert_eq!(
             page["hosts"][0]["disks"],
             json!([
-                {"index":0,"status":"date","at":now + 13 * DAY,"full":true},
-                {"index":1,"status":"date","at":now + 13 * DAY,"full":true},
+                {"index":0,"status":"date","at":now + 56 * DAY / 3,"full":true},
+                {"index":1,"status":"date","at":now + 56 * DAY / 3,"full":true},
                 {"index":2,"status":"reached","full":true},
                 {"index":3,"status":"beyond_year","full":true},
                 {"index":4,"status":"not_filling","full":true},

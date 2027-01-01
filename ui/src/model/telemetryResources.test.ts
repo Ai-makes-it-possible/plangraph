@@ -13,16 +13,19 @@ test("drive presentation distinguishes a missing reading, a reserve, and Windows
   const [missing, low, guest, old] = agents.hosts[0]!.disks!
   expect(driveLayout(missing!)).toBeNull()
   expect(driveLayout(low!)).toEqual({ used: 92, free: 8, mark: 90 })
-  expect(driveLayout(guest!)).toEqual({ used: 40, free: 50, mark: 95 })
+  expect(driveLayout(guest!)).toEqual({ used: 40, free: 12, mark: 95 })
   expect(guest).toMatchObject({ freeGb: 50, backingDrive: "E:", usableFreeGb: 12 })
   expect(old!.limitGb).toBeNull()
   const series = { computer: "tower-1", label: "Disk 2", project: null, model: null, values: [] }
   expect(diskDetails(agents, undefined, series)).toMatchObject({ freeGb: 8, limitGb: 10 })
+  expect(diskDetails(agents, undefined, { ...series, label: "Disk 3" })).toMatchObject({ freeGb: 12, limitGb: 5 })
+  const unknown = { ...guest!, backingDrive: null, usableFreeGb: null, backingUnknown: true }
+  expect(driveLayout(unknown)).toEqual({ used: 40, free: 0, mark: 95 })
   const data = readTelemetry({ today: 0, charts: [], drive_forecasts: { inventory_at: "fixture", hosts: [
     { host: "tower-1", disks: [{ index: 1, status: "reached" }, { index: 2, status: "date", at: 172800 }] },
   ] } })
-  expect(driveForecastText(low!, data.driveForecasts?.hosts[0]?.disks[0])).toBe("limit reached")
-  expect(driveForecastText(guest!, data.driveForecasts?.hosts[0]?.disks[1])).toBe("Estimated limit date 1970-01-03 UTC")
+  expect(driveForecastText(low!, data.driveForecasts?.hosts[0]?.disks[0])).toBe("Keep-free mark reached")
+  expect(driveForecastText(guest!, data.driveForecasts?.hosts[0]?.disks[1])).toBe("Reaches it on about 1970-01-03")
   expect(driveForecastText(old!)).toBeNull()
 })
 

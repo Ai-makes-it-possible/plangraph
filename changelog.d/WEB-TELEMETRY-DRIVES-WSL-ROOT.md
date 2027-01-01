@@ -1,0 +1,1 @@
+- Discover the Windows drive behind WSL root and show only usable free space as the main reading. Label disk reserves Keep free.
