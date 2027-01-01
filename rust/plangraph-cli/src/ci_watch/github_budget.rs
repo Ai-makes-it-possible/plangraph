@@ -24,13 +24,60 @@ struct Entry {
     body: String,
 }
 
-/// Where answers and the reset time live: `PG_GITHUB_CACHE`, else the user's cache folder.
-pub(crate) fn dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("PG_GITHUB_CACHE") {
-        return Some(PathBuf::from(dir));
+/// The credential a request runs with: the caller's token, else the first token variable, else
+/// the GitHub CLI's own login (named by its folder and the size and time of its hosts file).
+fn login(token: Option<&str>) -> String {
+    let named = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
+    if let Some(token) = token.map(str::to_owned).or_else(|| {
+        [
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN",
+        ]
+        .iter()
+        .find_map(|key| named(key))
+    }) {
+        return format!("token:{token}");
     }
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".cache/plangraph/github"))
+    let config = std::env::var_os("GH_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/gh")))
+        .unwrap_or_default();
+    let hosts = std::fs::metadata(config.join("hosts.yml")).ok();
+    let stamp = hosts.map(|meta| {
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+        (meta.len(), modified.map_or(0, |at| at.as_secs()))
+    });
+    format!("cli:{}:{stamp:?}", config.display())
+}
+
+/// Where answers and the reset times of one forge and login live: `PG_GITHUB_CACHE`, else the
+/// user's cache folder, then a folder named by a one-way digest of forge and credential (the
+/// credential itself is never written).
+pub(crate) fn scoped_dir(token: Option<&str>) -> Option<PathBuf> {
+    let base = match std::env::var_os("PG_GITHUB_CACHE") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME")?).join(".cache/plangraph/github"),
+    };
+    let host = std::env::var("GH_HOST").unwrap_or_else(|_| "github.com".into());
+    let digest = Sha256::digest(format!("plangraph-github-scope\0{host}\0{}", login(token)));
+    Some(
+        base.join(
+            digest
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+        ),
+    )
+}
+
+pub(crate) fn dir() -> Option<PathBuf> {
+    scoped_dir(None)
 }
 
 pub(super) fn now() -> i64 {
@@ -46,12 +93,47 @@ fn read_entry(file: &Path) -> Option<Entry> {
     serde_json::from_slice(&std::fs::read(file).ok()?).ok()
 }
 
+static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A previewing run reads through the cache but writes nothing into it.
+pub(super) fn set_read_only() {
+    READ_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn read_only() -> bool {
+    READ_ONLY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Most files one folder keeps; the oldest go first when a store passes it.
+const MAX_FILES: usize = 1500;
+
+fn evict(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            Some((meta.modified().ok()?, entry.path()))
+        })
+        .collect();
+    if files.len() <= MAX_FILES {
+        return;
+    }
+    files.sort();
+    for (_, path) in files.into_iter().take(MAX_FILES / 3) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 fn store(dir: &Path, name: &str, entry: &Entry) {
-    if std::fs::create_dir_all(dir).is_err() || entry.body.len() > (4 << 20) {
+    if read_only() || std::fs::create_dir_all(dir).is_err() || entry.body.len() > (4 << 20) {
         return;
     }
     if let Ok(bytes) = serde_json::to_vec(entry) {
         let _ = crate::atomic::write(&dir.join(name), &bytes);
+        evict(dir);
     }
 }
 
@@ -90,7 +172,7 @@ fn limited(text: &str) -> bool {
 
 /// Whether a finished answer can never change: a completed run attempt, its completed jobs and a
 /// commit object.
-fn immutable(path: &str, body: &str, more: bool) -> bool {
+fn immutable(dir: &Path, path: &str, body: &str, more: bool) -> bool {
     let bare = path.split('?').next().unwrap_or(path);
     let segments: Vec<&str> = bare.split('/').collect();
     let numeric = |s: Option<&&str>| {
@@ -121,12 +203,38 @@ fn immutable(path: &str, body: &str, more: bool) -> bool {
         [] => value["status"] == "completed",
         ["jobs"] => {
             let jobs = value["jobs"].as_array();
-            !more
+            // The jobs of an attempt that is not yet stored as completed can still grow.
+            let attempt = bare.strip_suffix("/jobs").unwrap_or(bare);
+            dir.join(format!("imm-{}", key(attempt))).exists()
+                && !more
                 && jobs.is_some_and(|jobs| {
                     !jobs.is_empty()
                         && jobs.iter().all(|job| job["status"] == "completed")
                         && value["total_count"].as_u64() == Some(jobs.len() as u64)
                 })
+        }
+        _ => false,
+    }
+}
+
+/// Whether a stored listing filled its page, so that a next page cannot be ruled out.
+fn saturated(path: &str, body: &str) -> bool {
+    let per_page = path
+        .split(['?', '&'])
+        .find_map(|part| part.strip_prefix("per_page=")?.parse::<usize>().ok())
+        .unwrap_or(30);
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let rows = |list: &Value| list.as_array().map(Vec::len);
+    match &value {
+        Value::Array(list) => list.len() >= per_page,
+        Value::Object(fields) => {
+            let total = fields.get("total_count").and_then(Value::as_u64);
+            fields
+                .values()
+                .filter_map(rows)
+                .any(|len| len >= per_page || total.is_some_and(|total| total as usize > len))
         }
         _ => false,
     }
@@ -142,6 +250,16 @@ enum Got {
 fn read(output: &Output) -> Got {
     let raw = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() && split(&raw).is_none() {
+        // An answer without headers (a stand-in client) is a plain body that cannot be stored.
+        return Got::Fresh(
+            Reply {
+                body: raw.into_owned(),
+                more: false,
+            },
+            None,
+        );
+    }
     match split(&raw) {
         Some((304, ..)) => Got::Same,
         Some((200..=299, headers, body)) => Got::Fresh(
@@ -190,7 +308,7 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
                     more: reply.more,
                     body: reply.body.clone(),
                 };
-                if immutable(path, &reply.body, reply.more) {
+                if immutable(dir, path, &reply.body, reply.more) {
                     store(dir, &format!("imm-{name}"), &entry);
                 } else if !entry.etag.is_empty() {
                     store(dir, &etag_file, &entry);
@@ -199,14 +317,15 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
             }
             Got::Same => {
                 if let Some(entry) = tag {
+                    // A full page proves no last page: a 304 does not say a next page stayed away.
                     return Ok(Reply {
                         body: entry.body.clone(),
-                        more: entry.more,
+                        more: entry.more || saturated(path, &entry.body),
                     });
                 }
                 return Err("gh request failed (details suppressed)".into());
             }
-            Got::Limit => return Err(note_limit(dir, now, run)),
+            Got::Limit => return Err(note_limit(dir, now, run, false)),
             Got::Failed => {}
         }
     }
@@ -222,7 +341,7 @@ pub(super) fn long_listing(dir: &Path, path: &str, now: i64) -> bool {
 }
 
 pub(super) fn mark_long(dir: &Path, path: &str, now: i64) {
-    if std::fs::create_dir_all(dir).is_ok() {
+    if !read_only() && std::fs::create_dir_all(dir).is_ok() {
         let _ = crate::atomic::write(
             &dir.join(format!("long-{}", key(path))),
             now.to_string().as_bytes(),
@@ -244,8 +363,10 @@ fn resumes(reset: i64) -> String {
     format!("GitHub request limit used up: no request is sent until {at} (the reset time GitHub states), then reads resume")
 }
 
-/// Ask the free `rate_limit` endpoint when the used-up pool resets and remember it.
-fn note_limit(dir: &Path, now: i64, run: &mut Run<'_>) -> String {
+/// Ask the free `rate_limit` endpoint when the used-up pool resets and remember it. Only the pool
+/// that was refused changes when GitHub names no empty pool (a secondary limit waits a minute);
+/// the other pool keeps its stored reset.
+fn note_limit(dir: &Path, now: i64, run: &mut Run<'_>, graphql: bool) -> String {
     let answer = run(&["api", "rate_limit"])
         .ok()
         .filter(|output| output.status.success())
@@ -254,25 +375,26 @@ fn note_limit(dir: &Path, now: i64, run: &mut Run<'_>) -> String {
         let pool = answer.as_ref()?.get("resources")?.get(name)?;
         (pool["remaining"].as_u64()? == 0).then(|| pool["reset"].as_i64())?
     };
-    let (core, graphql) = (pool("core"), pool("graphql"));
-    // Neither pool is empty (a secondary limit) or the answer is unreadable: wait one minute.
+    let (core, graph) = (pool("core"), pool("graphql"));
+    let mut limit: Limit = std::fs::read(dir.join("limit.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
     let fallback = now + 60;
-    let limit = Limit {
-        core: core
-            .or(if graphql.is_none() {
-                Some(fallback)
-            } else {
-                None
-            })
-            .unwrap_or(0),
-        graphql: graphql.unwrap_or(0),
-    };
-    if std::fs::create_dir_all(dir).is_ok() {
+    match (core, graph) {
+        (None, None) if graphql => limit.graphql = fallback,
+        (None, None) => limit.core = fallback,
+        (core, graph) => {
+            limit.core = core.unwrap_or(limit.core.min(now));
+            limit.graphql = graph.unwrap_or(limit.graphql.min(now));
+        }
+    }
+    if !read_only() && std::fs::create_dir_all(dir).is_ok() {
         if let Ok(bytes) = serde_json::to_vec(&limit) {
             let _ = crate::atomic::write(&dir.join("limit.json"), &bytes);
         }
     }
-    resumes(limit.core.max(limit.graphql))
+    resumes(if graphql { limit.graphql } else { limit.core })
 }
 
 /// The refusal text when the stored reset time of the pool this call needs is still ahead.
@@ -282,21 +404,72 @@ pub(super) fn blocked(dir: &Path, now: i64, graphql: bool) -> Option<String> {
     (reset > now).then(|| resumes(reset))
 }
 
+/// The token a command was given for itself, when it sets one.
+fn own_token(command: &Command) -> Option<String> {
+    command
+        .get_envs()
+        .find(|(key, _)| *key == "GH_TOKEN")
+        .and_then(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
+}
+
 /// Refuse a `gh` call while the stored reset time is ahead; the free `rate_limit` read stays open.
 pub(super) fn gate(command: &Command) -> Option<String> {
     let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
     if args.iter().any(|a| a == "rate_limit") {
         return None;
     }
-    blocked(&dir()?, now(), args.iter().any(|a| a == "graphql"))
+    blocked(
+        &scoped_dir(own_token(command).as_deref())?,
+        now(),
+        args.iter().any(|a| a == "graphql"),
+    )
+}
+
+/// `gh api rate_limit` with the credential of the refused request.
+fn probe(token: Option<&str>) -> impl FnMut(&[&str]) -> Result<Output, String> + '_ {
+    move |args| {
+        let mut command = Command::new("gh");
+        command.args(args);
+        if let Some(token) = token {
+            command.env_remove("GITHUB_TOKEN").env("GH_TOKEN", token);
+        }
+        command.output().map_err(|_| "cannot execute gh".to_owned())
+    }
 }
 
 /// The clear refusal for a failed `gh` call that GitHub answered with its request limit.
-pub(super) fn refusal(output: &Output, run: &mut Run<'_>) -> Option<String> {
+pub(super) fn refusal(output: &Output, graphql: bool, token: Option<&str>) -> Option<String> {
     if !limited(&String::from_utf8_lossy(&output.stderr)) {
         return None;
     }
-    Some(note_limit(&dir()?, now(), run))
+    Some(note_limit(
+        &scoped_dir(token)?,
+        now(),
+        &mut probe(token),
+        graphql,
+    ))
+}
+
+/// The refusal for a GraphQL answer whose `errors` name the request limit.
+pub(super) fn graphql_refusal(reply: &Value, token: Option<&str>) -> Option<String> {
+    if !names_limit(reply) {
+        return None;
+    }
+    Some(note_limit(
+        &scoped_dir(token)?,
+        now(),
+        &mut probe(token),
+        true,
+    ))
+}
+
+/// Whether a GraphQL answer's `errors` name the request limit.
+fn names_limit(reply: &Value) -> bool {
+    reply["errors"].as_array().is_some_and(|errors| {
+        errors.iter().any(|error| {
+            error["type"] == "RATE_LIMITED" || limited(error["message"].as_str().unwrap_or(""))
+        })
+    })
 }
 
 #[cfg(test)]

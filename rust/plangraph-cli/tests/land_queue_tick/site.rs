@@ -15,6 +15,14 @@ pub(super) const ITEM: &str = "plangraph:DEMO-ITEM";
 const MATRIX: &str = include_str!("../../../../deploy/ci-watch/matrix.toml");
 
 const GH: &str = r#"#!/bin/sh
+# The client reads REST with `-i`: answer it the way GitHub does, with status and headers first.
+if [ "$1" = api ] && [ "$2" = -i ]; then
+  shift 2
+  if [ "$1" = -H ]; then shift 2; fi
+  out=$(sh "$0" api "$@") || exit $?
+  printf 'HTTP/2.0 200 OK\r\nEtag: "fixture"\r\n\r\n%s' "$out"
+  exit 0
+fi
 forge="$HOME/forge"
 echo "$*" >> "$forge/calls"
 # The second read of the pull request follows the guard: the receipt then cannot be written.

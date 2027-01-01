@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// The expected jobs per tier; one file for the watcher, the gates and the tests.
 pub const MATRIX: &str = include_str!("../../../../deploy/ci-watch/matrix.toml");
-const WORKFLOW: &str = "actions/workflows/tests.yml/runs";
+pub(super) const WORKFLOW: &str = "actions/workflows/tests.yml/runs";
 
 /// The matrix file `deploy/ci-watch/matrix.toml`: tier name -> job display name -> suite.
 pub fn matrix_from_toml(text: &str) -> Result<Matrix, String> {
@@ -435,9 +435,13 @@ pub fn answer_shared(repo: String, branch: &str, ledger_path: PathBuf, matrix: &
         .ok()
         .and_then(|v| v["object"]["sha"].as_str().map(str::to_owned));
     let shared = repo.clone();
-    super::main_shared::through(&shared, branch, live.as_deref(), now_secs(), || {
-        answer_for(repo, branch, ledger_path, matrix)
-    })
+    super::main_shared::through(
+        &shared,
+        branch,
+        live.as_deref(),
+        || super::main_shared::listing(&shared, live.as_deref()?),
+        || answer_for(repo, branch, ledger_path, matrix),
+    )
 }
 
 /// The repository named by `--repo` or by the `origin` remote, and where its tip ledger lives.

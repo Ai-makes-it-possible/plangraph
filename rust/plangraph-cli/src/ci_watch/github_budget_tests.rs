@@ -150,41 +150,143 @@ fn a_completed_attempt_and_its_jobs_are_read_once_and_an_unfinished_one_is_not_k
 
 #[test]
 fn only_completed_attempts_and_commit_objects_are_immutable() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
     let done = "{\"status\":\"completed\"}";
     let sha = "a".repeat(40);
     assert!(immutable(
+        d,
         "repos/o/r/actions/runs/1/attempts/3",
         done,
         false
     ));
     assert!(!immutable(
+        d,
         "repos/o/r/actions/runs/1/attempts/3",
         "{\"status\":\"queued\"}",
         false
     ));
-    assert!(!immutable("repos/o/r/actions/runs/1", done, false));
+    assert!(!immutable(d, "repos/o/r/actions/runs/1", done, false));
     assert!(!immutable(
+        d,
         "repos/o/r/actions/runs/1/jobs?filter=latest",
         done,
         false
     ));
     assert!(immutable(
+        d,
         &format!("repos/o/r/git/commits/{sha}"),
         "{}",
         false
     ));
     let some = "{\"total_count\":2,\"jobs\":[{\"status\":\"completed\"}]}";
     assert!(!immutable(
+        d,
         "repos/o/r/actions/runs/1/attempts/3/jobs",
         some,
         false
     ));
     let running = "{\"total_count\":1,\"jobs\":[{\"status\":\"in_progress\"}]}";
     assert!(!immutable(
+        d,
         "repos/o/r/actions/runs/1/attempts/3/jobs",
         running,
         false
     ));
+    let all = "{\"total_count\":1,\"jobs\":[{\"status\":\"completed\"}]}";
+    let jobs = "repos/o/r/actions/runs/1/attempts/3/jobs";
+    assert!(!immutable(d, jobs, all, false));
+    std::fs::write(
+        d.join(format!(
+            "imm-{}",
+            key("repos/o/r/actions/runs/1/attempts/3")
+        )),
+        "x",
+    )
+    .unwrap();
+    assert!(immutable(d, jobs, all, false));
+}
+
+#[test]
+fn the_jobs_of_an_attempt_not_yet_stored_as_completed_are_not_stored_final() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = "repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100";
+    let mut run = |_: &[&str]| {
+        Ok(answer(
+            "\"b\"",
+            "",
+            "{\"total_count\":1,\"jobs\":[{\"status\":\"completed\"}]}",
+        ))
+    };
+    fetch(dir.path(), jobs, 1, &mut run).unwrap();
+    assert!(!dir.path().join(format!("imm-{}", key(jobs))).exists());
+}
+
+#[test]
+fn a_not_modified_answer_cannot_claim_a_full_first_page_is_the_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let rows = (0..30).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+    let body = format!("[{rows}]");
+    let mut first = |_: &[&str]| Ok(answer("\"a\"", "", &body));
+    assert!(
+        !fetch(dir.path(), "repos/o/r/pulls", 1, &mut first)
+            .unwrap()
+            .more
+    );
+    let mut second = |_: &[&str]| Ok(out(1, NOT_MODIFIED, ""));
+    assert!(
+        fetch(dir.path(), "repos/o/r/pulls", 2, &mut second)
+            .unwrap()
+            .more
+    );
+}
+
+#[test]
+fn an_answer_without_headers_is_a_plain_body_and_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = |_: &[&str]| Ok(out(0, "[1]", ""));
+    let reply = fetch(dir.path(), "repos/o/r/x", 1, &mut run).unwrap();
+    assert_eq!((reply.body.as_str(), reply.more), ("[1]", false));
+    assert!(!dir
+        .path()
+        .join(format!("etag-{}", key("repos/o/r/x")))
+        .exists());
+}
+
+#[test]
+fn the_cache_folder_differs_per_login_and_never_holds_the_token() {
+    let one = scoped_dir(Some("secret-one")).unwrap();
+    let two = scoped_dir(Some("secret-two")).unwrap();
+    assert_ne!(one, two);
+    assert_eq!(one, scoped_dir(Some("secret-one")).unwrap());
+    assert!(!one.to_string_lossy().contains("secret"));
+}
+
+#[test]
+fn a_graphql_limit_is_noted_for_graphql_only_and_keeps_the_stored_core_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("limit.json"),
+        "{\"core\":9000,\"graphql\":0}",
+    )
+    .unwrap();
+    let mut run = |_: &[&str]| Ok(out(1, "", ""));
+    let error = note_limit(dir.path(), 100, &mut run, true);
+    assert!(error.contains("request limit used up"));
+    assert!(blocked(dir.path(), 120, true).is_some());
+    assert!(blocked(dir.path(), 120, false).is_some());
+    assert!(blocked(dir.path(), 161, true).is_none());
+    assert!(blocked(dir.path(), 161, false).is_some());
+}
+
+#[test]
+fn a_graphql_errors_array_naming_the_limit_is_a_limit() {
+    let limited: Value =
+        serde_json::from_str("{\"errors\":[{\"type\":\"RATE_LIMITED\",\"message\":\"x\"}]}")
+            .unwrap();
+    let plain: Value = serde_json::from_str("{\"errors\":[{\"message\":\"not found\"}]}").unwrap();
+    assert!(names_limit(&limited));
+    assert!(!names_limit(&plain));
 }
 
 #[test]

@@ -182,11 +182,19 @@ lane and its two parent edges before applying the batch.
 ## GitHub request budget
 
 The timed jobs (`land-queue tick`, `ci-watch`) share the one GitHub client
-(`rust/plangraph-cli/src/ci_watch/github.rs`) and keep below 1,500 requests per hour together.
-Every REST read stores its ETag in `~/.cache/plangraph/github` (`PG_GITHUB_CACHE` moves it) and
-repeats as a conditional request; GitHub does not count the 304 answer. A completed run attempt, its
-completed jobs and a commit object are read once. The tick and ci-watch read main's state once for the
-same tip while the stored answer is younger than 45 seconds; an unreadable state is never stored.
-When GitHub refuses a request for its limit, the client reads the reset time from the free
-`rate_limit` endpoint, sends nothing before it, and the error says when reads resume. An
-answer that cannot be read still counts as not green.
+(`rust/plangraph-cli/src/ci_watch/github.rs`); the aim is below 1,500 requests per hour together, a
+figure measured by a dry run (counted REST and GraphQL calls per tick), not enforced. A REST read
+that carries an ETag and a body up to 4 MiB is stored in `~/.cache/plangraph/github/<scope>`
+(`PG_GITHUB_CACHE` moves the base), where `<scope>` is a one-way digest of forge and login (no token or
+part of it is written), and repeats as a conditional request; GitHub does not count the 304 answer.
+A listing with a next page is paged without a stored answer, and GraphQL reads are not cached. A
+completed run attempt, its completed jobs (only once the attempt itself is stored as completed) and a
+commit object are read once. The folder keeps at most 1,500 files; a `ci-watch --dry-run` writes none.
+The tick and ci-watch read main's state once for the same tip while the stored answer is younger than
+45 seconds at the moment of the decision, and only while a fresh read of the tip's run listing still
+shows the same runs, attempts and statuses; an unreadable state is never stored.
+When GitHub refuses a request for its limit (a REST or GraphQL refusal, or an `errors` entry of type
+`RATE_LIMITED`), the client reads the reset time from the free `rate_limit` endpoint with the refused
+request's own credential, sends nothing of that pool before it, and the error says when reads
+resume; the core and GraphQL pools are gated apart. An answer that cannot be read still counts as not
+green.

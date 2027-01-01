@@ -217,6 +217,9 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
         );
     }
     let dry = args.iter().any(|a| a == "--dry-run");
+    if dry {
+        github::read_only();
+    }
     let use_keeper = args.iter().any(|a| a == "--keeper");
     let remote = github::command("git", &["remote", "get-url", "origin"])?;
     let repo = github::repository(&remote)?;
@@ -392,9 +395,13 @@ fn run_main_freeze(
     .value("git/ref/heads/main")
     .ok()
     .and_then(|v| v["object"]["sha"].as_str().map(str::to_owned));
-    let answer = crate::land::main_shared::through(repo, "main", live.as_deref(), now, || {
-        crate::land::main_state::observe(&mut source, &mut ledger, &matrix)
-    });
+    let answer = crate::land::main_shared::through(
+        repo,
+        "main",
+        live.as_deref(),
+        || crate::land::main_shared::listing(repo, live.as_deref()?),
+        || crate::land::main_state::observe(&mut source, &mut ledger, &matrix),
+    );
     let mut gh = Gh {
         repo: repo.to_owned(),
     };

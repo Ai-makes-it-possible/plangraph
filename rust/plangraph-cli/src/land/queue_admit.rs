@@ -33,9 +33,15 @@ enum Pull {
 fn graphql(args: &[String]) -> Result<Value, String> {
     let mut command = Command::new("gh");
     command.args(["api", "graphql"]).args(args);
+    if let Some(refusal) = crate::ci_watch::github::gated(&command) {
+        return Err(refusal);
+    }
     let output = host_command::capture(&mut command, Duration::from_secs(60))
         .map_err(|error| format!("gh api graphql: {error}"))?;
     if !output.status.success() {
+        if let Some(refusal) = crate::ci_watch::github::limit_refusal(&output) {
+            return Err(refusal);
+        }
         let text = String::from_utf8_lossy(&output.stderr);
         let cause = text.lines().last().unwrap_or("no output").trim();
         return Err(format!("gh api graphql: {}", redact::redact(cause)));

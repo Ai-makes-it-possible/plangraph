@@ -60,9 +60,24 @@ pub(crate) fn deadline() -> Option<Instant> {
     DEADLINE.get()
 }
 
+/// A previewing run (`ci-watch --dry-run`) writes nothing into the request cache.
+pub(crate) fn read_only() {
+    budget::set_read_only();
+}
+
+/// The refusal for a `gh` command that must not be sent while the request limit is used up.
+pub(crate) fn gated(command: &Command) -> Option<String> {
+    budget::gate(command)
+}
+
+/// The clear refusal when a failed GraphQL `gh` call was answered with the request limit.
+pub(crate) fn limit_refusal(output: &Output) -> Option<String> {
+    budget::refusal(output, true, None)
+}
+
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
     let output = run(program, args)?;
-    stdout(program, output)
+    stdout(program, output, None)
 }
 
 /// Run the existing GitHub CLI client with a token supplied by this caller alone.
@@ -72,7 +87,7 @@ pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, Str
         .args(args)
         .env_remove("GITHUB_TOKEN")
         .env("GH_TOKEN", token);
-    let response = stdout("gh", execute(gh, "gh")?)?;
+    let response = stdout("gh", execute(gh, "gh")?, Some(token))?;
     if response.trim().is_empty() && args.windows(2).any(|pair| pair == ["-X", "DELETE"]) {
         return Ok(Value::Null);
     }
@@ -80,10 +95,10 @@ pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, Str
 }
 
 /// Keep command output and credentials out of failure messages.
-fn stdout(program: &str, output: Output) -> Result<String, String> {
+fn stdout(program: &str, output: Output, token: Option<&str>) -> Result<String, String> {
     if !output.status.success() {
         if program == "gh" {
-            if let Some(refusal) = budget::refusal(&output, &mut |args| run("gh", args)) {
+            if let Some(refusal) = budget::refusal(&output, false, token) {
                 return Err(refusal);
             }
         }
@@ -101,6 +116,11 @@ fn run(program: &str, args: &[&str]) -> Result<Output, String> {
 
 /// Apply the caller's deadline to its command.
 fn execute(mut command: Command, program: &str) -> Result<Output, String> {
+    if let Some(deadline) = DEADLINE.get() {
+        if deadline.saturating_duration_since(Instant::now()).is_zero() {
+            return Err(format!("{program} time limit reached"));
+        }
+    }
     if program == "gh" {
         if let Some(refusal) = budget::gate(&command) {
             return Err(refusal);
@@ -110,9 +130,6 @@ fn execute(mut command: Command, program: &str) -> Result<Output, String> {
         None => command.output(),
         Some(deadline) => {
             let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(format!("{program} time limit reached"));
-            }
             command.stdin(Stdio::null());
             pg_worker_core::host_command::capture_with_stdout_limit(&mut command, left, 16 << 20)
         }
@@ -279,6 +296,11 @@ impl Github for Gh {
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
         let endpoint = format!("repos/{}/actions/jobs/{job}/logs", self.repo);
+        let mut probe = Command::new("gh");
+        probe.args(["api", &endpoint]);
+        if let Some(refusal) = budget::gate(&probe) {
+            return Err(refusal);
+        }
         let mut child = Command::new("gh")
             .args(["api", &endpoint])
             .stdout(Stdio::piped())
@@ -314,6 +336,9 @@ impl Github for Gh {
             "--repo",
             &self.repo,
         ]);
+        if let Some(refusal) = budget::gate(&command) {
+            return Err(refusal);
+        }
         read_failed_log(&mut command)
     }
     fn flake_artifacts(&mut self, run: u64) -> Result<Vec<Value>, String> {
@@ -324,6 +349,11 @@ impl Github for Gh {
     }
     fn flake_archive(&mut self, artifact: u64) -> Result<Vec<u8>, String> {
         let endpoint = format!("repos/{}/actions/artifacts/{artifact}/zip", self.repo);
+        let mut probe = Command::new("gh");
+        probe.args(["api", &endpoint]);
+        if let Some(refusal) = budget::gate(&probe) {
+            return Err(refusal);
+        }
         let mut child = Command::new("gh")
             .args(["api", &endpoint])
             .stdout(Stdio::piped())
@@ -359,7 +389,13 @@ impl Github for Gh {
             "cancel" => vec!["run", "cancel", &run, "--repo", &self.repo],
             _ => return Err("refused: unknown run verb".into()),
         };
-        let out = self::run("gh", &args).map_err(|error| format!("unknown outcome: {error}"))?;
+        // The local request-limit gate sends nothing, so that refusal is a definite outcome.
+        let out = self::run("gh", &args).map_err(|error| {
+            match error.contains("request limit used up") {
+                true => format!("refused: {error}"),
+                false => format!("unknown outcome: {error}"),
+            }
+        })?;
         if out.status.success() {
             return Ok(());
         }
@@ -383,11 +419,17 @@ impl Github for Gh {
         }
         // `gh` fails on any answer with `errors`; the caller reads what is complete in it.
         let output = run("gh", &args)?;
-        serde_json::from_slice::<Value>(&output.stdout)
-            .ok()
+        let reply = serde_json::from_slice::<Value>(&output.stdout).ok();
+        if let Some(refusal) = reply
+            .as_ref()
+            .and_then(|reply| budget::graphql_refusal(reply, None))
+        {
+            return Err(refusal);
+        }
+        reply
             .filter(|reply| output.status.success() || reply["errors"].is_array())
             .ok_or_else(|| {
-                budget::refusal(&output, &mut |args| run("gh", args))
+                budget::refusal(&output, true, None)
                     .unwrap_or_else(|| "gh request failed (details suppressed)".into())
             })
     }
