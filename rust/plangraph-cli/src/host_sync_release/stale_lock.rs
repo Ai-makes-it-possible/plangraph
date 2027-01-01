@@ -72,9 +72,9 @@ fn move_aside(
     fs::create_dir_all(keep)?;
     let stamp = chrono::DateTime::<chrono::Utc>::from(now).format("%Y%m%dT%H%M%SZ");
     let target = keep.join(format!("index.lock.{stamp}"));
-    // The holding state may sit on another drive than the checkout: copy, then remove.
+    // The holding state may sit on another drive than the checkout: write the bytes, then remove.
     if fs::rename(&lock, &target).is_err() {
-        fs::copy(&lock, &target)?;
+        fs::write(&target, fs::read(&lock)?)?;
         fs::remove_file(&lock)?;
     }
     Ok(Some((lock, age, target)))

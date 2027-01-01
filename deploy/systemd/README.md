@@ -790,4 +790,4 @@ Release activation enables the unit and starts the foreground postmaster.
 After restart, publish fresh writer readiness and execute the scoped Keeper
 selector. See [writer fixture readiness](../../docs/host-tools.md#writer-postgresql-test-readiness).
 
-Before it refreshes main, the host sync moves an `index.lock` of at least ten minutes aside into `moved-locks/` of its state folder, unless a git process works in the checkout or any process has the lock open; see `docs/host-tools.md`.
+Before it refreshes main, the host sync moves an `index.lock` of at least ten minutes aside into `moved-locks/` of its state folder (by rename, across drives by writing its bytes), unless a git process works in the checkout or any process has the lock open; see `docs/host-tools.md`.
