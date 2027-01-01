@@ -97,7 +97,18 @@ pub(super) fn retry_stop(state: &Path, run: &str) -> bool {
     {
         return false;
     }
-    let stopped = super::process::capture(
+    if !stop_job(program, job, cwd, tool_path) {
+        return false;
+    }
+    let mut after = record.clone();
+    after["survivors"] = json!([]);
+    after["background_stop_acknowledged"] = json!(true);
+    lifecycle::publish_recovered(state, &path, &record, &after).is_ok()
+}
+
+/// Ask the background job to stop; true when the launcher acknowledged.
+pub(super) fn stop_job(program: &str, job: &str, cwd: &str, tool_path: &str) -> bool {
+    super::process::capture(
         std::process::Command::new(program)
             .args(["stop", job])
             .current_dir(cwd)
@@ -107,14 +118,49 @@ pub(super) fn retry_stop(state: &Path, run: &str) -> bool {
         None,
         std::time::Duration::from_secs(5),
     )
-    .is_ok_and(|output| output.status.success());
+    .is_ok_and(|output| output.status.success())
+}
+
+/// The lifecycle fields of a background job that had no session: an unacknowledged stop keeps
+/// the job as a survivor, so the Cargo lease stays until the supervisor proves it ended.
+pub(super) fn stop_record(
+    stopped: bool,
+    program: &str,
+    job: &str,
+    cwd: &str,
+    tool_path: &str,
+) -> Vec<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    let mut fields = vec![
+        ("background_job_id", json!(job)),
+        ("background_stop_acknowledged", json!(stopped)),
+    ];
     if !stopped {
-        return false;
+        fields.push(("survivors", json!([job])));
+        fields.push((
+            "background_stop",
+            json!({"program": program, "job": job, "cwd": cwd, "path": tool_path}),
+        ));
     }
-    let mut after = record.clone();
-    after["survivors"] = json!([]);
-    after["background_stop_acknowledged"] = json!(true);
-    lifecycle::publish_recovered(state, &path, &record, &after).is_ok()
+    fields
+}
+
+/// The binding of an overlapping successor waits beside its pending launch record until the
+/// restart controller confirmed the session.
+pub(super) fn defer_binding(
+    spec_path: &Path,
+    session: &str,
+    run: &str,
+    binding: &Path,
+    saved: &[u8],
+) -> std::io::Result<()> {
+    let doc = serde_json::json!({
+        "session_id": session, "run": run, "path": binding, "saved": saved,
+    });
+    pg_worker_core::run::record_io::atomic_write_private(
+        &spec_path.with_extension("binding.json"),
+        &serde_json::to_vec(&doc).map_err(std::io::Error::other)?,
+    )
 }
 
 /// The supervisor asks a job to stop again about every half minute.
@@ -221,6 +267,24 @@ mod tests {
         assert_eq!(row["survivors"], serde_json::json!([]));
         let asked = fs::read_to_string(dir.path().join("second/asked")).unwrap();
         assert_eq!(asked.trim(), "stop job1");
+    }
+
+    #[test]
+    fn an_unstopped_job_without_a_session_stays_a_survivor_with_its_stop_command() {
+        let kept = stop_record(false, "claude", "job1", "/work", "/bin");
+        let get = |key: &str| {
+            kept.iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(get("survivors"), Some(serde_json::json!(["job1"])));
+        assert_eq!(
+            get("background_stop_acknowledged"),
+            Some(serde_json::json!(false))
+        );
+        assert_eq!(get("background_stop").unwrap()["job"], "job1");
+        let done = stop_record(true, "claude", "job1", "/work", "/bin");
+        assert!(done.iter().all(|(name, _)| *name != "survivors"));
     }
 
     fn pairs(env: Vec<(&'static str, OsString)>) -> Vec<(&'static str, String)> {

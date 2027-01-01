@@ -244,7 +244,7 @@ fn a_new_run_never_takes_the_reserved_check_slot() {
 fn a_leased_pool_slot_is_not_taken_and_an_empty_pool_gives_an_empty_folder() {
     let tmp = tempfile::tempdir().unwrap();
     let primary = tmp.path().join("target");
-    let slot = cargo_pool::pool_root(&primary).unwrap().join("slot-1");
+    let slot = cargo_pool::pool_root(&primary).unwrap().join("slot-2");
     warm(&slot);
     let _held = try_exclusive_lease(&slot).unwrap().unwrap();
     let run = acquire_run_target(&primary, "run-busy", u64::MAX).unwrap();
@@ -555,9 +555,10 @@ fn trim_frees_the_oldest_finished_targets_down_to_the_budget() {
             .set_modified(SystemTime::now() - Duration::from_secs(secs))
             .unwrap();
     };
-    past(&paths[0], 7200);
-    past(&paths[1], 3600);
-    past(&paths[2], 9000);
+    let day = 24 * 3600;
+    past(&paths[0], day + 7200);
+    past(&paths[1], day + 3600);
+    past(&paths[2], day + 9000);
     let mut report = Report::default();
     let none =
         cargo_run_target::trim_run_targets(&primary, Some(&state), true, u64::MAX, &mut report)
@@ -576,5 +577,10 @@ fn trim_frees_the_oldest_finished_targets_down_to_the_budget() {
     assert!(!paths[0].exists(), "the oldest finished target goes first");
     assert!(paths[1].exists(), "the newer one fits the budget");
     assert!(paths[2].exists(), "a held lease is never trimmed");
+    past(&paths[1], 3600);
+    let young =
+        cargo_run_target::trim_run_targets(&primary, Some(&state), true, 0, &mut report).unwrap();
+    assert_eq!(young, 0, "a target inside its idle grace is never trimmed");
+    assert!(paths[1].exists());
     drop(held);
 }

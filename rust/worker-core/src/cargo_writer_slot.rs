@@ -97,12 +97,12 @@ impl Checkout {
             self.target_path(&binding.pin, false)?,
             self.target_path(&binding.pin, true)?,
         ];
-        let requested = ambient_kept(requested, session && binding.pin.mount.is_some(), &own)
+        let requested = ambient_kept(requested, session, &own)
             .or_else(|| session.then_some(binding.pin.primary.as_os_str()));
         let inherited = if let (Some(predecessor), Some(requested)) = (predecessor, requested) {
             let path = Path::new(requested);
-            (path == self.target_path(&binding.pin, false)?
-                || path == self.target_path(&binding.pin, true)?)
+            (same_path(path, &self.target_path(&binding.pin, false)?)
+                || same_path(path, &self.target_path(&binding.pin, true)?))
                 && !path.is_symlink()
                 && bound_owner(path)?.as_deref() == Some(predecessor)
         } else {
@@ -240,6 +240,18 @@ impl WriterSlot {
         })
     }
 
+    /// The binding a ready launch saves only once the restart controller confirmed the session.
+    pub fn pending_binding(&self) -> Option<(&Path, &[u8])> {
+        self.unproven
+            .as_ref()
+            .map(|(path, saved)| (path.as_path(), saved.as_slice()))
+    }
+
+    /// Save a pending binding at promotion.
+    pub fn apply_binding(path: &Path, saved: &[u8]) -> io::Result<()> {
+        crate::run::record_io::atomic_write_private(path, saved)
+    }
+
     /// Make this slot the checkout's saved placement after ready proved the session on it, so the
     /// next launch continues on the successor's slot and not on the predecessor's.
     pub fn bind(&mut self) -> io::Result<()> {
@@ -361,22 +373,24 @@ pub(crate) fn bound_owner(dir: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// A mounted fleet session replaces an ambient `CARGO_TARGET_DIR` with the admitted target, so
-/// only a path of the binding's own pool is kept as a request. A hand-run request is always kept:
-/// its validation decides. Paths are compared after lexical normalization (a trailing slash).
+/// Two spellings of one path (trailing slash, `..`, a symlink alias) are the same path.
+fn same_path(a: &Path, b: &Path) -> bool {
+    let canonical = |path: &Path| {
+        path.canonicalize()
+            .unwrap_or_else(|_| path.components().collect::<PathBuf>())
+    };
+    canonical(a) == canonical(b)
+}
+
+/// A fleet session replaces an ambient `CARGO_TARGET_DIR` with the admitted target, so only a
+/// path of the binding's own pool is kept as a request. A hand-run request is always kept: its
+/// validation decides.
 fn ambient_kept<'a>(
     requested: Option<&'a OsStr>,
-    mounted: bool,
+    session: bool,
     own: &[PathBuf],
 ) -> Option<&'a OsStr> {
-    let same = |path: &OsStr, own: &Path| {
-        let canonical = |path: &Path| {
-            path.canonicalize()
-                .unwrap_or_else(|_| path.components().collect())
-        };
-        canonical(Path::new(path)) == canonical(own)
-    };
-    requested.filter(|path| !mounted || own.iter().any(|own| same(path, own)))
+    requested.filter(|path| !session || own.iter().any(|own| same_path(Path::new(path), own)))
 }
 
 #[cfg(test)]

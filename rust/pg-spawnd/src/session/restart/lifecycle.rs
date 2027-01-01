@@ -265,6 +265,9 @@ pub(super) fn promote_pending(
     write_json(&launch.join(format!("{role}.json")), &doc)
         .map_err(|error| format!("launch record promotion: {error}"))?;
     let _ = fs::remove_file(&pending);
+    if ready {
+        binding::commit(state, role, id)?;
+    }
     Ok(())
 }
 
@@ -388,6 +391,8 @@ pub(super) fn stop_job_verified(host: &dyn Host, session_id: &str, job: &str) ->
 /// Longest wait for a stopped session to leave the roster.
 const STOP_WAIT_S: f64 = 5.0;
 
+#[path = "lifecycle_binding.rs"]
+mod binding;
 #[path = "lifecycle_confirmation.rs"]
 pub(super) mod confirmation;
 #[path = "lifecycle_ready_exit.rs"]
