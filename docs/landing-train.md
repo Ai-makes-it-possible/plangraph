@@ -893,3 +893,5 @@ passes the landed checkout to the installer for its Python client probe.
 A train checkout is a shared clone of the repository it replays. When that repository holds `refs/remotes/origin/main`
 (a writer clone has no local `main`), the checkout's `origin/main` is that value, so a base of `origin/main` resolves
 to what the repository holds and never to an older local `main`.
+When a writer branch is one commit ahead, replay keeps that commit checked out.
+The range `origin/main..HEAD` then contains exactly the writer's change.

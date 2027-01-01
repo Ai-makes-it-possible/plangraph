@@ -1,0 +1,1 @@
+- Replay checks now verify that a writer branch one commit ahead of remote main keeps exactly its own change in the comparison.

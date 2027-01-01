@@ -71,3 +71,18 @@ fn a_source_without_any_remote_main_keeps_the_clones_own_origin_main() {
     let checkout = Checkout::new(&path, &only).unwrap();
     assert_eq!(git(checkout.path(), &["rev-parse", "origin/main"]), only);
 }
+
+/// Replay the writer's unmerged change against remote main even without a local main.
+#[test]
+fn a_writer_branch_keeps_its_own_head_and_compares_against_remote_main() {
+    let (_holder, path, _, base) = source(false);
+    git(&path, &["checkout", "-q", "-b", "writer"]);
+    let change = commit(&path, "writer change");
+    let checkout = Checkout::new(&path, &change).unwrap();
+    assert_eq!(git(checkout.path(), &["rev-parse", "HEAD"]), change);
+    assert_eq!(git(checkout.path(), &["rev-parse", "origin/main"]), base);
+    assert_eq!(
+        git(checkout.path(), &["rev-list", "origin/main..HEAD"]),
+        change
+    );
+}
