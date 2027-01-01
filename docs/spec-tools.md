@@ -172,3 +172,5 @@ Run the same query before and after switching the serving build.
 ```sh
 pg ready --all --json | jq '[.items[] | select(.kind == "lane")] | length'
 ```
+
+A request written into a child pipe never decides the result alone: a child that ends without reading it is judged by its exit status (`host_command::feed_stdin`), and curl reads its header from a file (`host_command::text_stdin`).
