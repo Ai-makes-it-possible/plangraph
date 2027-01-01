@@ -83,10 +83,11 @@ pub(crate) fn review_rounds_used(record: &Value) -> u64 {
 
 /// A saved session cannot bypass its ledger stop, or its review budget, through an explicit resume.
 pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
-    // An accepted head waiting for its push is published, never repaired: the limit does not apply.
-    let accepted_push = record["push_pending"].as_str().is_some_and(|head| {
-        record["review"]["verdict"] == "ACCEPT" && record["review"]["head"] == head
-    });
+    // A head waiting for its push that the push retry accepts (the accepted head or its bounded
+    // check-fix descendant) is published, never repaired: the limit does not apply.
+    let accepted_push = record["push_pending"]
+        .as_str()
+        .is_some_and(|head| super::push::accepted_review(record, head));
     if accepted_push {
         return None;
     }
@@ -97,6 +98,27 @@ pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
     record["round_stop"]
         .as_str()
         .or_else(|| at_cap(record).then_some("round_cap"))
+}
+
+/// A saved run that meets its limit on an explicit resume keeps the stop: the shared replan is
+/// queued once and the record is saved with the stop before the refusal is returned.
+pub(crate) fn stop_saved(
+    state: &Path,
+    record_path: &Path,
+    record: &Value,
+    reason: &str,
+) -> Result<(), String> {
+    if !tracked(record) {
+        return Ok(());
+    }
+    let mut stopped = record.clone();
+    if stopped["replan"] != "queued" {
+        queue(state, &stopped, reason)?;
+        stopped["replan"] = json!("queued");
+    }
+    stopped["round_stop"] = json!(reason);
+    pg_worker_core::run::lifecycle::publish(state, record_path, &stopped)
+        .map_err(|error| error.to_string())
 }
 
 /// Cause of a round that a refused push opened.

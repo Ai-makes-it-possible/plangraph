@@ -108,3 +108,40 @@ fn an_accepted_head_waiting_for_its_push_resumes_after_the_review_limit() {
         assert_eq!(rounds::resume_stop(record), Some("round_cap"));
     }
 }
+
+#[test]
+fn an_accepted_check_fix_descendant_waiting_for_its_push_resumes_after_the_limit() {
+    let (reviewed, fixed) = ("a".repeat(40), "c".repeat(40));
+    let mut record = json!({"batch_key":"p:B", "round_item_key":"p:I", "push_pending": fixed,
+        "review": {"verdict": "ACCEPT", "head": reviewed},
+        "native_fix_rounds":[{"writer_round": pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS}],
+        "accepted_check_fix": {"head": fixed, "reviewed_head": reviewed}});
+    assert_eq!(rounds::resume_stop(&record), None);
+    // A descendant that was not bound to the reviewed head is a repair.
+    record["accepted_check_fix"]["reviewed_head"] = json!("d".repeat(40));
+    assert_eq!(rounds::resume_stop(&record), Some("round_cap"));
+}
+
+#[test]
+fn a_saved_tracked_run_at_the_limit_keeps_its_stop_and_queues_one_replan() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let directory = state.join("runs").join("run-saved");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("record.json");
+    let record = json!({"run_id":"run-saved", "batch_key":"p:B", "round_item_key":"p:I",
+        "round_pr":"https://forge/p/1",
+        "native_fix_rounds":[{"writer_round": pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS}]});
+    let reason = rounds::resume_stop(&record).unwrap();
+    assert_eq!(reason, "round_cap");
+    for _ in 0..2 {
+        rounds::stop_saved(state, &path, &record, reason).unwrap();
+    }
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["round_stop"], "round_cap");
+    assert_eq!(saved["replan"], "queued");
+    let jobs = std::fs::read_dir(state.join("replans")).unwrap().count();
+    assert_eq!(jobs, 1);
+    // A saved record with the stop refuses the next resume by it, with no new job.
+    assert_eq!(rounds::resume_stop(&saved), Some("round_cap"));
+}

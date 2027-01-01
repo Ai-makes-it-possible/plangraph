@@ -72,7 +72,12 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
     let queued = job["queued_at"].as_f64();
     let runs = crate::round_progress::batch_runs(state, batch)?;
     let mut candidates = runs.into_iter().filter(|record| {
-        record["round_cause"] == "initial"
+        // The pinned original is the run whose admission the return was queued for, whatever round
+        // cause an older worker saved on it.
+        (record["round_cause"] == "initial"
+            || job["origin_run_id"]
+                .as_str()
+                .is_some_and(|id| record["run_id"] == id))
             && record["overflow_remote"] != true
             && record["origin_receipt"] != true
             && match job["origin_run_id"].as_str() {

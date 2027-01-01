@@ -278,3 +278,30 @@ fn a_terminal_status_with_survivors_holds_admission_and_defers_return() {
     assert_eq!(ports.count("release p:I 7"), 1);
     assert_eq!(ports.count("route "), 1);
 }
+
+#[test]
+fn a_return_queued_for_an_older_journal_run_settles_its_claims() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    // A run of an older worker: no batch key, no round cause, its claim epoch on the record.
+    crate::runs::create(
+        state,
+        "run-older",
+        "fixture",
+        json!({"role":"implement","item_key":"p:I","claim_epochs":{"p:I":7}}),
+        pg_worker_core::run::record::Status::Completed,
+    )
+    .ok()
+    .unwrap();
+    let batch = crate::round_progress::ledger_identity(&json!({"item_key":"p:I"})).unwrap();
+    enqueue_native_return(state, batch, "p:I", "round_cap", &[], "run-older")
+        .ok()
+        .unwrap();
+    let ports = Fixture {
+        claim_epochs: RefCell::new([("p:I".to_string(), 7)].into()),
+        ..Fixture::default()
+    };
+    assert_eq!(run_pending(state, &ports)[0].1, "done");
+    assert_eq!(ports.count("release p:I 7"), 1);
+    assert_eq!(ports.count("route "), 1);
+}

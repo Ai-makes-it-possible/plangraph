@@ -397,3 +397,27 @@ fn a_crash_between_the_send_mark_and_the_delivery_still_sends_the_line() {
     assert_eq!(ports.count("route"), 1);
     assert_eq!(load(&job_file(dir.path())).ok().unwrap()["report"], "sent");
 }
+
+#[test]
+fn a_busy_creation_is_refused_as_retryable_and_never_counted_as_a_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let holder = creation_lock(state, "p:BATCH", "https://forge/p/1").unwrap();
+    let error = enqueue(state, "p:BATCH", "p:A", "https://forge/p/1", "round_cap")
+        .err()
+        .unwrap();
+    assert!(error.into_error_data().message.starts_with("replan_busy:"));
+    assert!(enqueue_stall(
+        state,
+        "p:BATCH",
+        "p:A",
+        "https://forge/p/1",
+        1,
+        "no_progress"
+    )
+    .is_err());
+    assert!(!job_path(state, "p:BATCH", "https://forge/p/1").exists());
+    // Once the holder ends without saving, the retry creates the job.
+    drop(holder);
+    assert!(enqueue(state, "p:BATCH", "p:A", "https://forge/p/1", "round_cap").unwrap());
+}

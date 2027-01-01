@@ -253,8 +253,9 @@ fn queue_round_cap(
         return crate::native_writer::rounds::queue(state, record, "round_cap");
     }
     let message = |error: crate::errors::ToolError| error.into_error_data().message.to_string();
+    // The ledger the run's own record belongs to, as the return job finds its original by it.
     let batch = owner
-        .and_then(|record| record["batch_key"].as_str())
+        .and_then(crate::round_progress::ledger_identity)
         .unwrap_or(&admission.common.batch_id);
     let item = &admission
         .common

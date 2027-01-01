@@ -129,6 +129,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     };
     if !recheck {
         if let Some(reason) = native_writer::rounds::resume_stop(&record) {
+            native_writer::rounds::stop_saved(state, path, &record, reason)?;
             return Err(format!(
                 "{reason}: native writer stopped by the batch ledger"
             ));

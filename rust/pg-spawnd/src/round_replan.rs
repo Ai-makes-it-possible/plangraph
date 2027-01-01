@@ -120,19 +120,33 @@ fn load(path: &Path) -> Result<Value, ToolError> {
         .ok_or_else(|| parameter("replan_state_invalid: job file unreadable"))
 }
 
-/// Serialise the creation of jobs of one batch and PR against every other starter. `None`: another
-/// starter holds it right now and its job covers this batch and PR.
+/// Serialise the creation of jobs of one batch and PR against every other starter. A starter that
+/// holds the lock may still fail before it saves, so a busy lock is waited for a short time and then
+/// refused as retryable: a caller never counts another starter's job that does not exist yet.
 fn creation_lock(
     state: &Path,
     batch: &str,
     pr: &str,
-) -> Result<Option<pg_worker_core::lockfile::LockGuard>, ToolError> {
+) -> Result<pg_worker_core::lockfile::LockGuard, ToolError> {
     std::fs::create_dir_all(job_dir(state))
         .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
     let id = Sha256::digest(format!("{batch}\n{pr}\ncreate").as_bytes());
-    pg_worker_core::lockfile::try_lock(&state.join(format!("replan-create-{id:x}.lock")))
-        .map_err(|_| parameter("replan_state_unavailable: job creation lock"))
+    let path = state.join(format!("replan-create-{id:x}.lock"));
+    for _ in 0..CREATION_TRIES {
+        let held = pg_worker_core::lockfile::try_lock(&path)
+            .map_err(|_| parameter("replan_state_unavailable: job creation lock"))?;
+        if let Some(guard) = held {
+            return Ok(guard);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Err(parameter(
+        "replan_busy: another starter is creating the job of this batch and PR; retry",
+    ))
 }
+
+/// How often a busy creation lock is tried, 20 ms apart, before the caller is told to retry.
+const CREATION_TRIES: u32 = 150;
 
 /// A saved stall job of the batch and PR that has no plan or no acknowledged report yet.
 fn stall_pending(state: &Path, batch: &str, pr: &str) -> bool {
@@ -166,9 +180,7 @@ pub(crate) fn enqueue(
     if !TRIGGERS.contains(&reason) || pr.trim().is_empty() {
         return Ok(false);
     }
-    let Some(_creating) = creation_lock(state, batch, pr)? else {
-        return Ok(false);
-    };
+    let _creating = creation_lock(state, batch, pr)?;
     let path = job_path(state, batch, pr);
     if path.exists() || stall_pending(state, batch, pr) {
         return Ok(false);
@@ -213,9 +225,7 @@ pub(crate) fn enqueue_stall(
     level: u64,
     reason: &str,
 ) -> Result<(), ToolError> {
-    let Some(_creating) = creation_lock(state, batch, pr)? else {
-        return Ok(());
-    };
+    let _creating = creation_lock(state, batch, pr)?;
     let path = stall_path(state, batch, pr, level);
     if path.exists() || job_path(state, batch, pr).exists() {
         return Ok(());

@@ -271,6 +271,9 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     }
     crate::card_sandbox::refuse(&request["card"])?;
     if let Some(reason) = native_writer::rounds::resume_stop(&prior) {
+        if let Some(state) = record.ancestors().nth(3) {
+            native_writer::rounds::stop_saved(state, record, &prior, reason)?;
+        }
         return Err(format!(
             "{reason}: native writer stopped by the batch ledger"
         ));

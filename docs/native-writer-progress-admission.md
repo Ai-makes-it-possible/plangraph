@@ -89,12 +89,8 @@ The coordinating session applies the [batch writer repair limit](../skills/batch
 strictly below the earlier best to reset the miss streak. Round 1 counts as
 a miss. Three consecutive misses trigger `no_progress`. From round 3 at the
 initial level, a count above half the round-1 count triggers `slow_progress`.
-The fourth repair round always refuses with `round_cap` and queues one replan; the batch brief (`ROUND_CAP`), the feeder start and the batch-step runner use the same constant, and a resume or a narrow fix never resets the count. A record saved under the earlier limit of eight that stands above three rounds stops at its next repair request the same way. The stall reasons and the narrow fix
-below apply only to a ledger saved under the earlier limit of eight, because three rounds cannot stall before the fourth
-is refused. There, at a stall, `card.narrow_fix: true`
-permits a single final fix within the cap when the latest verdict has 1–2
-confirmed MED findings, all marked `clear_fix: true`, and zero confirmed HIGH
-findings.
+The fourth repair round always refuses with `round_cap` and queues one replan; the batch brief (`ROUND_CAP`), the feeder start and the batch-step runner use the same constant, and a resume or a narrow fix never resets the count. A record saved under the earlier limit of eight that stands above three rounds stops at its next repair request the same way, and a saved run that meets the limit on an explicit resume keeps the stop and queues its replan before the resume is refused. An accepted head, or its bounded check-fix descendant, that waits for its push is published after the limit: that is a retry of the push, never a repair.
+The stall reasons (`no_progress`, `slow_progress`) stay in the ledger for a stall job that an earlier worker already queued, but three rounds cannot stall before the fourth is refused, and a ledger at the cap, whatever limit it was saved under, refuses with `round_cap`: a delivered stall plan does not admit a further fix and `card.narrow_fix` changes nothing at the cap.
 
 Reviews use the primary `file:line` citation of each HIGH finding to detect
 churn. A pair of adjacent reviews churns when they cite a shared file. Two
