@@ -13,7 +13,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,InvocationID";
+const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,InactiveEnterTimestamp,InvocationID";
 /// A hung manager must not stall the rollout or the fleet read that asks it.
 const MANAGER_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -135,13 +135,22 @@ fn program<'a>(props: &Properties<'a>) -> Option<&'a Path> {
 }
 
 /// Whether the last run started after the installed definition was written and succeeded.
+/// A run in progress has no exit time yet; then the run before it stands, which left its
+/// `Result` and the time the unit went inactive, and must have ended after the definition was written.
 fn ran_well(props: &Properties<'_>, fragment: &Path) -> bool {
     let at = |key| props.get(key).and_then(exit_micros);
-    props.get("Result") == Some("success")
-        && started_after(props, &[fragment]) == Some(true)
-        && at("ExecMainStartTimestamp")
-            .zip(at("ExecMainExitTimestamp"))
-            .is_some_and(|(start, exit)| exit >= start)
+    if props.get("Result") != Some("success") || started_after(props, &[fragment]) != Some(true) {
+        return false;
+    }
+    match (at("ExecMainStartTimestamp"), at("ExecMainExitTimestamp")) {
+        (Some(start), Some(exit)) => exit >= start,
+        (Some(_), None) if props.get("ActiveState") == Some("activating") => {
+            at("InactiveEnterTimestamp")
+                .zip(written(fragment))
+                .is_some_and(|(ended, installed)| ended >= installed)
+        }
+        _ => false,
+    }
 }
 
 struct Release<'a> {

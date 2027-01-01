@@ -186,6 +186,30 @@ fn a_timer_driven_service_is_proven_after_a_good_run_of_the_installed_definition
     assert_eq!(host.run_of("job.service"), Run::Unknown);
 }
 
+/// A oneshot that is running now: no exit time yet, the run before it left the end time.
+fn running(start: &str, ended: &str, result: &str) -> String {
+    format!("Type=oneshot\nActiveState=activating\nResult={result}\nExecMainStartTimestamp={start}\nExecMainExitTimestamp=\nInactiveEnterTimestamp={ended}\n")
+}
+
+#[test]
+fn a_timer_driven_service_that_runs_now_is_proven_by_the_run_before_it() {
+    const ENDED: &str = "Thu 2026-01-01 00:00:30 UTC";
+    let mut host = Host::new();
+    host.show("job.timer", "ActiveState=active\n");
+    host.show("job.service", &running(AFTER, ENDED, "success"));
+    assert_eq!(host.run_of("job.service"), Run::Proven);
+    // The run before it ended before the definition was written: nothing proves the definition yet.
+    host.show("job.service", &running(AFTER, BEFORE, "success"));
+    assert_eq!(host.run_of("job.service"), Run::Pending);
+    host.show("job.service", &running(AFTER, "", "success"));
+    assert_eq!(host.run_of("job.service"), Run::Pending);
+    // A run that started before the definition was written does not prove it either.
+    host.show("job.service", &running(BEFORE, ENDED, "success"));
+    assert_eq!(host.run_of("job.service"), Run::Pending);
+    host.show("job.service", &running(AFTER, ENDED, "exit-code"));
+    assert!(host.health("job.service").failed);
+}
+
 #[test]
 fn a_running_service_proves_nothing_until_it_started_after_definition_and_program() {
     let mut host = Host::new();
