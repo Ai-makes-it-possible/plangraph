@@ -1,0 +1,1 @@
+A pool runner's Rust job starts its share of the machine's threads for Cargo, not all of them, so the runners that share one computer no longer start about three times as many compile jobs as it has threads.
