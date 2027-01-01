@@ -26,3 +26,15 @@ settings. Verify the effective entries on each deployed host.
 
 - [Claude Code 2.1.323 settings fixture](../rust/pg-hook/tests/fixtures/claude-hook-settings/2.1.323.json)
 - [Claude Code 2.1.329 settings fixture](../rust/pg-hook/tests/fixtures/claude-hook-settings/2.1.329.json)
+
+## Pushes that skip their hook (rule 3.55)
+
+The Bash guard refuses a push that skips the pre-push hook and may update a
+`land/`, `batch/`, `lane/` or `train/` branch: `--no-verify` and its
+abbreviations, `-n` (write `--dry-run` for a dry run), and a `core.hooksPath`
+override by option, environment or an earlier `git config` in the same command.
+A destination that cannot be read from the command is refused too. Pushes with
+their hook and bypasses to other branches pass. There is no accept path for a
+routing grant yet: the grant row grammar is not defined in this repository.
+A `core.hooksPath` changed by an earlier tool call to a folder without a
+`pre-push` hook is not detected.
