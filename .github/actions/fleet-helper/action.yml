@@ -1,5 +1,5 @@
 name: Fleet projection helper
-description: Expose the release pg-spawnd, plangraph, pg-policy and pg-placement-rules binaries for this exact tree, building them locally when the shared artifact is unavailable
+description: Expose the release pg-spawnd, plangraph, pg-policy and pg-placement-rules binaries for this exact tree, taking the run's shared build, or building them here for a caller that does not share one
 inputs:
   shared:
     description: "true when the run's helper job builds the binaries: a helper that is missing, of another tree or unable to run then fails the job, and nothing builds here"
@@ -75,7 +75,7 @@ runs:
       if: steps.take.outputs.ready != 'true'
       uses: ./.github/actions/bounded-step
       with:
-        seconds: 900
+        seconds: 465
         command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy -p pg-worker-core --lib --bin pg-spawnd --bin plangraph --bin pg-policy --bin pg-placement-rules --manifest-path rust/Cargo.toml
 
     - name: Expose the fleet helper
