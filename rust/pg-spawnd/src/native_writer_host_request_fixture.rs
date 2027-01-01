@@ -1,5 +1,6 @@
 //! Native request tests that need an isolated Cargo build mount.
 
+use super::launch_claim::regression_tests::writer_proc;
 use crate::build_host;
 use serde_json::{json, Value};
 use std::{
@@ -63,8 +64,9 @@ fn admitted_writer_roster_reaches_the_hook_and_head_gate() {
     }
 }
 
-/// Run a request in a subprocess with its own host registry and build mount.
-fn execute(request: &Path) {
+/// The child process of one request: its own host registry and build mount, and an idle
+/// processor reading, whatever the load of the machine that runs the test.
+fn request_command(request: &Path) -> Command {
     let host = request.with_extension("host");
     let mut command = Command::new(env::current_exe().unwrap());
     command.env_clear().env("HOME", &host);
@@ -74,17 +76,37 @@ fn execute(request: &Path) {
         "writer-fixture",
         Some(&host.join("mount")),
     );
-    let output = command
-        .env(REQUEST, request)
-        .args([
-            "--ignored",
-            "--exact",
-            "native_writer_host::request_fixture::execute_request",
-            "--nocapture",
-        ])
-        .output()
-        .unwrap();
+    writer_proc::idle(&mut command);
+    command.env(REQUEST, request).args([
+        "--ignored",
+        "--exact",
+        "native_writer_host::request_fixture::execute_request",
+        "--nocapture",
+    ]);
+    command
+}
+
+/// Run a request in a subprocess with its own host registry and build mount.
+fn execute(request: &Path) {
+    let output = request_command(request).output().unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+/// A loaded machine made the child run out of its lock deadline (incident of 2026-12-31): the
+/// child must read the idle processor and pressure files of the fixture, not the host's.
+#[test]
+fn the_request_child_reads_an_idle_processor_not_the_hosts() {
+    let directory = tempfile::tempdir().unwrap();
+    let command = request_command(&directory.path().join("request.json"));
+    let root = command
+        .get_envs()
+        .find(|(name, _)| *name == "PLANGRAPH_PROC_ROOT")
+        .and_then(|(_, value)| value)
+        .expect("the child names a processor reading of its own");
+    let root = Path::new(root);
+    assert!(root.ends_with("test_support/idle_proc"), "{root:?}");
+    let load = fs::read_to_string(root.join("loadavg")).unwrap();
+    assert!(load.starts_with("0.00 0.00 0.00"), "{load}");
 }
 
 #[test]

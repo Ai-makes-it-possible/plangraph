@@ -36,7 +36,7 @@ fn run() -> io::Result<()> {
         });
         println!(
             "hand-writer-reap {}",
-            pg_worker_core::automatic_reap::hand_writer_summary(&report)
+            pg_worker_core::automatic_reap::scheduled_hand_writer_summary(&report)
         );
         return report
             .error

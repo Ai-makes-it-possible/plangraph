@@ -6,9 +6,10 @@ use crate::disk_hygiene::{
 };
 use std::{
     fs,
+    io::{BufRead as _, BufReader},
     os::unix::fs::{symlink, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -37,8 +38,75 @@ fn fixture_process(proc: &Path, pid: &str, uid: u32, cwd: &Path) -> PathBuf {
     )
     .unwrap();
     fs::write(path.join("environ"), b"").unwrap();
+    fs::write(path.join("cmdline"), b"").unwrap();
     symlink(cwd, path.join("cwd")).unwrap();
     path
+}
+
+/// The path scan maps bind names even when the process shares the cleaner's mount namespace.
+#[test]
+fn scheduled_arguments_translate_a_bind_in_the_same_namespace() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let clone = base.join("writer");
+    let target = clone.join("target");
+    fs::create_dir_all(target.join("debug")).unwrap();
+    let artifact = target.join("artifact");
+    let relative = target.join("debug/artifact");
+    fs::write(&artifact, b"keep").unwrap();
+    fs::write(&relative, b"keep").unwrap();
+    let bind = base.join("mounted-name");
+    let outside = base.join("outside");
+    fs::write(&outside, b"outside").unwrap();
+    let mut child = LiveChild(
+        Command::new("sh")
+            .args([
+                "-c",
+                "printf 'ready\\n'; read line",
+                "fixture",
+                "target/debug/artifact",
+            ])
+            .args([bind.join("artifact"), bind.join("missing"), outside])
+            .current_dir(&clone)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut ready = String::new();
+    BufReader::new(child.0.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert_eq!(ready, "ready\n");
+    let pid = Path::new("/proc").join(child.0.id().to_string());
+    let dev = artifact.metadata().unwrap().dev();
+    let mounts = vec![
+        crate::proc_mounts::Mount {
+            dev,
+            root: "/".into(),
+            point: "/".into(),
+        },
+        crate::proc_mounts::Mount {
+            dev,
+            root: target,
+            point: bind,
+        },
+    ];
+    let mut row = super::scan_pid(
+        &pid,
+        Instant::now() + Duration::from_secs(5),
+        None,
+        Some(&(mounts.clone(), mounts)),
+    )
+    .unwrap()
+    .unwrap();
+    row.finish_argument_scan(&[clone]).unwrap();
+    assert_eq!(
+        row.absolute_arguments,
+        [artifact, relative]
+            .map(|path| path.into_os_string().into_encoded_bytes())
+            .into()
+    );
 }
 
 /// Keep the live own cwd, allocated Cargo target and two foreign references, and remove idle output.
@@ -70,6 +138,7 @@ fn single_user_inventory_reclaims_idle_sibling() {
             .unwrap(),
     );
     let pid = child.0.id().to_string();
+    wait_for_directory_and_target(&pid, &paths[0], &paths[1]);
     symlink(Path::new("/proc").join(&pid), proc.join(&pid)).unwrap();
     let foreign = fixture_process(&proc, "1", uid + 1, &paths[2]);
     symlink(paths[3].join("artifact"), foreign.join("fd/3")).unwrap();
@@ -342,4 +411,68 @@ fn unreadable_session_helpers_allow_hand_writer_cleanup() {
             .contains(&format!("PID 7 ({name})")));
         fs::remove_dir_all(path).unwrap();
     }
+}
+
+/// Wait, for at most 30 seconds, until `ready` holds: right after the spawn the kernel still
+/// reports the test process's own command line, working directory and environment until the
+/// child has run `exec`.
+fn wait_for_child(pid: &str, what: &str, ready: impl Fn() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(30);
+    while !ready() {
+        assert!(Instant::now() < limit, "child {pid} never showed {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Wait until the child shows its own command line, with `path` in it.
+fn wait_for_command_line(pid: &str, path: &Path) {
+    let needle = path.to_string_lossy().into_owned();
+    wait_for_child(pid, "its command line", || {
+        let line = fs::read(Path::new("/proc").join(pid).join("cmdline")).unwrap_or_default();
+        String::from_utf8_lossy(&line).contains(&needle)
+    });
+}
+
+/// Wait until the child stands in `cwd` and holds `CARGO_TARGET_DIR=target` in its environment.
+fn wait_for_directory_and_target(pid: &str, cwd: &Path, target: &Path) {
+    let needle = format!("CARGO_TARGET_DIR={}", target.display());
+    wait_for_child(pid, "its directory and environment", || {
+        let proc = Path::new("/proc").join(pid);
+        let environment = fs::read(proc.join("environ")).unwrap_or_default();
+        fs::read_link(proc.join("cwd")).is_ok_and(|now| now == cwd)
+            && String::from_utf8_lossy(&environment)
+                .split('\0')
+                .any(|entry| entry == needle)
+    });
+}
+
+/// A process that only names a clone on its command line still holds it, bare or after `=`.
+#[test]
+fn a_command_line_path_is_a_process_reference() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let proc = root.join("proc");
+    fs::create_dir(&proc).unwrap();
+    let (bare, named) = (root.join("bare"), root.join("named"));
+    let child = LiveChild(
+        Command::new("sh")
+            .args(["-c", "sleep 60; :", "fixture"])
+            .arg(&bare)
+            .arg(format!("--out={}", named.display()))
+            .arg("--parent=/x/../y")
+            .spawn()
+            .unwrap(),
+    );
+    let pid = child.0.id().to_string();
+    wait_for_command_line(&pid, &bare);
+    symlink(Path::new("/proc").join(&pid), proc.join(&pid)).unwrap();
+    let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(30)).unwrap();
+    for path in [&bare, &named] {
+        assert!(rows.blocks(path), "{rows:?}");
+    }
+    assert!(!rows.blocks(&root.join("other")), "{rows:?}");
+    assert!(
+        !rows.references().any(|path| path.starts_with("/x")),
+        "{rows:?}"
+    );
 }

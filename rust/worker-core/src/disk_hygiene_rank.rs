@@ -1,11 +1,7 @@
 //! Bounded measurements of candidates and the order a pass takes them in.
 use super::{Budget, Candidate, Ranked};
 use crate::cargo_pool_trim::{stamp, ArtifactWalk};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{fs, path::Path, time::Instant};
 
 /// Whether `item` is a build target: these are measured and taken before the rest.
 pub(super) fn is_target(item: &Candidate) -> bool {
@@ -75,25 +71,23 @@ pub(super) fn rank_candidate(
 }
 
 /// Measure the targets first, then the rest in path order from where the last pass stopped,
-/// and sort largest first. Returns the last of the rest that this call began to measure.
+/// and sort largest first.
 pub(super) fn rank_slices(
     rows: &mut [(Candidate, Ranked)],
     budget: &Budget<'_>,
     end: Instant,
     refresh: bool,
     held: Option<&Path>,
-) -> Option<PathBuf> {
+) {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    let mut left = budget.rank_entries;
-    let mut reached = None;
+    let spent = rows.iter().map(|(_, row)| row.work).sum();
+    let mut left = budget.rank_entries.saturating_sub(spent);
     for targets in [true, false] {
         let mut turns: Vec<usize> = (0..rows.len())
             .filter(|&index| rows[index].1.target == targets)
             .collect();
-        if !targets {
-            turns.sort_by_key(|&index| (rows[index].1.wrapped, &rows[index].0.path));
-        }
+        turns.sort_by_key(|&i| (rows[i].1.wrapped, (!targets).then_some(&rows[i].0.path)));
         loop {
             let before = left;
             for &index in &turns {
@@ -111,9 +105,6 @@ pub(super) fn rank_slices(
                     let first = row.work == 0;
                     let resuming = refresh && first;
                     rank_candidate(row, item, budget, uid, end, &mut left, resuming);
-                    if !targets && first && row.work > 0 {
-                        reached = Some(item.path.clone());
-                    }
                 }
             }
             if left == before {
@@ -122,13 +113,13 @@ pub(super) fn rank_slices(
         }
     }
     rows.sort_by(|(a, ra), (b, rb)| {
-        (ra.late, !ra.target, rb.size(), ra.wrapped, &a.path).cmp(&(
+        let wrap = |row: &Ranked| !row.target && row.wrapped;
+        (ra.late, !ra.target, rb.size(), wrap(ra), &a.path).cmp(&(
             rb.late,
             !rb.target,
             ra.size(),
-            rb.wrapped,
+            wrap(rb),
             &b.path,
         ))
     });
-    reached
 }

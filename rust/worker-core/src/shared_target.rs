@@ -145,6 +145,12 @@ pub(crate) fn candidates_until(
 /// A build in progress rewrites what it uses within hours; older state is nobody's.
 pub(crate) const UNUSED_AFTER: Duration = Duration::from_secs(6 * 3600);
 
+/// A copy of a built program, one per source state, is nobody's after this long unused.
+pub(crate) const COPY_UNUSED_AFTER: Duration = Duration::from_secs(2 * 3600);
+
+/// Copies of the CLI test build (`cli-tests/<hash>`) that stay whatever their age.
+pub(crate) const CLI_TESTS_KEPT: usize = 3;
+
 /// Policy-reader binaries (`policy-bin/<key>`) untouched for `age`, oldest first; the newest
 /// one stays whatever its age.
 pub(crate) fn policy_bins(
@@ -152,15 +158,35 @@ pub(crate) fn policy_bins(
     now: SystemTime,
     age: Duration,
 ) -> io::Result<Vec<(PathBuf, u64)>> {
-    let mut bins = vec![];
-    for path in directories(&root.join("policy-bin"))? {
+    copies(root, "policy-bin", 1, now, age)
+}
+
+/// CLI test builds (`cli-tests/<hash>`) untouched for `age`, oldest first; the newest
+/// [`CLI_TESTS_KEPT`] stay whatever their age.
+pub(crate) fn cli_test_builds(
+    root: &Path,
+    now: SystemTime,
+    age: Duration,
+) -> io::Result<Vec<(PathBuf, u64)>> {
+    copies(root, "cli-tests", CLI_TESTS_KEPT, now, age)
+}
+
+fn copies(
+    root: &Path,
+    dir: &str,
+    kept: usize,
+    now: SystemTime,
+    age: Duration,
+) -> io::Result<Vec<(PathBuf, u64)>> {
+    let mut found = vec![];
+    for path in directories(&root.join(dir))? {
         let (size, newest) = crate::disk_hygiene::scan_until(&path, &mut |_| true)?;
-        bins.push((newest, path, size));
+        found.push((newest, path, size));
     }
-    bins.sort();
-    bins.pop();
-    bins.retain(|(newest, _, _)| now.duration_since(*newest).unwrap_or_default() > age);
-    Ok(bins
+    found.sort();
+    found.truncate(found.len().saturating_sub(kept));
+    found.retain(|(newest, _, _)| now.duration_since(*newest).unwrap_or_default() > age);
+    Ok(found
         .into_iter()
         .map(|(_, path, size)| (path, size))
         .collect())
@@ -240,6 +266,8 @@ pub struct Candidate {
     pub(crate) hand_writer: bool,
     pub(crate) hand_writer_short_age: bool,
     pub(crate) hand_writer_original: Option<PathBuf>,
+    /// A stray Cargo target in a scratch or legacy container, outside every clone and pool.
+    pub(crate) stray_target: bool,
     /// A whole Cargo target named for a native run.
     pub(crate) run_target: bool,
     /// Pytest run scratch: a repository inside is a test fixture, not a source tree.
@@ -275,6 +303,7 @@ impl Candidate {
             hand_writer: false,
             hand_writer_short_age: false,
             hand_writer_original: None,
+            stray_target: false,
             run_target: false,
             fixtures: false,
             nested: Vec::new().into(),
@@ -288,6 +317,22 @@ impl Candidate {
     /// Whether the candidate was admitted by the hand-writer output provider.
     pub fn is_hand_writer_output(&self) -> bool {
         self.hand_writer
+    }
+
+    /// An idle clone target that has been idle for a whole day: only that goes above the floor.
+    pub(crate) fn idle_clone_target_above_floor(&self) -> bool {
+        self.idle_clone_target()
+            && self.cutoff <= SystemTime::now() - crate::disk_hygiene::HYGIENE_IDLE
+    }
+
+    /// Rebuildable output held back by age alone: a clone's `rust/target` or a stray Cargo
+    /// target goes at any free space once it is a day old, not only below the cleanup floor.
+    pub(crate) fn idle_clone_target(&self) -> bool {
+        self.stray_target
+            || (self.hand_writer
+                && self.hand_writer_original.is_none()
+                && !self.hand_writer_short_age
+                && self.path.ends_with("rust/target"))
     }
 
     /// Validate the candidate identity, ownership and removal boundary.

@@ -54,7 +54,9 @@ pub fn fixture_stopped_guard(state: &Path, checkout: &Path) -> io::Result<Guards
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use process_paths::{process_cargo_path, resolve_deleted_path};
+pub(crate) use process_paths::{
+    absolute_process_path, process_cargo_path, resolve_deleted_path, resolve_process_path,
+};
 
 /// Open a Linux path under the caller's descriptor and resolution restrictions.
 #[cfg(target_os = "linux")]
@@ -90,25 +92,20 @@ mod process_paths {
     use super::*;
     use crate::disk_hygiene::{file_identity, invalid_inventory};
     use std::{
+        borrow::Cow,
         os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
         path::PathBuf,
     };
 
-    // Walk back only over ordinary missing names. An unresolved `..` is ambiguous.
-    fn resolve_suffix(
+    /// Walk back only over ordinary missing names. An unresolved `..` is ambiguous.
+    fn resolve_suffix<T>(
         path: &Path,
-        mut resolve: impl FnMut(&Path) -> io::Result<PathBuf>,
-    ) -> io::Result<PathBuf> {
+        mut resolve: impl FnMut(&Path) -> io::Result<T>,
+    ) -> io::Result<(T, &Path)> {
         let mut prefix = path;
         loop {
             match resolve(prefix) {
-                Ok(mut base) => {
-                    let suffix = path.strip_prefix(prefix).unwrap();
-                    if !suffix.as_os_str().is_empty() {
-                        base.push(suffix);
-                    }
-                    return Ok(base);
-                }
+                Ok(base) => return Ok((base, path.strip_prefix(prefix).unwrap())),
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound && prefix.file_name().is_some() =>
                 {
@@ -119,11 +116,12 @@ mod process_paths {
         }
     }
 
+    /// Resolve the locally reachable prefix and keep any deleted suffix.
     pub(crate) fn resolve_deleted_path(
         path: &Path,
         identity: Option<(u64, u64)>,
     ) -> io::Result<PathBuf> {
-        resolve_suffix(path, |prefix| {
+        let (mut host, suffix) = resolve_suffix(path, |prefix| {
             let host = fs::canonicalize(prefix)?;
             if let Some((device, _)) = identity {
                 if file_identity(&fs::metadata(&host)?).0 != device {
@@ -131,7 +129,11 @@ mod process_paths {
                 }
             }
             Ok(host)
-        })
+        })?;
+        if !suffix.as_os_str().is_empty() {
+            host.push(suffix);
+        }
+        Ok(host)
     }
 
     fn open_rooted(root: &fs::File, path: &Path, flags: i32) -> io::Result<fs::File> {
@@ -143,29 +145,63 @@ mod process_paths {
         )
     }
 
-    pub(crate) fn process_cargo_path(pid: &Path, value: &Path) -> io::Result<PathBuf> {
+    /// Anchor a relative path in the task's cwd, expressed relative to its root.
+    pub(crate) fn absolute_process_path<'a>(
+        pid: &Path,
+        value: &'a Path,
+    ) -> io::Result<Cow<'a, Path>> {
+        if value.is_absolute() {
+            return Ok(Cow::Borrowed(value));
+        }
         let root_link = pid.join("root");
-        let root = fs::OpenOptions::new()
+        let root = process_root(pid)?;
+        let cwd = pid.join("cwd");
+        let name = fs::read_link(&cwd)?;
+        let name = name
+            .strip_prefix(fs::read_link(&root_link)?)
+            .map_err(|_| invalid_inventory())?;
+        let name = Path::new("/").join(name);
+        if file_identity(&open_rooted(&root, &name, 0)?.metadata()?)
+            != file_identity(&fs::metadata(cwd)?)
+        {
+            return Err(invalid_inventory());
+        }
+        Ok(Cow::Owned(name.join(value)))
+    }
+
+    /// Open the root directory as seen by this task.
+    fn process_root(pid: &Path) -> io::Result<fs::File> {
+        fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
-            .open(&root_link)?;
-        let value = if value.is_absolute() {
-            value.to_path_buf()
-        } else {
-            let cwd = pid.join("cwd");
-            let name = fs::read_link(&cwd)?;
-            let name = name
-                .strip_prefix(fs::read_link(&root_link)?)
-                .map_err(|_| invalid_inventory())?;
-            let name = Path::new("/").join(name);
-            if file_identity(&open_rooted(&root, &name, 0)?.metadata()?)
-                != file_identity(&fs::metadata(cwd)?)
+            .open(pid.join("root"))
+    }
+
+    /// Resolve a target value through the process root, verifying its host identity.
+    pub(crate) fn process_cargo_path(pid: &Path, value: &Path) -> io::Result<PathBuf> {
+        let (mut name, suffix) = resolve_process_path(pid, value, |name, meta| {
+            if file_identity(meta)
+                != file_identity(&fs::metadata(name).map_err(|_| invalid_inventory())?)
             {
                 return Err(invalid_inventory());
             }
-            name.join(value)
-        };
-        resolve_suffix(&value, |prefix| {
+            Ok(name.to_path_buf())
+        })?;
+        if !suffix.as_os_str().is_empty() {
+            name.push(suffix);
+        }
+        Ok(name)
+    }
+
+    /// Find the existing prefix in the task's root and pass its name and identity to the caller.
+    pub(crate) fn resolve_process_path<T>(
+        pid: &Path,
+        value: &Path,
+        mut locate: impl FnMut(&Path, &fs::Metadata) -> io::Result<T>,
+    ) -> io::Result<(T, PathBuf)> {
+        let root = process_root(pid)?;
+        let value = absolute_process_path(pid, value)?;
+        let (located, suffix) = resolve_suffix(&value, |prefix| {
             let file = match open_rooted(&root, prefix, 0) {
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound
@@ -176,14 +212,12 @@ mod process_paths {
                 result => result?,
             };
             let name = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
-            if !name.is_absolute()
-                || file_identity(&file.metadata()?)
-                    != file_identity(&fs::metadata(&name).map_err(|_| invalid_inventory())?)
-            {
+            if !name.is_absolute() {
                 return Err(invalid_inventory());
             }
-            Ok(name)
-        })
+            locate(&name, &file.metadata()?)
+        })?;
+        Ok((located, suffix.to_path_buf()))
     }
 }
 

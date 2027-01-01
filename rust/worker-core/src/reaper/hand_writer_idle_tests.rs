@@ -2,7 +2,7 @@
 use super::*;
 use std::time::SystemTime;
 
-/// A recovery preview checks the whole checkout for live or unreadable processes.
+/// A deletion already in progress still checks the whole checkout for live or unreadable processes.
 #[test]
 fn report_only_recovery_checks_checkout_processes() {
     let fixture = Fixture::new();
@@ -22,6 +22,11 @@ fn report_only_recovery_checks_checkout_processes() {
     });
     assert!(interrupted.is_err());
     let (_, parked) = crate::hand_writer_output::pending(&clone).unwrap().unwrap();
+    let receipt = parked.with_file_name("receipt.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    record["deleting"] = true.into();
+    fs::write(receipt, serde_json::to_vec(&record).unwrap()).unwrap();
     for (busy, reason) in [
         (Ok(true), Some("in use by a live process")),
         (
