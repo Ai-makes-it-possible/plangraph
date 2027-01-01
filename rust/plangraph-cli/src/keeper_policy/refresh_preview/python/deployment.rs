@@ -169,7 +169,6 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let selected = store.attr_or_none(POLICY)?;
         let item = args.tuple_at(2)?;
-        let apply = args.tuple_at(4)?.truth()?;
         let proof = match scheduled_close::rules(py, &store, &selected, &item)? {
             Rules::Ordinary => return original.forward_preserving_error(&args, || Ok(())),
             Rules::Refuse(code, reason) => return refused(py, code, &reason),
@@ -186,6 +185,7 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             &store,
             &store.attr("_land_merged")?,
             &py.json(&classification)?,
+            &py.json(&proof)?,
         ])?;
         let replacements = [
             ("_auto_deploy_scan", py.scoped_callable(&SCAN, &store)?),
@@ -225,16 +225,6 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             put(py, row, "deployment", &py.json(&deployment)?)?;
             if let Some(proof) = proof {
                 put(py, row, "install_proof", &py.json(&proof)?)?;
-                // The proof stays with the close it justified, for the pass that watches for faults.
-                // A preview closes nothing and writes nothing.
-                if apply && installed(py, &store)? {
-                    query(
-                        py,
-                        &store,
-                        crate::keeper_install_fault::PROOF,
-                        &[&py.text(&proof.to_string())?, &get(py, &item, "key")?],
-                    )?;
-                }
             }
             put(py, row, "pinned_main", &pin)?;
             scheduled_close::closed(py, &selected, &item)?;

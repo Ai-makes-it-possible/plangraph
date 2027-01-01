@@ -176,6 +176,26 @@ fn named_adapter_replaces_preview_deployment_guards() {
     land.method("assert_called_once", &[]).unwrap();
     // The close stores its proof beside the item: the statement, then the proof text and key.
     proof_call(&applied).unwrap();
+    // The proof is stored inside the landing write: a failing store aborts the close, and the
+    // error reaches the caller instead of being raised after the transaction committed.
+    let broken = py
+        .module("builtins")
+        .unwrap()
+        .method("RuntimeError", &[&py.text("store is read only").unwrap()])
+        .unwrap();
+    let execute = conn.attr("execute").unwrap();
+    execute.set("side_effect", &broken).unwrap();
+    let failed = close.call(
+        &[&store, &principal, &item, &no, &yes, &py.int(0).unwrap()],
+        &[],
+    );
+    assert!(failed.is_err());
+    execute
+        .set(
+            "side_effect",
+            &py.module("builtins").unwrap().attr("None").unwrap(),
+        )
+        .unwrap();
     // An item no landing names closes without a proof.
     FIXTURE.with(|rows| *rows.borrow_mut() = Some(index(&[])));
     assert!(close_with(&yes).get("install_proof").is_none());

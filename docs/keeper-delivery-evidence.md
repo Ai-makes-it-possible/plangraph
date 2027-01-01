@@ -54,4 +54,4 @@ The authorized named pass records verified delivery as done and captures
 attributable install duties from the pinned delivery tree. Deployment evidence
 settles those duties independently. A path attribution or host inventory
 failure produces an unknown disposition.
-A preview of the named close leaves the audit table unchanged; the install proof is stored only when the close is applied.
+A preview of the named close leaves the audit table unchanged; the install proof is stored in the close's own write transaction, only when applied.

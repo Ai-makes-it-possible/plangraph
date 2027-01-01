@@ -9,9 +9,23 @@ pub(super) unsafe extern "C" fn named(payload: Raw, args: Raw, kwargs: Raw) -> R
         let store = payload.tuple_at(0)?;
         let original = payload.tuple_at(1)?;
         let classification: Value = payload.tuple_at(2)?.decode_json()?;
+        let proof: Value = payload.tuple_at(3)?.decode_json()?;
         let Some(result) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
+        // The proof stays with the close it justified, in the same write transaction, for the
+        // pass that watches for faults. A failed insert rolls the close back.
+        if !proof.is_null() && installed(py, &store)? {
+            query(
+                py,
+                &store,
+                crate::keeper_install_fault::PROOF,
+                &[
+                    &py.text(&proof.to_string())?,
+                    &get(py, &args.tuple_at(1)?, "key")?,
+                ],
+            )?;
+        }
         record(
             py,
             &store,
