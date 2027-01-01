@@ -6,7 +6,7 @@ use super::{
     cargo_env, compose_batch, external_run, identity,
     paths::{io_text, normalize, read_text, resolve, shell_quote, var, Paths},
     policy::Admission,
-    remote,
+    process, remote,
     request::{Request, ResumeIdentity},
     resume_contract, settings, storage,
 };
@@ -241,27 +241,8 @@ pub(super) fn local(
         return Ok(0);
     }
     // Resolved before the durable "starting" row and the registration: a bad setting must fail the launch cleanly.
-    let cargo = || {
-        if matches!(
-            args.role.rsplit('-').next(),
-            Some("writer" | "implement" | "fix")
-        ) && cargo_env::writer_checkout(Path::new(&args.cwd))
-        {
-            let predecessor = args
-                .respawn
-                .then(|| request.spec["run_id"].as_str())
-                .flatten();
-            cargo_env::writer_slot(Path::new(&args.cwd), predecessor)
-                .map(|slot| (vec![], None, Some(slot)))
-        } else {
-            cargo_env::launch_env(
-                &paths.home,
-                &std::env::current_dir().map_err(|e| e.to_string())?,
-            )
-            .map(|(env, pin)| (env, pin, None))
-        }
-    };
-    let (mut target_env, pin, mut writer_slot) = match cargo() {
+    let (mut target_env, pin) = match cargo_env::launch_env(&paths.home, &std::env::current_dir()?)
+    {
         Ok(env) => env,
         Err(error) => {
             log("refused", None);
@@ -297,8 +278,7 @@ pub(super) fn local(
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
     }
-    let repo = writer_slot.as_ref().map(|slot| slot.checkout());
-    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted, repo)?;
+    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted)?;
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;
@@ -314,20 +294,6 @@ pub(super) fn local(
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
         .env_remove("FLEET_DEFER_RECORD");
-    let slot_ready = writer_slot.as_mut().map_or(Ok(()), |slot| {
-        slot.configure(
-            &mut command,
-            pg_worker_core::cargo_caller_env::Caller::SpawnerRun,
-            &[],
-        )?;
-        cargo_env::supervise(slot, lifecycle.id())
-    });
-    if slot_ready.is_err() {
-        lifecycle.finish("failed", 127, Some("launch_unavailable"))?;
-        log("failed", Some(&name));
-        eprintln!("fleet-launch: launch executable unavailable");
-        return Ok(2);
-    }
     let (output, peers, launched_ms) =
         match ready::run(request, paths, command, seq, &reserved, launched_ms) {
             Ok(result) => result,
@@ -361,17 +327,22 @@ pub(super) fn local(
     }) {
         Ok(sid) => sid,
         Err(detail) => {
-            if let Some(job) = identity::background_job_id(&stdout) {
-                let tool_path = settings::tool_path(&paths.home);
-                let stopped = cargo_env::stop_job(argv[0], job, &args.cwd, &tool_path);
+            if let Some(job) = identity::background_job_id(&stdout).filter(|_| peers.is_none()) {
+                let stopped = process::capture(
+                    Command::new(argv[0])
+                        .args(["stop", job])
+                        .current_dir(&args.cwd)
+                        .env("PATH", settings::tool_path(&paths.home))
+                        .env_remove("FLEET_FORWARDED"),
+                    None,
+                    std::time::Duration::from_secs(5),
+                )
+                .is_ok_and(|output| output.status.success());
                 if stopped {
                     claims.release();
                 }
-                for (key, value) in
-                    cargo_env::stop_record(stopped, argv[0], job, &args.cwd, &tool_path)
-                {
-                    lifecycle.save(key, value)?;
-                }
+                lifecycle.save("background_job_id", json!(job))?;
+                lifecycle.save("background_stop_acknowledged", json!(stopped))?;
             }
             let reason = format!("FAILED no session for {name}: {detail}");
             log("failed", Some(&name));
@@ -384,24 +355,6 @@ pub(super) fn local(
     if let Some(proof) = peers.as_ref() {
         if let Err(failure) = ready::check_successor(request, proof, sid) {
             return failure.report(lifecycle, admission, &name, out);
-        }
-    }
-    // Ready proved the session: its Cargo slot is now the checkout's placement.
-    if let Some(slot) = writer_slot.as_mut() {
-        match slot.pending_binding().filter(|_| peers.is_some()) {
-            // The restart controller saves it when it confirms the session (promotion).
-            Some((path, saved)) => {
-                if let Err(error) =
-                    cargo_env::defer_binding(&request.spec_path, sid, lifecycle.id(), path, saved)
-                {
-                    eprintln!("fleet-launch: Cargo slot binding not deferred: {error}");
-                }
-            }
-            None => {
-                if let Err(error) = slot.bind() {
-                    eprintln!("fleet-launch: Cargo slot binding not saved: {error}");
-                }
-            }
         }
     }
     if !log("started", Some(&name))

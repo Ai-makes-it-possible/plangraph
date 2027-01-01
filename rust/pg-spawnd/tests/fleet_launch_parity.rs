@@ -78,7 +78,6 @@ fn main() {
             println!("fleet_launch_parity: test");
             println!("fleet_launch_shadow: test");
             println!("fleet_launch_unresolved_job: test");
-            println!("fleet_launch_writer_cargo_handoff: test");
             for (name, _) in compaction::TESTS {
                 println!("{name}: test");
             }
@@ -93,10 +92,6 @@ fn main() {
     }
     use sandbox::Launcher;
     let rust = Launcher::Rust(None);
-    if !flag("--exact") || flag("fleet_launch_writer_cargo_handoff") {
-        refusals::check_writer_cargo_target_reuse(&rust);
-        println!("fleet_launch_writer_cargo_handoff passed");
-    }
     if !flag("--exact") || flag("fleet_launch_unresolved_job") {
         records::check_unresolved_background_job(&rust);
         claims::check(&rust);

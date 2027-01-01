@@ -182,7 +182,6 @@ pub(super) fn register(
     name: &str,
     host: &str,
     admitted: &Value,
-    repo: Option<&Path>,
 ) -> io::Result<Registered> {
     let state = spawner_state()?;
     let role = match args.role.rsplit('-').next().unwrap_or_default() {
@@ -195,9 +194,6 @@ pub(super) fn register(
         "harness":"claude", "requested_model":args.model, "effort":args.effort,
         "item_key":admission.fields["card"],
     });
-    if let Some(repo) = repo {
-        record["repo"] = json!(repo);
-    }
     for key in ADMITTED_FIELDS {
         if let Some(value) = admitted.get(key) {
             record[key] = value.clone();

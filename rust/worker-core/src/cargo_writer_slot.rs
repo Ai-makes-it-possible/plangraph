@@ -97,7 +97,7 @@ impl Checkout {
             self.target_path(&binding.pin, false)?,
             self.target_path(&binding.pin, true)?,
         ];
-        let requested = ambient_kept(requested, session, &own)
+        let requested = ambient_kept(requested, session && binding.pin.mount.is_some(), &own)
             .or_else(|| session.then_some(binding.pin.primary.as_os_str()));
         let inherited = if let (Some(predecessor), Some(requested)) = (predecessor, requested) {
             let path = Path::new(requested);
@@ -382,15 +382,21 @@ fn same_path(a: &Path, b: &Path) -> bool {
     canonical(a) == canonical(b)
 }
 
-/// A fleet session replaces an ambient `CARGO_TARGET_DIR` with the admitted target, so only a
-/// path of the binding's own pool is kept as a request. A hand-run request is always kept: its
-/// validation decides.
+/// A mounted fleet session replaces an ambient `CARGO_TARGET_DIR` with the admitted target: only a
+/// path of the binding's own pool is kept, as that pool's own spelling. An unmounted host and a
+/// hand-run request keep the request as it is; its validation decides.
 fn ambient_kept<'a>(
     requested: Option<&'a OsStr>,
-    session: bool,
-    own: &[PathBuf],
+    mounted: bool,
+    own: &'a [PathBuf],
 ) -> Option<&'a OsStr> {
-    requested.filter(|path| !session || own.iter().any(|own| same_path(Path::new(path), own)))
+    match requested {
+        Some(path) if mounted => own
+            .iter()
+            .find(|own| same_path(Path::new(path), own))
+            .map(|own| own.as_os_str()),
+        other => other,
+    }
 }
 
 #[cfg(test)]

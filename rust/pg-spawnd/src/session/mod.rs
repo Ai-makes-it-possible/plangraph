@@ -123,9 +123,7 @@ pub fn run(args: Vec<String>, ops: &Path) -> i32 {
         Box::new(BufWriter::new(stdout))
     };
     let paths = Paths::new(ops);
-    let result = if args.first().is_some_and(|arg| arg == "--hold-cargo-lease") {
-        cargo_env::hold(&args[1..])
-    } else if args
+    let result = if args
         .first()
         .is_some_and(|arg| arg == "watchdog-writer-spec")
     {

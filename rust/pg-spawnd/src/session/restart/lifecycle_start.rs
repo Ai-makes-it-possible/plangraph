@@ -331,7 +331,6 @@ pub(in crate::session::restart) fn start_role(
                             "{last}; successor exit could not be verified, no retry"
                         ));
                     }
-                    super::binding::settle(&ctx.state, role, &id);
                     previous.sessions.insert(id);
                     previous.acknowledged = false;
                     previous.may_have_started = false;
