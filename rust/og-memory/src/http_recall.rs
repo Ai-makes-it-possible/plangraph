@@ -157,6 +157,9 @@ impl Http {
     }
 }
 
+/// What the reader says of a stored row that is now refused as a credential; no value is named.
+const SECRET_ROW: &str = "record Secret";
+
 /// Reconstruct verified envelopes shared by the HTTP reader and the local copy.
 /// The error names what is wrong with the stored rows, never their values.
 pub(crate) fn decode(
@@ -192,6 +195,12 @@ pub(crate) fn decode(
             (project, "", "")
         };
         match (envelope, state.map(saved_state)) {
+            // A stored row that now reads as a credential keeps its key alone: its value is
+            // neither read nor copied and the rest of the scope stays readable.
+            (Err(why), Some(Ok(_))) if why == SECRET_ROW => unfinished.push(Unfinished {
+                finishable: false,
+                envelope: key_only(key),
+            }),
             (envelope, Some(Ok((receipt, superseded)))) => facts.push(Saved {
                 envelope: envelope?,
                 receipt,
@@ -245,7 +254,10 @@ fn envelope(
         },
         relations: serde_json::from_str(relations_text).map_err(|_| "invalid relations")?,
     };
-    crate::validate(&envelope, caps).map_err(|refusal| format!("record {refusal:?}"))?;
+    crate::validate(&envelope, caps).map_err(|refusal| match refusal {
+        crate::Refusal::Secret => SECRET_ROW.to_owned(),
+        other => format!("record {other:?}"),
+    })?;
     if serde_json::to_string(&envelope.relations).map_err(|_| "invalid relations")?
         != relations_text
     {

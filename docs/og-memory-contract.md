@@ -349,6 +349,10 @@ Memory validation refuses recognizable credentials and high-entropy unlabeled
 tokens. Credential assignments with literal values are refused even when the field name
 ends in a configuration-like suffix. Operational paths, keeper keys, slugs and configuration
 prose can be stored. The scanner rechecks old secret refusals under the current policy
+A saved row that the reader refuses as a secret does not fail the recall of its project: the
+recall returns the other records and lists the refused one by its key only, as an unfinished
+record. Its text appears in no output, and writing such a record stays refused.
+
 with a fresh retry budget. It continues to advance checkpoints only after verification.
 An imported memory file may start with a UTF-8 byte-order mark before its
 frontmatter. The scanner preserves the original content and hashes its bytes.

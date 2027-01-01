@@ -1,0 +1,9 @@
+item = "plangraph:LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL"
+[[point]]
+text = "By test: a project with one refused record returns the others and names only the key of the refused one; its text appears in no output; writing such a record is still refused."
+state = "proved"
+proof = "rust/og-memory/src/http_recall_tests.rs::a_saved_row_that_reads_as_a_secret_is_kept_by_its_key_only; rust/og-memory/src/sync_tests.rs::secret_edit_never_uploads_and_retries_are_bounded"
+[[point]]
+text = "Live: the next og-memory-sync on coding-vm reports verified over 0 and the lag falls."
+state = "live"
+proof = "on coding-vm after the next run: journalctl --user -u og-memory-sync.service -n 3 --no-pager shows a sync line with verified above 0 or retained_blocked=0, and systemctl --user show og-memory-sync.service -p Result prints Result=success"

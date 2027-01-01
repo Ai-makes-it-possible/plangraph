@@ -216,6 +216,37 @@ fn unavailable_publication_is_terminal_without_readback_or_retry() {
     assert_eq!(crate::adapters::exit_code(&Err("Unavailable".into())), 1);
 }
 
+/// A finished row that now reads as a credential does not make the whole scope unreadable: it is
+/// kept by its key alone, never finished again, and its content is not copied.
+#[test]
+fn a_saved_row_that_reads_as_a_secret_is_kept_by_its_key_only() {
+    let secret = format!("{}{}", "sk-", "privatevalue123");
+    let row = |slug: &str, content: &str| {
+        json!({"project":"global","kind":"Decision","slug":slug,"content":content,
+            "version":1,"sourceType":"file","sourcePath":"notes.md","sourceHash":"local",
+            "actor":"worker","relationsJson":"[]"})
+    };
+    let state = |slug: &str| {
+        json!({"project":"global","kind":"Decision","slug":slug,
+            "receiptJson":json!({"graph_commit_id":"publication","created_at":1,"graph_manifest_version":1}).to_string(),
+            "superseded":false})
+    };
+    let snapshot = crate::http::recall::decode(
+        "global",
+        "before",
+        &[row("leaked", &secret), row("safe-choice", "Use tests")],
+        &[state("leaked"), state("safe-choice")],
+    )
+    .unwrap();
+    assert_eq!(snapshot.facts.len(), 1);
+    assert_eq!(snapshot.facts[0].envelope.slug, "safe-choice");
+    assert_eq!(snapshot.unfinished.len(), 1);
+    let kept = &snapshot.unfinished[0];
+    assert!(!kept.finishable);
+    assert_eq!(kept.envelope.slug, "leaked");
+    assert!(kept.envelope.content.is_empty());
+}
+
 #[test]
 fn writer_recall_refuses_private_metadata_in_decoded_records() {
     assert!(matches!(
