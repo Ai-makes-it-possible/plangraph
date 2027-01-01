@@ -14,35 +14,17 @@ mod named_failures;
 use named_failures::checked;
 #[cfg(test)]
 use named_failures::named;
-#[path = "replay_doc.rs"]
-mod doc;
-#[path = "replay_guard.rs"]
-mod guard_step;
-#[path = "replay_moved.rs"]
-mod moved;
-#[path = "replay_rust.rs"]
-mod rust;
-#[cfg(test)]
-use rust::nextest_command;
-#[path = "replay_probe.rs"]
-mod probe;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) enum Check {
     Pytest(String),
     Rust(String),
-    /// A whole test binary, replayed when its failed cases cannot be bound exactly.
-    Target(String),
     Cargo(Vec<String>),
-    /// A failed doc test: package and test name, replayed by `cargo test --doc`.
-    Doc(String),
-    /// A failed `repository-guards` step: step name, command line and the failed head.
-    Guard(Vec<String>),
 }
 
 /// Get the failed steps when the general job log exceeded the CI Watch size limit.
 fn failed_log(gh: &mut impl Github, red: &Red, job: u64) -> String {
-    let log = gh.full_log(job).unwrap_or_default();
+    let log = gh.log(job).unwrap_or_default();
     if !log.is_empty() && !log.contains("[log truncated") {
         return log;
     }
@@ -135,7 +117,8 @@ pub(super) fn run_with(
         };
         let mut selected = BTreeSet::new();
         if one_failed_step(job) {
-            selected = checked(&failed_log(gh, red, id))?;
+            let log = failed_log(gh, red, id);
+            selected = checked(&log, guard_step(job))?;
             if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
                 let source = super::git::out(
                     checkout,
@@ -147,9 +130,6 @@ pub(super) fn run_with(
                 .map_err(|_| "prior CI: pinned Windows workflow object is unavailable")?;
                 selected = windows_job(&source, key, job)
                     .map_err(|error| format!("prior CI: {name}: {error}"))?;
-            }
-            if selected.is_empty() {
-                selected.extend(guard_step::select(checkout, &red.failed_head, job, name));
             }
         }
         if selected.is_empty() {
@@ -199,6 +179,16 @@ fn one_failed_step(job: &Value) -> bool {
         })
         .collect();
     matches!(unpassed.as_slice(), [step] if step["conclusion"] == "failure")
+}
+
+/// The repository-guards step runs every guard and goes on after a failure: its log proves only
+/// named tests, never a guard that printed a failure of its own.
+fn guard_step(job: &Value) -> bool {
+    failed_steps(job).iter().any(|step| {
+        step["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("Run if [ -n \"$DOCS_ONLY_BASE\" ]"))
+    })
 }
 
 fn failed_steps(job: &Value) -> Vec<&Value> {
@@ -291,15 +281,7 @@ fn reported(check: &Check, stdout: &str, stderr: &str) -> bool {
         Check::Rust(selector) => stderr
             .lines()
             .any(|line| line.contains("PASS") && line.trim_end().ends_with(selector.as_str())),
-        Check::Target(binary) => stderr
-            .lines()
-            .any(|line| line.contains("PASS") && line.contains(binary.as_str())),
-        Check::Doc(selector) => {
-            let name = selector.split_once(' ').map_or("", |(_, name)| name);
-            let pass = format!("test {name} ... ok");
-            stdout.lines().any(|line| line.trim_end() == pass)
-        }
-        Check::Cargo(_) | Check::Guard(_) => true,
+        Check::Cargo(_) => true,
     }
 }
 
@@ -309,31 +291,35 @@ fn execute(
     checks: BTreeSet<Check>,
     python: &dyn Fn() -> Command,
 ) -> Result<(), String> {
-    execute_with(checkout, checks, python, "cargo")
-}
-
-/// `execute` with the Cargo program named.
-fn execute_with(
-    checkout: &Path,
-    checks: BTreeSet<Check>,
-    python: &dyn Fn() -> Command,
-    program: &str,
-) -> Result<(), String> {
-    // The checks still to replay: a skipped check leaves it, so two moved tests cannot skip each other.
-    let mut live = checks.clone();
     for check in checks {
-        if let Check::Guard(parts) = &check {
-            guard_step::replay(checkout, parts, BUDGET)?;
-            continue;
-        }
         let mut command = match &check {
             Check::Pytest(node) if train_reds::valid_node(node) => {
                 let mut cmd = python();
                 cmd.args(["-B", "-m", "pytest", "-q", "--color=no", "-rp", "--", node]);
                 cmd
             }
-            Check::Rust(_) | Check::Target(_) => rust::launch(checkout, &check, program)?,
-            Check::Doc(selector) => doc::launch(checkout, selector, program)?,
+            Check::Rust(selector) if train_reds::rust_case(selector).is_some() => {
+                let (binary, test) = selector.split_once(' ').unwrap();
+                let package = binary.split("::").next().unwrap_or(binary);
+                let manifest = crate::fast_check_packages::packages(checkout, &[], true, false)?
+                    .into_iter()
+                    .find(|entry| entry.name == package)
+                    .ok_or_else(|| format!("prior CI: no Cargo manifest for {package}"))?
+                    .manifest;
+                let mut cmd = Command::new("cargo");
+                cmd.args([
+                    "nextest",
+                    "run",
+                    "--manifest-path",
+                    &manifest,
+                    "--no-tests=fail",
+                    "--status-level=pass",
+                    "--retries=0",
+                    "-E",
+                    &format!("binary_id(={binary}) & test(={test})"),
+                ]);
+                cmd
+            }
             Check::Cargo(args) if valid_cargo(args) => {
                 let mut cmd = Command::new(&args[0]);
                 cmd.args(&args[1..]);
@@ -348,42 +334,20 @@ fn execute_with(
         };
         crate::fast_checks::replay::scrub_test_env(&mut command);
         command.current_dir(cwd);
-        // A Rust replay builds into the host's shared Cargo target under its lease, never into
-        // the disposable checkout.
-        let _lease = match check {
-            Check::Rust(_) | Check::Target(_) | Check::Doc(_) => {
-                pg_worker_core::writer_publish::policy_lease(checkout, &mut command)?
-            }
-            _ => None,
-        };
         pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
-        if moved::skip(&check, &command, &live) {
-            live.remove(&check);
-            continue;
-        }
         let output = capture(&mut command, BUDGET).map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let reported = reported(&check, &stdout, &stderr);
-        let result = super::super::join_check::check_output(output).and_then(|()| match reported {
-            true => Ok(()),
-            false => Err(format!("prior CI: {check:?} did not report a passing test")),
-        });
-        if let Err(error) = result {
-            let rust = matches!(check, Check::Rust(_) | Check::Target(_));
-            return Err(match rust {
-                true => format!("{error}\n{}", probe::facts(&command)),
-                false => error,
-            });
+        super::super::join_check::check_output(output)?;
+        if !reported {
+            return Err(format!("prior CI: {check:?} did not report a passing test"));
         }
         println!("prior CI replay passed: {check:?}");
     }
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "replay_moved_tests.rs"]
-mod moved_tests;
 #[cfg(test)]
 #[path = "replay_tests.rs"]
 pub(super) mod tests;

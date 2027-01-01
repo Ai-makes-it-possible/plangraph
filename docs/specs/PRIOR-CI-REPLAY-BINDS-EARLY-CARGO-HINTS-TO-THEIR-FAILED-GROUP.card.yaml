@@ -16,13 +16,7 @@ cards:
       - rust/plangraph-cli/src/land/prior_ci/replay.rs
       - rust/plangraph-cli/src/land/prior_ci/replay_tests.rs
       - rust/plangraph-cli/src/land/prior_ci/replay_named.rs
-      - rust/plangraph-cli/src/land/prior_ci/replay_guard.rs
-      - rust/plangraph-cli/src/land/prior_ci/replay_moved.rs
-      - rust/plangraph-cli/src/land/prior_ci/replay_moved_tests.rs
-      - rust/plangraph-cli/src/land/prior_ci/replay_probe.rs
-      - rust/plangraph-cli/src/land/prior_ci/replay_rust.rs
       - rust/plangraph-cli/src/ci_watch/github.rs
-      - rust/plangraph-cli/src/land/prior_ci/fixtures/
       - docs/landing-train.md
       - changelog.d/PRIOR-CI-REPLAY-BINDS-EARLY-CARGO-HINTS-TO-THEIR-FAILED-GROUP.md
     exports: []

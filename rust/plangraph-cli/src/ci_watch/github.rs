@@ -10,11 +10,6 @@ pub trait Github {
     /// First page only (newest first), one REST call.
     fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String>;
     fn log(&mut self, job: u64) -> Result<String, String>;
-    /// The job log up to a much larger limit than `log`: a failing test's lines come last, after
-    /// the build output, and long jobs run past the first mebibyte.
-    fn full_log(&mut self, job: u64) -> Result<String, String> {
-        self.log(job)
-    }
     /// Read the failed steps of a pinned job if its full log exceeded the size limit.
     fn failed_log(&mut self, _run: u64, _attempt: u64, _job: u64) -> Result<String, String> {
         Err("failed step logs are not supported here".into())
@@ -143,16 +138,11 @@ pub(crate) fn same_head_repository(pull: &Value, repository: &str) -> bool {
         .is_some_and(|name| same_repository(name, repository))
 }
 
-#[cfg(test)]
 pub(super) fn capped_log(reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
-    capped_by(reader, LOG_CAP)
-}
-
-fn capped_by(reader: impl Read, cap: usize) -> std::io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
-    reader.take((cap + 1) as u64).read_to_end(&mut bytes)?;
-    let capped = bytes.len() > cap;
-    bytes.truncate(cap);
+    reader.take((LOG_CAP + 1) as u64).read_to_end(&mut bytes)?;
+    let capped = bytes.len() > LOG_CAP;
+    bytes.truncate(LOG_CAP);
     Ok((bytes, capped))
 }
 
@@ -230,32 +220,6 @@ fn failed_step_log_uses_the_larger_capture_budget() {
     assert_eq!(read_failed_log(&mut command).unwrap().len(), 1_500_000);
 }
 
-impl Gh {
-    fn read_log(&mut self, job: u64, cap: usize) -> Result<String, String> {
-        let endpoint = format!("repos/{}/actions/jobs/{job}/logs", self.repo);
-        let mut child = Command::new("gh")
-            .args(["api", &endpoint])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "cannot read job log")?;
-        let read = capped_by(child.stdout.take().unwrap(), cap);
-        if read.as_ref().map_or(true, |(_, capped)| *capped) {
-            let _ = child.kill();
-        }
-        let status = child.wait().map_err(|_| "log reader wait failed")?;
-        let (bytes, capped) = read.map_err(|_| "log reader failed")?;
-        if !capped && !status.success() {
-            return Err("gh job log request failed".into());
-        }
-        let mut log = String::from_utf8_lossy(&bytes).into_owned();
-        if capped {
-            log.push_str(&format!("\n[log truncated at {} MiB]", cap >> 20));
-        }
-        Ok(log)
-    }
-}
-
 impl Github for Gh {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
         let raw = command(
@@ -278,10 +242,27 @@ impl Github for Gh {
         parse_pages(&raw, field)
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
-        self.read_log(job, LOG_CAP)
-    }
-    fn full_log(&mut self, job: u64) -> Result<String, String> {
-        self.read_log(job, 16 * LOG_CAP)
+        let endpoint = format!("repos/{}/actions/jobs/{job}/logs", self.repo);
+        let mut child = Command::new("gh")
+            .args(["api", &endpoint])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "cannot read job log")?;
+        let read = capped_log(child.stdout.take().unwrap());
+        if read.as_ref().map_or(true, |(_, capped)| *capped) {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(|_| "log reader wait failed")?;
+        let (bytes, capped) = read.map_err(|_| "log reader failed")?;
+        if !capped && !status.success() {
+            return Err("gh job log request failed".into());
+        }
+        let mut log = String::from_utf8_lossy(&bytes).into_owned();
+        if capped {
+            log.push_str("\n[log truncated at 1 MiB]");
+        }
+        Ok(log)
     }
     fn failed_log(&mut self, run: u64, attempt: u64, job: u64) -> Result<String, String> {
         let mut command = Command::new("gh");

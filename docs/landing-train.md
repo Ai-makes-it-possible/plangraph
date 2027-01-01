@@ -39,6 +39,11 @@ token and deadline for [settings proposals](settings-page.md#edit-a-setting), in
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
   A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
   A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
+  Main admission uses the [CI Watch inactivity rule](ci-watch.md#main-freeze-handler-and-batch-failures)
+  to decide when an unfinished attempt stalls.
+  A rerun that is still making progress keeps an otherwise green tip pending.
+  The same applies to the first scheduled baseline once its elapsed time
+  reaches the inactivity interval, including on a fast-forwarded tip.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -344,14 +349,11 @@ nothing.
 The replay needs a job with exactly one step that did not pass, and that step
 failed. It runs the named failed tests, and each must report that it ran and
 passed: an ignored, skipped or missing test refuses. Cargo's rerun hint binds to the
-failed cases of its own `Running` target, whether it is printed before or after the
-summary, and a failed-target list names a target whose hint is missing. When a case
-cannot be bound this way, or a hint has no failed case, the whole test binary runs
-and must pass. A failed test that is gone from its old binary is skipped only when a sibling
-binary lists it at this head and is itself replayed; two binaries never skip for each
-other. The failed step's log is read up to 16 MiB. A job whose only failed step is
-`repository-guards` replays that command with a plangraph built from a clean
-`origin/main` checkout, with the fetched main commit as base and changelog base. A failed Windows job
+failed cases of its own `Running` target, printed before or after the summary. Every
+failure of the step must bind to its package, test binary and name this way: a name
+without a hint of its own, a hint without a name, two hints for one target, a failed
+doc test or a second failure in the `repository-guards` step refuses, and only a new
+green CI run of the branch clears it. A failed Windows job
 without a named test runs the pinned Cargo `check`, `build`, `clippy` or `fmt`
 command of its step; a `cargo test` step without a named test has no replay,
 and neither has a step whose name the workflow uses twice. The `ci-gate` job
