@@ -319,6 +319,10 @@ credential scope. A real success or a verified quota reprobe can clear older
 harness alias bookings in that scope. The feeder reads the [routing ledger](spawner-leg-state.md). An unreadable booking store adds
 `quota_booking_unreadable` (D-7462).
 
+On a controller (registry roles without `implement`) the tick judges the worker the shared
+placement ranks first, by that worker's numbers. A real tick there refuses `remote_start_not_wired`:
+the launch starts the run on the computer that ticks.
+
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
 cards in priority order. The [chain batching policy](../skills/phase-batch-orchestration/SKILL.md#form-the-batch) governs the planned roster. The current selector

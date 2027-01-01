@@ -18,3 +18,5 @@ When a host has no shared candidate, its fallback receipt can show build
 headroom from a fresh, affirmative host-ready report for that computer. The
 fallback reads the original RFC 3339 timestamp at full precision and carries
 no rank. A shared candidate with refused readiness keeps its refusal.
+
+The tick of a controller computer takes the winner of the same placement and reads that worker's free memory, build drive and writers; only a worker is a candidate, and a real controller tick refuses `remote_start_not_wired` (see the [feeder](writer-feeder.md)).

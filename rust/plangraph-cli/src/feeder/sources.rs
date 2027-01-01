@@ -58,6 +58,22 @@ pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Resul
                 .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
     }))
 }
+
+/// Whether the registry lists a writer computer other than `name`, which a controller can start on.
+pub(super) fn has_other_writer(home: &Path, name: &str, policy: &Policy) -> Result<bool, String> {
+    let registry = read_json(&home.join(".config/plangraph/hosts.json"))?;
+    let hosts = registry["hosts"]
+        .as_array()
+        .ok_or("invalid host registry")?;
+    Ok(hosts.iter().any(|host| {
+        host["id"]
+            .as_str()
+            .is_some_and(|id| !same_host(id, name, policy))
+            && host["roles"]
+                .as_array()
+                .is_some_and(|roles| roles.iter().any(|role| role == "implement"))
+    }))
+}
 // Older run producers stored the identity only in the launch card.
 pub(super) fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;

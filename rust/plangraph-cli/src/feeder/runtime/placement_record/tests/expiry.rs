@@ -254,6 +254,7 @@ fn feeder_tick_places_after_keeper_and_backlog() {
             policy.clone(),
             Some("fern"),
             false,
+            false,
             &json!({"items":[]}),
             &[],
             None,

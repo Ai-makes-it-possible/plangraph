@@ -178,7 +178,10 @@ any earlier command override. The unit runs with `--dry-run --record-shadow`.
 A dry tick evaluates capacity and work with the kill switch bypassed and marks
 its decision with `kill_switch_ignored` while the hold is present. It never claims
 or launches work. Hosts whose registry entry has explicit roles without
-`implement` return `non_writer_host` before a capacity or Keeper read.
+`implement` (a controller) never count as a candidate. A controller whose registry lists no
+writer returns `non_writer_host` before a capacity or Keeper read; with a listed writer its tick
+goes on and judges the worker the placement ranks first, by that worker's numbers (memory,
+build drive, writers), never by its own. Without a worker reading it refuses `no_worker_reading`.
 
 The dry tick records proposed keys, host, and leg, plus the first refused
 candidate and its reason. It emits one `would start <n> keys:` line on stderr.

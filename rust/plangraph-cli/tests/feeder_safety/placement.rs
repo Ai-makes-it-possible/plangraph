@@ -162,3 +162,72 @@ fn feed_command_applies_shared_ranking_and_records_placement() {
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
 }
+
+/// A tick on a controller goes on with the workers' readings and proposes the free worker; the
+/// controller is never a candidate, and a controller that sees no worker still stands aside.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_controller_tick_proposes_the_free_worker_and_never_itself() {
+    let feeder = Feeder::new("fixture-controller");
+    let registry_host = |id, role| {
+        json!({
+            "id":id,"class":"worker","roles":[role],"aliases":[],"transport":"local","os":"linux",
+            "state_dir":feeder.at(".local/state/plangraph"),
+            "caps":{"max_runs":1,"max_writers":1,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"repos":{}
+        })
+    };
+    let write_registry = |hosts: Vec<Value>| {
+        feeder.write(
+            &format!("{CONFIG}/hosts.json"),
+            json!({"version":1,"self":"fixture-controller","hosts":hosts}).to_string(),
+        );
+    };
+    let controller = registry_host("fixture-controller", "orchestrate");
+    write_registry(vec![controller.clone()]);
+    let args = [FIXED_FACTS, &["--dry-run"]].concat();
+    let tick = || tick_row(&feeder.feed_command().args(&args).output().unwrap());
+    let alone = tick();
+    assert_eq!(alone["reason"], "non_writer_host", "{alone}");
+
+    let policy_path = feeder.at("policy.toml");
+    let mut policy = fs::read_to_string(&policy_path).unwrap();
+    policy.push_str("fixture-busy = 1\nfixture-free = 1\n");
+    fs::write(&policy_path, policy).unwrap();
+    write_registry(vec![
+        controller,
+        registry_host("fixture-busy", "implement"),
+        registry_host("fixture-free", "implement"),
+    ]);
+    let relative = ".local/state/plangraph/placement-shadow/implement.json";
+    fs::create_dir_all(feeder.at(relative).parent().unwrap()).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    feeder.write(
+        relative,
+        json!({
+            "now":0,"class":"writer","demand":{"mem_mb":4096,"cores":1.0},
+            "hosts":[host("fixture-busy",now,3.5,8000),host("fixture-free",now,0.5,16000),
+                     host("fixture-controller",now,0.0,64000)]
+        })
+        .to_string(),
+    );
+    let row = tick();
+    assert_eq!(row["decision"], "would_spawn", "{row}");
+    assert_eq!(row["host"], "fixture-free", "{row}");
+    assert_eq!(row["placement"]["winner"], "fixture-free", "{row}");
+    assert!(row["placement"]["candidates"]
+        .get("fixture-controller")
+        .is_none());
+    assert!(!feeder.at("claims").exists());
+
+    // A real tick would start the run on the controller itself, so it starts nothing.
+    let live = feeder.mechanical_command(FIXED_FACTS).output().unwrap();
+    let live = tick_row(&live);
+    assert_eq!(live["decision"], "refused", "{live}");
+    assert!(live["refusals"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("remote_start_not_wired")));
+    assert!(!feeder.at("claims").exists());
+    assert!(!feeder.at("spawns").exists());
+}

@@ -158,3 +158,5 @@ and the recorded shadow. See the [model order](writer-feeder.md#writer-model-ord
 for the fields and skip reasons.
 
 The [placement readiness check](feeder-placement-readiness-expiry.md) uses the time of evaluation to decide whether a host sample is still valid.
+
+A controller tick lists the same candidates and records the worker it judged as `host`; a tick without a worker reading refuses `no_worker_reading`.

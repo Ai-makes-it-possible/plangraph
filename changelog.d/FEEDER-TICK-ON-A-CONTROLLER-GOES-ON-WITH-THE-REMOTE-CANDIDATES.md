@@ -1,0 +1,1 @@
+The feeder tick on a controller (registry roles without `implement`) no longer ends at `non_writer_host` when the registry lists a writer: it goes on, judges the worker the shared placement ranks first by that worker's memory, build drive and writers, and proposes the start there. The controller is never a candidate; with no worker reading the tick refuses `no_worker_reading`.

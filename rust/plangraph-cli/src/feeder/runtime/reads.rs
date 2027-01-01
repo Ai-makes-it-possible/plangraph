@@ -22,10 +22,15 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     let local = sources::registry_policy(home, &mut policy)?;
     let host = sources::host_override(env).or(local.as_deref());
     let computer = host.map(|host| canonical_host(host, &policy));
+    // A controller goes on with the workers' readings; it stands aside only when it sees no worker.
+    let mut controller = false;
     if let Some(host) = host {
         if sources::non_writer_host(home, host, &policy)? {
-            return Ok(json!({"decision":"excluded","reason":"non_writer_host",
-                             "host":canonical_host(host, &policy),"refusals":[]}));
+            if !sources::has_other_writer(home, host, &policy)? {
+                return Ok(json!({"decision":"excluded","reason":"non_writer_host",
+                                 "host":canonical_host(host, &policy),"refusals":[]}));
+            }
+            controller = true;
         }
     }
     let sources::Inventory {
@@ -56,6 +61,7 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         policy,
         local.as_deref(),
         off,
+        controller,
         &admitted,
         &running,
         writers_unread,

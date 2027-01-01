@@ -116,6 +116,8 @@ pub(in crate::feeder) struct Readings<'a> {
     /// Why the strict list of this computer's writers was not read.
     pub(in crate::feeder) writers_unread: Option<sources::Unread>,
     pub(in crate::feeder) now: i64,
+    /// This computer only orchestrates: the start goes to the worker the placement ranks first.
+    pub(in crate::feeder) controller: bool,
 }
 
 /// The facts and limits as judged, what stands against a start and the items that are out.
@@ -166,8 +168,26 @@ pub(in crate::feeder) fn judge(
         principal,
         writers_unread,
         now,
+        controller,
     } = readings;
     let mut facts = observed.facts.clone();
+    // A controller judges the worker the placement ranks first, by that worker's readings; its
+    // own memory, drive and load say nothing about where the writer will run. It reads the
+    // placement first for that; a worker reads it last, after the Keeper and backlog reads.
+    let early = controller.then(|| placement_record::read_current(home, env, Some(runs), policy));
+    let remote = early
+        .as_ref()
+        .and_then(|placement| placement["winner"].as_str())
+        .map(str::to_owned);
+    if let (Some(winner), Some(placement)) = (&remote, &early) {
+        let row = &placement["candidates"][winner.as_str()];
+        facts.host.clone_from(winner);
+        facts.free_ram_bytes = row["free_memory_mb"].as_u64().unwrap_or(0) << 20;
+        facts.free_disk_bytes = row["build_free_bytes"].as_u64().unwrap_or(0);
+        facts.running_writers = row["running_writers"].as_u64().unwrap_or(0) as usize;
+        facts.cpu_pressure_avg300 = None;
+    }
+    let measured = observed.measured.filter(|_| !controller);
     let accounts = &observed.accounts;
     // The cap is chosen by the name the facts came with, then held under the computer's one name.
     let name = canonical_host(&facts.host, policy);
@@ -250,8 +270,8 @@ pub(in crate::feeder) fn judge(
     if let Some(setting) = &o.setting {
         setting.cap_writers(policy, &facts.host, runs);
     }
-    let resources = live::resources(&facts, observed.measured.map(|measured| measured.cpu));
-    let measurement = if let Some(measured) = observed.measured {
+    let resources = live::resources(&facts, measured.map(|measured| measured.cpu));
+    let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
         let limits = capacity::live_limits(&o.repo, &facts.host, policy, runs)?;
         let budget = capacity::apply(&mut facts, policy, measured.cpu, limits)?;
@@ -333,13 +353,19 @@ pub(in crate::feeder) fn judge(
     if let Some(reason) = &backlog.refusal {
         reasons.push(reason.clone());
     }
-    let placement = placement_record::read_current(home, env, Some(runs), policy);
+    let placement =
+        early.unwrap_or_else(|| placement_record::read_current(home, env, Some(runs), policy));
     match placement["winner"].as_str() {
         Some(winner) if !same_host(winner, &facts.host, policy) => {
             reasons.push("another_host_ranked_first".into());
         }
         None if placement["evaluated"] == true => reasons.push("shared_placement_refused".into()),
+        None if controller => reasons.push("no_worker_reading".into()),
         _ => (),
+    }
+    // The launch below starts the run on the computer that ticks and checks only its drives.
+    if controller && !o.dry {
+        reasons.push("remote_start_not_wired".into());
     }
     Ok(Judged {
         facts,
