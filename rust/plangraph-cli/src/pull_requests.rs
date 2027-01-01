@@ -137,6 +137,16 @@ pub(crate) fn trailer_items(messages: &[String], body: &str) -> Vec<String> {
         .collect()
 }
 
+/// Keys of `Plan-Item:` lines only, without any key that a `Plan-Item-Part:` line also names: the items a
+/// pull request finishes, not the parts it delivers.
+pub(crate) fn full_items(messages: &[String], body: &str) -> Vec<String> {
+    let parts = from_trailers(messages, body, &["Plan-Item-Part:"]);
+    from_trailers(messages, body, &["Plan-Item:"])
+        .into_iter()
+        .filter(|key| !parts.contains(key))
+        .collect()
+}
+
 /// Keys of `Plan-Item:` lines, else the keys the body mentions.
 fn items(messages: &[String], body: &str) -> Vec<String> {
     let mut keys = from_trailers(messages, body, &["Plan-Item:"]);

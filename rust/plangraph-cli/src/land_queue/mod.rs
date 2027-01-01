@@ -21,6 +21,9 @@ pub(crate) mod state;
 mod stops;
 #[cfg(all(test, unix))]
 mod stops_tests;
+pub(crate) mod submit;
+#[cfg(all(test, unix))]
+mod submit_tests;
 #[cfg(all(test, unix))]
 mod tests;
 mod votes;
@@ -69,6 +72,8 @@ pub(crate) struct World<'a> {
     pub gh: &'a mut dyn Github,
     pub main: &'a mut dyn FnMut() -> Answer,
     pub items: &'a mut dyn FnMut() -> Result<Items, String>,
+    /// The Keeper login that submits the items of merged pull requests.
+    pub keeper: &'a dyn submit::Keeper,
     pub admit: &'a mut Admit<'a>,
     /// Waits between the two readings of the run list.
     pub wait: &'a dyn Fn(Duration),
@@ -108,8 +113,14 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         }
         stopped = rows;
     }
+    // Merged pull requests: their items go to review under the claim's epoch.
+    let submits = if ctx.unread.is_empty() {
+        submit::step(ctx, world.gh, world.keeper, &dir, &mut unread)
+    } else {
+        Vec::new()
+    };
     let record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
-        "unreadable": unread, "pulls": pulls, "stops": stopped});
+        "unreadable": unread, "pulls": pulls, "stops": stopped, "submits": submits});
     state::publish(&dir, &record, !ctx.act)?;
     Ok(Some(record))
 }
@@ -249,6 +260,10 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         unread,
     };
     let mut gh = Gh { repo: slug.clone() };
+    let login = SlowKeeper {
+        env,
+        max_time_secs: 20,
+    };
     let record = tick(
         &ctx,
         &mut World {
@@ -260,6 +275,7 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
                     max_time_secs: 20,
                 })
             },
+            keeper: &submit::Http(&login),
             admit: &mut |args, hook| queue_admit::run_hooked(home, args, hook),
             wait: &std::thread::sleep,
         },

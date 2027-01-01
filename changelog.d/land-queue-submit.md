@@ -1,0 +1,1 @@
+The land queue tick submits the items a merged pull request names with `Plan-Item:` to the Keeper, with the head as `commit+ci` evidence under the claim's epoch; claims of other logins are listed in `last.json`, not taken over.

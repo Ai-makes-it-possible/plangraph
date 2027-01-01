@@ -137,3 +137,19 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
 `landing.queue` raises one alarm while the last tick names one or `last.json` is older than
 10 minutes, and clears it by itself.
+
+The handover tests run under `cargo fmt --check` like the production code.
+
+## Submit after the merge
+
+The order of one item is: the head is pushed and its pull request run is green, the reviews of the
+exact head are recorded, the judge accepts it and the queue merges it, and then the tick submits. The
+tick reads the pull requests merged into `main` within three days. For each item that a commit of the
+pull request names with `Plan-Item:` (an item named only with `Plan-Item-Part:` is not submitted) it
+reads the Keeper item. An item that the tick's own login or its delegate claimed gets `commit+ci`
+evidence for the pull request's head under the claim's epoch, then `submit` from its current round, and
+the receipt is written to `submitted.json` under the item, the epoch and the head. A later head makes a new
+round; a repeated tick sends nothing. An item that nobody claims, or that another login claims, is not
+taken over: the tick's `last.json` lists it under `submits` with the claimant's name. In the shadow the
+rows say `would-submit` and nothing is sent. The Keeper accepts `commit+ci` evidence only for a commit that is
+on `main`, so the submit cannot come before the merge.

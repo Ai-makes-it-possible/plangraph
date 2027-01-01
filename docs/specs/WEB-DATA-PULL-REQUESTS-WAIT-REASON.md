@@ -37,6 +37,8 @@ E1. `rust/plangraph-cli/src/main.rs` verb `pull-requests` into `pull_requests::r
 
 `rust/plangraph-cli/src/ci_watch/github.rs::Gh`; `oversight/checks/ready.rs` receipts; `review_gate.rs` check; `review_part_report.rs` findings; `wait_ci_rollup.rs` failed conclusions; `rust/worker-core/src/review_text.rs::completed_seat_verdict`; `atomic::stage_replacement`. The queries are in `pull_requests_github.rs`, the stored reviews in `pull_requests_reviews.rs`. The [land-queue tick](../land-queue.md) reads the open pull requests, the merge queue and the plan item lines through the same code.
 
+`pull_requests::full_items` reads only the `Plan-Item:` trailers (never `Plan-Item-Part:`) for the land queue's submit step; it adds no wait reason and changes no listed row.
+
 ## Tests
 
 `cargo test -p plangraph-cli --lib pull_requests`: one test per waits_for code through `collect` with recorded answers and real stored records, two order tests inside the in_queue, draft and conflict cases, `one_failed_query_leaves_only_its_pull_request_unknown`, `an_unreadable_list_keeps_the_last_good_one_and_its_time`, `an_interrupted_write_leaves_the_old_file`, and `pull_requests::tests::repairs`. `--test pull_requests_cli` drives the built command for the token file.

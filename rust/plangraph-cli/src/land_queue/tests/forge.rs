@@ -97,7 +97,8 @@ impl Github for Forge {
             .collect())
     }
     fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
-        Err("not used".into())
+        // The list of closed pull requests: none was merged.
+        Ok(Vec::new())
     }
     fn log(&mut self, _: u64) -> Result<String, String> {
         Err("not used".into())

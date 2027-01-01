@@ -330,6 +330,7 @@ impl Fixture {
                 gh: &mut forge,
                 main: &mut main,
                 items: &mut items,
+                keeper: &crate::land_queue::submit::Away,
                 admit: &mut admit,
                 wait: &|_| {},
             },
