@@ -369,3 +369,5 @@ result, and updates the checkout row when the work-copy registry is configured.
 `work_dir` supplies the checkout location for hosts without worktree drives.
 
 When the command runs for one spawner run, `plangraph keeper` reads the run id from `PG_CLAIM_RUN_ID` and sends it with claim, renewal and return.
+
+A request written into a child pipe never decides the result alone: a child that ends without reading it is judged by its exit status (`host_command::feed_stdin`), and curl reads its header from a file (`host_command::text_stdin`).

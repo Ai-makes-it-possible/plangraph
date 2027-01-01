@@ -889,3 +889,5 @@ Keeper refresh and host-sync release holds compare only the startup `VERSION`.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.
+
+A request written into a child pipe never decides the result alone: a child that ends without reading it is judged by its exit status (`host_command::feed_stdin`), and curl reads its header from a file (`host_command::text_stdin`).
