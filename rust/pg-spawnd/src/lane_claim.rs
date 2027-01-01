@@ -292,7 +292,7 @@ fn take_with_receipt(
             if matches_epoch && leased(&show) {
                 if own.is_some() {
                     saved.insert(key.clone(), *epoch);
-                    if show.get("claim_run_id").is_some() {
+                    if show["claim_run_id"].as_str().is_some() {
                         claims.bound.insert(key.clone());
                     }
                 }
@@ -300,7 +300,7 @@ fn take_with_receipt(
             }
             if own.is_some() {
                 // Releasing and claiming through the legacy path would discard the run binding.
-                if show.get("claim_run_id").is_some() {
+                if show["claim_run_id"].as_str().is_some() {
                     return Err(unknown(
                         "saved run-bound claim needs a live lease at its saved epoch".into(),
                     ));

@@ -59,6 +59,14 @@ pub(in crate::feeder) fn rebuild(
     }
     let proposal = &row["would_start"][0];
     if row["error"] == true || proposal.is_null() {
+        // A member another run took is named, not reported as an empty proposal.
+        if Prerequisites::read(tick.snapshot).is_ok_and(|inventory| {
+            pick.items
+                .iter()
+                .any(|item| inventory.member(&item.key).is_some_and(taken))
+        }) {
+            return Err("item_claimed".into());
+        }
         return Err(row["reason"]
             .as_str()
             .unwrap_or("pick_not_startable")
@@ -95,6 +103,14 @@ pub(in crate::feeder) fn rebuild(
         items: draft.items,
         definitions,
     })
+}
+
+/// Whether the item is no longer open or ready, or carries a claimant.
+fn taken(row: &Value) -> bool {
+    !matches!(row["state"].as_str(), Some("open" | "ready"))
+        || row["claimed_by"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty())
 }
 
 /// Fingerprint the item fields that a claim and release do not change.
@@ -183,11 +199,7 @@ fn item_check(
             }
             (epoch, claimed.revision.as_str())
         } else {
-            if !matches!(row["state"].as_str(), Some("open" | "ready"))
-                || row["claimed_by"]
-                    .as_str()
-                    .is_some_and(|name| !name.is_empty())
-            {
+            if taken(row) {
                 return Err("item_claimed".into());
             }
             (pin.epoch, pin.revision.as_str())

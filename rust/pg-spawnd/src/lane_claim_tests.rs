@@ -445,3 +445,29 @@ fn a_parent_grant_needs_a_live_lease_of_the_named_principal_and_run() {
         "an expired parent lease admits nothing"
     );
 }
+
+/// A Keeper row that reports a null run binding holds no run-bound claim: the run's own lapsed
+/// claim is given back and taken again instead of refusing as a saved run-bound claim.
+#[test]
+fn a_null_run_binding_is_not_a_run_bound_claim() {
+    let call: Call = Arc::new(|verb| {
+        Ok(match verb {
+            Verb::Show(_) => json!({"state":"open","epoch":1,"claim_run_id":null}),
+            Verb::Claim(key) => {
+                json!({"key":key,"epoch":2,"lease_until":"2099-01-01T00:00:00Z"})
+            }
+            Verb::Release(key, _) => json!({"key":key}),
+        })
+    });
+    let held = Held {
+        run_id: Some("run-own".into()),
+        own: BTreeMap::from([("demo:K".into(), 1)]),
+        ..Held::default()
+    };
+    let (claims, _) = take(call, &["demo:K".into()], &held, false).unwrap();
+    assert_eq!(claims.epochs().get("demo:K"), Some(&2));
+    assert!(
+        claims.bound.is_empty(),
+        "a null binding marks no run-bound claim"
+    );
+}

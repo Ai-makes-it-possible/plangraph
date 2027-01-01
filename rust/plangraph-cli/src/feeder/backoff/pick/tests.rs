@@ -163,6 +163,80 @@ fn named_budget_charges_and_settles_the_bound_grant_once() {
     assert_eq!(calls[2]["outcome"], "capacity");
 }
 
+/// A named start whose writer ran is settled from the proven end of that run, once, so the item
+/// is not left blocked as an unresolved attempt.
+#[test]
+fn named_budget_settles_from_the_proven_end_of_its_run() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (grant, live) = fixture(home);
+    let _batch = booking::lock_batch(home, ID).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    let keeper = Keeper::default();
+    dispatch(
+        &keeper,
+        home,
+        home,
+        &grant,
+        std::slice::from_ref(&live),
+        end,
+    )
+    .unwrap();
+    let status = booking::status_path(home, RUN).unwrap();
+    let run = |state: &str, ended: Value| {
+        json!({"run_id":RUN,"role":"implement","status":state,"ended":ended,"exit_code":0,
+            "item_key":KEY,"writer_status_path":status})
+    };
+    let state = booking::state(home);
+    let settles = |keeper: &Keeper| {
+        keeper
+            .calls
+            .borrow()
+            .iter()
+            .filter(|row| row["op"] == "settle")
+            .count()
+    };
+    crate::feeder::backoff::reconcile(
+        &keeper,
+        &state,
+        &[run("running", Value::Null)],
+        None,
+        Some(end),
+    );
+    assert_eq!(
+        settles(&keeper),
+        0,
+        "a running writer keeps its reservation"
+    );
+    crate::feeder::backoff::reconcile(
+        &keeper,
+        &state,
+        &[run("completed", json!(2.0))],
+        None,
+        Some(end),
+    );
+    assert_eq!(settles(&keeper), 1);
+    let calls = keeper.calls.borrow();
+    let row = calls.iter().find(|row| row["op"] == "settle").unwrap();
+    assert_eq!(
+        (row["attempt"].as_str(), row["outcome"].as_str()),
+        (Some(RUN), Some("success"))
+    );
+    drop(calls);
+    crate::feeder::backoff::reconcile(
+        &keeper,
+        &state,
+        &[run("completed", json!(2.0))],
+        None,
+        Some(end),
+    );
+    assert_eq!(
+        settles(&keeper),
+        1,
+        "a settled reservation is not settled again"
+    );
+}
+
 /// Refuse an old epoch or revision and give back a reservation stopped before dispatch.
 #[test]
 fn named_budget_checks_revision_epoch_and_forced_stop() {

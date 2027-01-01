@@ -90,6 +90,50 @@ fn hand_start_names_the_changed_origin_field() {
     assert!(!feeder.at(STATE).join("starts.jsonl").exists());
 }
 
+/// An item that another run claimed after the pick was stored is refused with its reason before
+/// any booking or spawn.
+#[test]
+fn hand_start_refuses_an_item_another_run_claimed() {
+    let feeder = trial_feeder();
+    let tick = response(&mut trial(&feeder));
+    for file in ["ready.json", "snapshot.json"] {
+        let mut inventory: Value =
+            serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
+        for row in inventory["items"].as_array_mut().unwrap() {
+            if row["key"] == "plangraph:AAA-1" {
+                row["state"] = json!("claimed");
+                row["claimed_by"] = json!("another-run");
+                row["epoch"] = json!(11);
+            }
+        }
+        feeder.write(file, inventory.to_string());
+    }
+    let reason = start_refusal(&feeder, tick["waiting_pick"]["id"].as_str().unwrap());
+    assert_eq!(reason, "item_claimed");
+    assert!(!feeder.at(STATE).join("starts.jsonl").exists());
+}
+
+/// A pick past its valid_until is refused as expired before any booking or spawn.
+#[test]
+fn hand_start_refuses_a_pick_past_its_window() {
+    let feeder = trial_feeder();
+    let tick = response(&mut trial(&feeder));
+    let path = feeder.at(STATE).join("waiting-pick");
+    let mut sealed: pg_worker_core::run::chain_record_pick::Sealed =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut pick = sealed.pick.take().unwrap();
+    pick.valid_until = chrono::Utc::now().timestamp() - 1;
+    pick.made = pick.valid_until - 3600;
+    let expired =
+        pg_worker_core::run::chain_record_pick::Sealed::new(sealed.observed.unwrap(), Ok(pick));
+    fs::write(&path, serde_json::to_vec(&expired).unwrap()).unwrap();
+    assert_eq!(
+        start_refusal(&feeder, tick["waiting_pick"]["id"].as_str().unwrap()),
+        "pick_expired"
+    );
+    assert!(!feeder.at(STATE).join("starts.jsonl").exists());
+}
+
 /// A stop placed after selection holds the previously stored ID.
 #[test]
 fn hand_start_rechecks_the_stop_file() {

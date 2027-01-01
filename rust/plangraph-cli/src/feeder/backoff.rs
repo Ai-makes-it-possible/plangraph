@@ -537,8 +537,13 @@ pub(super) fn reconcile(
             settle(keeper, state, &record, false, end);
             continue;
         }
-        // Native registration owns the outcome of a named attempt.
+        // Native registration owns a named attempt that never ran; the proven end of a run it
+        // started settles the reservation here, so the item does not stay blocked.
         if record.named() {
+            if let Some(Some(run)) = proven_run(&record, runs) {
+                let (outcome, reason) = classify(run);
+                finish(keeper, state, record, outcome, &reason, end);
+            }
             continue;
         }
         match proven_run(&record, runs) {
