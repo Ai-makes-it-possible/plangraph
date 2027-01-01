@@ -1,0 +1,9 @@
+item = "plangraph:LE-KEEPER-READ-FAILS-BY-CHANCE-WHEN-CURL-ENDS-BEFORE-ITS-INPUT-IS-WRITTEN"
+[[point]]
+text = "By test: a Keeper read whose curl exits without reading its header returns the finished answer."
+state = "proved"
+proof = "rust/pg-spawnd/src/lane_keeper.rs::tests::a_finished_answer_survives_a_curl_that_never_reads_its_header"
+[[point]]
+text = "By search: every write_all into a child stdin pipe that returned before the child status is repaired or listed with its reason."
+state = "proved"
+proof = "rust/worker-core/src/host_command_tests.rs::input_to_a_child_that_ended_unread_is_no_failure"
