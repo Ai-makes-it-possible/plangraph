@@ -331,6 +331,11 @@ credential scope. A real success or a verified quota reprobe can clear older
 harness alias bookings in that scope. The feeder reads the [routing ledger](spawner-leg-state.md). An unreadable booking store adds
 `quota_booking_unreadable` (D-7462).
 
+While more pull requests are open than the policy's `open_pr_bound`, only started items stay
+in the pick. Every tick's `limits.open_pull_requests` then names `ready_items` (the ready items
+before the bound) and `held_back` (those the bound took out), so a dry run that proposes nothing
+still shows what it would have picked from.
+
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
 cards in priority order. The [chain batching policy](../skills/phase-batch-orchestration/SKILL.md#form-the-batch) governs the planned roster. The current selector
