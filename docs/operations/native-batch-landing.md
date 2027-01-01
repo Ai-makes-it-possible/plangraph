@@ -9,6 +9,12 @@ receipt, worktree guard and guarded lane push before calling this component.
 
 ## Ready pull request and exact CI
 
+Before the forge is called, the publication gate (`pg_worker_core::publication_gate`) checks the
+head: the complete `done.d` proof file for a claimed item, an accepted review by a family other
+than every writer, and green tests. Each missing one is refused with its own reason and the forge
+sees no create. A vote read on an earlier head carries to a head that adds only files under
+`done.d/`; any other difference needs a vote on the exact head.
+
 The writer looks up pull requests and verifies the published lane head before it
 creates a pull request. It saves the creation intent in
 `chain/batch-ready-publication.json` before calling the forge. A replay can adopt
