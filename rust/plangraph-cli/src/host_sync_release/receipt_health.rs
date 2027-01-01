@@ -13,7 +13,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,InvocationID";
+const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,InvocationID,ConditionResult,DropInPaths";
 /// A hung manager must not stall the rollout or the fleet read that asks it.
 /// How long a one-shot run may take before its run in progress counts as not run.
 const RUN_LIMIT_US: i64 = 15 * 60 * 1_000_000;
@@ -46,6 +46,11 @@ impl UnitHealth {
         self.failed || self.state == "failed"
     }
 
+    /// Whether the owner switched the unit off by a condition drop-in, so no deploy check applies.
+    pub(crate) fn off(&self) -> bool {
+        self.current == Some(true) && self.run == Run::Off && !self.failed()
+    }
+
     /// Whether the failed process belongs to the current installation.
     pub(crate) fn watch_failed(&self) -> bool {
         self.current == Some(true)
@@ -59,6 +64,8 @@ impl UnitHealth {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Run {
+    /// A plain service that is inactive because a drop-in condition is unmet: off by decision.
+    Off,
     Proven,
     Inactive,
     TimerInactive,
@@ -192,6 +199,7 @@ fn released_state(failed: bool, current: Option<bool>, run: Run) -> &'static str
         (_, _, None) | (_, Run::Unknown, _) => "unknown",
         (_, _, Some(false)) => "stale",
         (_, Run::Proven, _) => "ok",
+        (_, Run::Off, _) => "off",
         (_, Run::Inactive, _) => "inactive",
         (_, Run::TimerInactive, _) => "timer_inactive",
         (_, Run::Running, _) => "running",
@@ -308,6 +316,13 @@ impl Release<'_> {
             };
         }
         if !active(props) {
+            let held = props.get("ConditionResult") == Some("no")
+                && props
+                    .get("DropInPaths")
+                    .is_some_and(|paths| !paths.is_empty());
+            if held {
+                return Run::Off;
+            }
             return Run::Inactive;
         }
         if !unit.ends_with(".service") {

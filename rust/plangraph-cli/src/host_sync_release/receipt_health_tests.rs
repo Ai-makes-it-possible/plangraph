@@ -432,3 +432,23 @@ fn artifact_readback_binds_success_and_failure_to_binary_publication() {
         "{output:?}"
     );
 }
+
+/// A plain service that the owner keeps off with a condition drop-in reads as off and needs no
+/// deploy check; without that drop-in, or when it failed, it keeps its own reading.
+#[test]
+fn a_service_off_by_its_drop_in_is_not_applicable_and_any_other_inactive_one_is_not() {
+    let mut host = Host::new();
+    let off = "Type=simple\nActiveState=inactive\nResult=success\nConditionResult=no\nDropInPaths=/x/50-off.conf\n";
+    host.show("daemon.service", off);
+    assert_eq!(host.run_of("daemon.service"), Run::Off);
+    assert!(host.health("daemon.service").off());
+    assert_eq!(host.health("daemon.service").state, "off");
+    host.show(
+        "daemon.service",
+        "Type=simple\nActiveState=inactive\nResult=success\nConditionResult=no\n",
+    );
+    assert_eq!(host.run_of("daemon.service"), Run::Inactive);
+    assert!(!host.health("daemon.service").off());
+    host.show("daemon.service", &off.replace("inactive", "failed"));
+    assert!(!host.health("daemon.service").off());
+}

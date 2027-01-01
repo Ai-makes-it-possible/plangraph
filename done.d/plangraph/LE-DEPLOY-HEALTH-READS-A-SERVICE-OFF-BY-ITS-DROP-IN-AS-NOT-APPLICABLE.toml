@@ -1,0 +1,9 @@
+item = "plangraph:LE-DEPLOY-HEALTH-READS-A-SERVICE-OFF-BY-ITS-DROP-IN-AS-NOT-APPLICABLE"
+[[point]]
+text = "By test: an inactive service with ConditionResult=no and a drop-in reads Run::Off and deploy_pending names no gap for it; an inactive service without that drop-in still reads unit inactive; a failed unit stays failed."
+state = "proved"
+proof = "rust/plangraph-cli/src/host_sync_release/receipt_health_tests.rs::a_service_off_by_its_drop_in_is_not_applicable_and_any_other_inactive_one_is_not"
+[[point]]
+text = "Live: on coding-vm, plangraph host-sync --check-release REPO --current shows plangraph-sccache.service as off and the deploy check of a merged item no longer names coding-vm:plangraph-sccache.service."
+state = "live"
+proof = "on coding-vm after the next release: plangraph host-sync --check-release REPO --current shows plangraph-sccache.service as off, and plangraph keeper-policy deploy-pending for a merged item names no coding-vm:plangraph-sccache.service"

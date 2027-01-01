@@ -220,6 +220,9 @@ impl Gate {
             .and_then(|(_, receipt)| receipt.as_ref());
         let health = receipt.and_then(|(_, _, units)| units.get(target));
         // Failed is asked first: neither a release nor a deploy row outweighs it.
+        if health.is_some_and(UnitHealth::off) {
+            return None;
+        }
         if !health.is_some_and(UnitHealth::failed) {
             let proven = self.proven.contains(&(id, target.to_owned()));
             let released = receipt.is_some_and(|(held, binaries, _)| {
@@ -259,7 +262,7 @@ fn state_text(health: &UnitHealth) -> Option<&'static str> {
         (_, Run::Running, _) => "first run in progress",
         (_, Run::Pending, _) => "no successful run since install",
         (_, Run::OldProcess, _) => "old process",
-        (_, Run::Proven, _) => return None,
+        (_, Run::Proven | Run::Off, _) => return None,
     })
 }
 

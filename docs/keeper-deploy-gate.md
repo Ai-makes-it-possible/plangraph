@@ -85,7 +85,7 @@ invocation identity and start. The legacy gate continues to use these facts:
 | --- | --- |
 | service with a timer of its family, or `Type=oneshot` | last run started after the definition was written and succeeded (a run in progress reads as pending until 15 minutes, and a run proves the release only if it started after the programs were published); a family timer is active |
 | service started only by another unit's `OnFailure=` | nothing further |
-| any other service | active, and its main process started after the definition and the `ExecStart` program were written, to the microsecond; else `old process` |
+| any other service | active, and its main process started after the definition and the `ExecStart` program were written, to the microsecond; else `old process` | A service that is inactive because a drop-in condition is unmet (`ConditionResult=no` with a drop-in, as D-7518 keeps the build cache server off on one computer) reads `off`, and the deploy check names no gap for it. |
 | a family timer that is not read | nothing is proven and the unit is not known to be off |
 | any other unit | active |
 
