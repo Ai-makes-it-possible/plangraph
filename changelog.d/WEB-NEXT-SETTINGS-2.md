@@ -1,0 +1,1 @@
+- The Settings acceptance check compares five readings across three computers with the placement reports used for the same publication.

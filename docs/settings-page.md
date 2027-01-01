@@ -153,3 +153,21 @@ sources are unavailable, previously published masked rows can remain as anonymou
 A catalogue entry with an explicit service reader uses that report for its comparison and status.
 
 A masked Settings row keeps its last answer when the private inventory is unavailable and the row matches exactly one earlier row.
+
+## Verify five live settings
+
+After rollout, open Settings as owner. Save its `settings.json` and the private
+`agents-view.json` used for that release in a private directory outside the
+served tree. Keep the inventory private. From `rust/`, within 15 minutes, run
+
+```
+SETTINGS_PROOF_DIR="$DIR" SETTINGS_PROOF_HOSTS="$FIRST,$SECOND,$THIRD" cargo test -p plangraph-cli --test settings_live -- --ignored --exact compare_live_settings --nocapture
+```
+
+Use the three distinct, public computer IDs in the order recorded for the check.
+For each computer, count the memory floor in MB first and the writer cap second.
+The test randomly omits one of the six positions before checking the other five
+against fresh placement reports at publication time. It checks the computer,
+answer time, running value and agreement with the configured value. Missing,
+masked or stale evidence cannot confirm a match. Record the revision, time,
+omitted position and result. Keep a failed sample in the record.
