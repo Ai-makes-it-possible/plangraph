@@ -42,7 +42,7 @@ comparison; unavailable Python/Rust observations are `null`. Spawn, stdin read/w
 wait and harness unwind failures are accounted for when the log is writable.
 Pending, failed and panicking Rust hooks have no decision: their status/error/panic
 details remain in `rust`, but `same` is `null`, never a manufactured mismatch.
-An early Python stdin close still preserves its completed output and status.
+An early Python stdin close still preserves its completed output and status. The commit-msg hook feeds Git and the trailer gate the same way: a child that closed its input unread is no failure, its exit status decides.
 Only a valid shadow invocation with a known entry and nonempty log path can arm
 the panic log; malformed arguments cannot select a fault-record destination.
 Logs contain hook outputs: on Unix the harness creates them with mode 0600 and

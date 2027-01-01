@@ -1,7 +1,6 @@
 //! Preserve Git's editor tail while validating the effective writer message.
 use super::{config_value, writer_verbose, TRAILER_POLICY_ERROR};
 use std::{
-    io::Write,
     path::Path,
     process::{Command, Stdio},
 };
@@ -112,7 +111,7 @@ fn stripspace(
     let cleaned = std::thread::scope(|scope| -> Result<_, std::io::Error> {
         let writer = scope.spawn(move || {
             let mut input = input;
-            input.write_all(message)
+            pg_worker_core::host_command::feed_stdin(&mut input, message)
         });
         let output = cleaner.wait_with_output();
         writer
@@ -231,10 +230,9 @@ pub(super) fn validate_message(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    gate.stdin
-        .take()
-        .ok_or("missing gate stdin")?
-        .write_all(cleaned)?;
+    let mut stdin = gate.stdin.take().ok_or("missing gate stdin")?;
+    pg_worker_core::host_command::feed_stdin(&mut stdin, cleaned)?;
+    drop(stdin);
     let output = gate.wait_with_output()?;
     if !output.status.success() {
         return Err(TRAILER_POLICY_ERROR.into());

@@ -63,6 +63,17 @@ fn request(
     endpoint: &str,
     timeout: Duration,
 ) -> Result<Value, String> {
+    request_with(Command::new("curl"), token_file, args, endpoint, timeout)
+}
+
+/// `request` with the `curl` program to run.
+fn request_with(
+    mut curl: Command,
+    token_file: &OsStr,
+    args: &[&str],
+    endpoint: &str,
+    timeout: Duration,
+) -> Result<Value, String> {
     let token = fs::read_to_string(token_file).map_err(|_| "keeper token file unreadable")?;
     let token = token.trim();
     if token.is_empty()
@@ -74,7 +85,7 @@ fn request(
     }
     let header = host_command::text_stdin(&format!("header = \"Authorization: Bearer {token}\"\n"))
         .map_err(|_| "keeper request failed")?;
-    let out = Command::new("curl")
+    let out = curl
         .args(["-q", "--silent", "--max-time"])
         .arg(format!("{:.3}", timeout.as_secs_f64()))
         .args(["--proto", "=http,https", "--globoff", "--config", "-"])
@@ -113,5 +124,27 @@ mod tests {
             time_limit(&json!({"report_hours":24}), named),
             Duration::from_secs(10)
         );
+    }
+
+    #[test]
+    fn a_finished_answer_survives_a_curl_that_never_reads_its_header() {
+        let dir = tempfile::tempdir().unwrap();
+        // A header larger than any pipe buffer: a pipe write fails once curl has ended.
+        let token = dir.path().join("token");
+        fs::write(&token, "a".repeat(1 << 20)).unwrap();
+        let curl = dir.path().join("curl");
+        crate::executable_test_support::write_ready_executable(
+            &curl,
+            "#!/bin/sh\nprintf '%s' '{\"ok\":true}'\n",
+        );
+        let reply = request_with(
+            Command::new(&curl),
+            token.as_os_str(),
+            &[],
+            "http://127.0.0.1",
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(reply["ok"], true);
     }
 }
