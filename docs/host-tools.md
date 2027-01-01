@@ -44,7 +44,7 @@ bytes include caches and eligible worktrees actually removed.
 The main checkout, locked trees, pinned paths, `plangraph-md-sync`, keeper
 `live-*` paths, active runs and process working directories are protected.
 The mandatory pins file is a JSON array of absolute paths exported by md-sync;
-missing or malformed protection data fails closed. Unknown run state fails closed.
+missing or malformed protection data fails closed. Unknown run state fails closed. The finished-run stage also removes the Cargo output in the checkout of terminal runs that ended over seven days ago ([rules](disk-hygiene-scan.md#order-of-a-pass)).
 
 On Windows the command processes registered disposable clones and accepts
 `--state PATH`, `--apply`, and `--dry-run`. It writes the same hygiene

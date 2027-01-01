@@ -1,4 +1,5 @@
-//! Scheduled cleanup of terminal native run worktrees, while retaining their run records.
+//! Scheduled cleanup of terminal native run worktrees and, after seven days, the raw logs and
+//! build output of terminal runs, while retaining their run records and evidence.
 use crate::{
     cleanup_policy::{self, Policy},
     disk_hygiene::{git_by, scan_hygiene_tree, Guards, HygieneInventory, Report, HYGIENE_IDLE},
@@ -12,6 +13,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "disk_finished_runs_expire.rs"]
+mod expire;
 #[path = "disk_finished_runs_record.rs"]
 mod record;
 use record::ended_locally;
@@ -20,7 +23,8 @@ pub(crate) use record::{checkout, owner};
 const IDLE: Duration = Duration::from_secs(3 * 86_400);
 
 /// Find terminal native runs across repositories, rechecking ownership under the writer and
-/// worktree locks before removing any checkout. Keeps logs and refs for the approved reaper.
+/// worktree locks before removing any checkout. Keeps refs for the approved reaper; the raw logs
+/// and build output of runs that ended over seven days ago go in the same pass (`expire`).
 pub fn sweep_finished_runs(
     state: &Path,
     pins: &Path,
@@ -267,6 +271,18 @@ pub fn sweep_finished_runs_with_units(
         if reader_failed {
             break;
         }
+    }
+    if !reader_failed {
+        let pass = expire::Pass {
+            state,
+            pins,
+            now,
+            end,
+            apply,
+            unlink,
+            referenced_by_unit: &referenced_by_unit,
+        };
+        expire::sweep(&pass, &inventory, &mut report, &mut freed);
     }
     Ok((report, freed))
 }

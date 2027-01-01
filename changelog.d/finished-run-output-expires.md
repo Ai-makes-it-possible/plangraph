@@ -1,0 +1,1 @@
+The finished-run stage of disk hygiene removes the Cargo build output inside the checkout of terminal runs that ended more than seven days ago, taking the project from the record's repository or its item key; logs, records, ledgers, evidence, symlinks, open files and protected projects stay, and runs whose project is unclear are counted in one skipped line.

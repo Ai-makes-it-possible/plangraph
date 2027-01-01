@@ -37,6 +37,17 @@ those two folders do not block its proof. Any other ignored, untracked or change
 it, also a file or link that itself has one of these names. The merged-worktree sweep keeps the
 strict proof.
 
+In the same stage, a terminal run that ended more than seven days ago loses the build output
+`worktree/target`, `worktree/rust/target` and `worktree/rust/worker/target`. The names live in
+one list, `disk_finished_runs_expire.rs`; the logs (an ended session is resumed from them),
+`record.json`, the ledger, the requests, the witnesses, the delivery markers and every unlisted
+name stay. The project is the repository of the record, or else the one prefix of its item
+keys; a run whose project is unclear stays and the pass counts such runs in one skipped line.
+A run of a protected project (the name anywhere in its record), a run whose record or status
+cannot be read, a symlink, a file a process has open and a path touched within the seven days
+stay. The run's
+writer locks, the cleanup journal and the protection policy are those of the checkout removal.
+
 ## Partial result
 
 A probe, inventory, Git read or scan that ran out of time keeps its path as `run_budget` (in
