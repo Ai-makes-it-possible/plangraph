@@ -1,18 +1,22 @@
 //! The rows of one computer: its records, joined with its running agent processes.
 use super::{read, why};
+use crate::agent_view_harness::checkout::Roles;
 use crate::agent_view_liveness::{ended, life, Claim, Found, Life, Roster, Source};
 use crate::agent_view_processes::Running;
 use crate::agent_view_projection::project;
 use crate::agent_view_signs::{limit_of, mark, newer, record_age};
 use crate::agent_view_waits::{relate, Relation};
 use matches::Matches;
+use pg_worker_core::resource_history::harness::session_tag as tag;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
+
+#[path = "agent_view_inventory_lanes.rs"]
+mod lanes;
 
 #[path = "agent_view_inventory_matches.rs"]
 mod matches;
@@ -32,6 +36,7 @@ pub(super) struct Inventory<'a> {
     running: Vec<Running>,
     /// The role of each run id.
     roles: HashMap<String, String>,
+    harness_roles: Roles,
     /// The stall limit of each row that a record gave, and the measured table that widens them.
     limits: HashMap<usize, f64>,
     table: Option<Value>,
@@ -49,6 +54,7 @@ impl<'a> Inventory<'a> {
             claims: vec![],
             running: vec![],
             roles: HashMap::new(),
+            harness_roles: Roles::default(),
             limits: HashMap::new(),
             table: std::env::var_os("PLANGRAPH_SPAWN_P90_TABLE")
                 .and_then(|path| read(Path::new(&path)).ok()),
@@ -93,6 +99,9 @@ impl<'a> Inventory<'a> {
         // A mirror of another host's run is listed by the host that runs it.
         if pg_worker_core::run::review_signal::is_origin_copy(&record) {
             return None;
+        }
+        if matches!(kind, Source::Run | Source::Session) {
+            self.harness_roles.observe(&record);
         }
         let life = life(kind, &record, folder(&path), &self.roster);
         if kind != Source::ClaudeJob && life == Life::Dead {
@@ -238,6 +247,10 @@ impl<'a> Inventory<'a> {
     fn fill(&mut self, at: usize, process: Running, job: bool) {
         let mut row = self.agents[at].take();
         row["folder"] = json!(process.folder);
+        if row["role"].is_null() && process.writer {
+            row["role"] = json!("implement");
+            row["writer"] = json!(true);
+        }
         if job && row["age_s"].is_null() {
             row["age_s"] = json!(process.started.map(|started| (self.now - started).max(0.0)));
         }
@@ -262,41 +275,10 @@ impl<'a> Inventory<'a> {
         let id = id.map(|(pid, start)| tag(&format!("{pid}-{start}")));
         let source = json!({"id":id,"name":process.name,"model":process.model,"item":process.item,
             "state":"running","age_s":age,"started_by":by,"folder":process.folder,
+            "role":process.writer.then_some("implement"),"writer":process.writer,
             "sign_s":process.sign.map(|sign| (self.now - sign).max(0.0))});
         let row = project(&source, self.host, Some(process.program), None);
         self.agents.push(row);
-    }
-    /// Read the configured OpenCode lane records.
-    fn lanes(&mut self, home: &Path, records: &mut Vec<Found>) {
-        let source = "opencode-lanes";
-        let config = match read(&home.join(".config/autoos/oc-l1.json")) {
-            Ok(config) => config,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-            Err(error) => return self.fail(source, &error),
-        };
-        let lanes = config.get("lanes").unwrap_or(&config);
-        let lanes: Vec<_> = match lanes {
-            Value::Object(map) => map.values().collect(),
-            Value::Array(array) => array.iter().collect(),
-            _ => {
-                self.failed.insert((source, "invalid"));
-                return;
-            }
-        };
-        self.read = true;
-        for lane in lanes {
-            if !lane.is_object() {
-                self.failed.insert((source, "invalid"));
-                continue;
-            }
-            if let Some(file) = lane["state_file"].as_str() {
-                let path = file
-                    .strip_prefix("~/")
-                    .map(|file| home.join(file))
-                    .unwrap_or_else(|| file.into());
-                records.extend(self.find(source, Source::Lane, path, false));
-            }
-        }
     }
 }
 /// Keep the job directory or record identity, independently of process visibility.
@@ -315,17 +297,12 @@ fn row_id<'a>(found: &'a Found, ids: &mut HashSet<&'a str>) -> Option<String> {
     let dir = folder(&found.path).unwrap_or_default();
     Some(tag(&format!("spawner-record:{id}:{dir}:{file}")))
 }
-/// A short stable form of an id, which tells two agents of one name apart. A run id itself
-/// would be masked as a secret.
-fn tag(id: &str) -> String {
-    format!("{:x}", Sha256::digest(id.as_bytes()))[..16].to_owned()
-}
 /// The name of the folder that holds `path`: for a job, its id.
 fn folder(path: &Path) -> Option<&str> {
     path.parent()?.file_name()?.to_str()
 }
-/// The rows of this computer: one per live record and one per agent process without one.
-/// `running` is what a scan of the process table found, `None` where there was no scan.
+/// Return the agent rows from the normal inventory scan for process and liveness tests.
+#[cfg(test)]
 pub(crate) fn local(
     home: &Path,
     state: &Path,
@@ -333,6 +310,18 @@ pub(crate) fn local(
     now: f64,
     running: Option<io::Result<Vec<Running>>>,
 ) -> Value {
+    collect(home, state, host, now, running).0
+}
+
+/// The rows of this computer: one per live record and one per agent process without one.
+/// `running` is what a scan of the process table found, `None` where there was no scan.
+pub(crate) fn collect(
+    home: &Path,
+    state: &Path,
+    host: &str,
+    now: f64,
+    running: Option<io::Result<Vec<Running>>>,
+) -> (Value, Roles) {
     let (roster, roster_error) = Roster::read(home);
     let mut inventory = Inventory::new(host, now, roster);
     if let Some(error) = roster_error {
@@ -390,7 +379,10 @@ pub(crate) fn local(
         .iter()
         .map(|(source, reason)| json!({"source":source,"reason":reason}))
         .collect();
-    json!({"host":host,"readable":inventory.read,
+    (
+        json!({"host":host,"readable":inventory.read,
         "reason":(!inventory.read).then_some("source_unreadable"),
-        "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false})
+        "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false}),
+        inventory.harness_roles,
+    )
 }

@@ -90,6 +90,8 @@ The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
+The controller reads compact votes with a roster digest and original votes with
+an explicit roster. The 4 KiB compact wire limit excludes imported provenance.
 
 Keeper checks origin-owned runs in the configured repository during apply.
 Under the chain lock, `chain/install.json` checks the full selected local queue
@@ -104,6 +106,7 @@ pending until it has authoritative landing and controller-owned transport.
 
 A sealed [feeder trial pick](writer-feeder.md#trial-picks) is a local selection
 record. The feeder shows it through `feed --once --readback`.
+The sealed pick record has a test-only fixture that pins the order of the preclaims and the revisions granted at admission, as described in [Pick receipt](spawner/PICK-RECEIPT-A2.md); it adds nothing to the PS output.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

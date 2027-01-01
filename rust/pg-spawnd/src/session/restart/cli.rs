@@ -4,8 +4,12 @@
 use super::revive;
 use super::{
     context_watch,
-    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
-    prompt, retire,
+    lifecycle::{
+        confirmation, read_json, row_is_live, worker_is_live, Ctx, Host, ReadyProcess, CONFIRM_S,
+    },
+    prompt,
+    ready::{digest, evidence},
+    retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
     successor::{self, Outcome},
@@ -13,8 +17,7 @@ use super::{
 use crate::session::{agent_roster, paths::var, process};
 use serde_json::Value;
 use std::{
-    fs,
-    io::{self, BufRead},
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -25,9 +28,7 @@ const USAGE: &str =
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
 pub(super) fn process_start(pid: i64) -> Option<String> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, after_name) = stat.rsplit_once(')')?;
-    after_name.split_whitespace().nth(19).map(str::to_owned)
+    evidence::read_process_start(pid).ok()
 }
 
 pub(super) struct Machine {
@@ -36,6 +37,12 @@ pub(super) struct Machine {
 }
 
 impl Machine {
+    /// Use the same roster and transcript locations at either launch boundary.
+    pub(super) fn new(state: PathBuf, home: &Path) -> Self {
+        let config = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
+        Self { config, state }
+    }
+
     /// The file of the daemon's current session-to-worker mapping.
     pub(super) fn daemon_roster(&self) -> PathBuf {
         var("CLAUDE_DAEMON_ROSTER")
@@ -57,6 +64,14 @@ impl Host for Machine {
         row_is_live(row, &self.workers(), &process_start)
     }
 
+    fn ready_process(&self, row: &Value) -> io::Result<Option<ReadyProcess>> {
+        evidence::ready_process(self, row)
+    }
+
+    fn ready_jobs(&self, row: &Value) -> io::Result<Vec<String>> {
+        evidence::ready_jobs(self, row)
+    }
+
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {
         self.run_captured(argv).map(|(code, out, _)| (code, out))
     }
@@ -70,7 +85,7 @@ impl Host for Machine {
                 .args(rest)
                 .env("FLEET_DEFER_RECORD", "1"),
             None,
-            Duration::from_secs(120),
+            super::card::launch_timeout(rest),
         )?;
         Ok((
             out.status.code().unwrap_or(-1),
@@ -109,17 +124,18 @@ impl Host for Machine {
     }
 
     fn assistant_turn(&self, session_id: &str) -> bool {
-        let Ok(projects) = fs::read_dir(self.config.join("projects")) else {
-            return false;
-        };
-        projects.flatten().any(|dir| {
-            fs::File::open(dir.path().join(format!("{session_id}.jsonl"))).is_ok_and(|f| {
-                io::BufReader::new(f)
-                    .lines()
-                    .map_while(Result::ok)
-                    .any(|l| l.contains("\"type\":\"assistant\""))
-            })
-        })
+        confirmation::project_turn(&self.config, session_id, confirmation::real_assistant_row)
+    }
+
+    fn assistant_turn_for_job(&self, session_id: &str, launch: Option<(&str, u64)>) -> bool {
+        match launch {
+            Some((job, since)) => confirmation::ready_turn(&self.config, session_id, job, since),
+            None => confirmation::project_turn(
+                &self.config,
+                session_id,
+                confirmation::substantive_assistant_row,
+            ),
+        }
     }
 
     fn alert(&self, line: &str) {
@@ -227,18 +243,22 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
     let home = std::env::home_dir().unwrap_or_default();
     let state =
         var("ROUTING_STATE_DIR").map_or_else(|| home.join(".local/state/routing"), PathBuf::from);
-    let config = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
+    let host = Machine::new(state.clone(), &home);
     let exe = std::env::current_exe()
         .map_or_else(|_| "pg-spawnd".to_owned(), |p| p.display().to_string());
-    let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
+    let local = match args.first().map(String::as_str) {
+        Some("ready-digest" | "ready-digest-stop") => return digest::command(&host, args),
+        _ => var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname),
+    };
     let ctx = Ctx {
         host: local,
+        ready_config: matches!(args, [command, _] if command == "successor")
+            .then(|| host.config.clone()),
         state: state.clone(),
         launcher: vec![exe, "session".to_owned()],
         confirm_s: CONFIRM_S,
         step_s: 5.0,
     };
-    let host = Machine { config, state };
     match args.first().map(String::as_str) {
         Some("watch-stalled") => {
             let watchdog_ops = match args {

@@ -155,6 +155,7 @@ fn seed(state: &Path, publication: &Publication) {
             low: 0,
             guarded_paths: String::new(),
         }],
+        summary: None,
     };
     save_exact(
         state,
@@ -353,6 +354,7 @@ fn native_batch_landing_requires_exact_accepted_vote() {
             basis: basis.clone(),
             seats: vec![],
             waiting: vec![],
+            summary: None,
         },
     };
     assert!(check(Some(original.clone())).is_ok());

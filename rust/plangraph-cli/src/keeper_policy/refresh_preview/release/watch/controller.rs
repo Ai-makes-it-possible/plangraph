@@ -36,12 +36,18 @@ pub(in crate::keeper_policy::refresh_preview) fn tick(session: &Session<'_>) {
     }
 }
 
-/// Sample known watches and retry failed saves before paging through retained runs.
-fn poll() -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(2);
+/// The controller's receipt folder and repository slug; none on a computer that is not the only
+/// orchestration host of the landing registry.
+pub(in crate::keeper_policy::refresh_preview) fn controller_state(
+    deadline: Instant,
+) -> Result<Option<(PathBuf, String)>> {
     let Some(path) = std::env::var_os("PG_LANDING_HOSTS").filter(|path| !path.is_empty()) else {
-        return Ok(());
+        return Ok(None);
     };
+    // No registry file: the controller was never set up on this computer.
+    if matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(None);
+    }
     let registry =
         HostRegistry::load(Path::new(&path)).map_err(|_| "landing registry unavailable")?;
     let owner = registry.self_host();
@@ -53,21 +59,10 @@ fn poll() -> Result<()> {
             .count()
             != 1
     {
-        return Ok(());
-    }
-    let state = Path::new(&owner.state_dir);
-    let Ok(mut scan) = RUNS.try_lock() else {
-        return Ok(());
-    };
-    let watches = scan.get_or_insert_with(Watches::default);
-    if watches.state != state {
-        *watches = Watches {
-            state: state.into(),
-            ..Watches::default()
-        };
+        return Ok(None);
     }
     let Some(repo) = owner.repos.get("plangraph") else {
-        return Ok(());
+        return Ok(None);
     };
     let mut command = git::command(Path::new(&repo.root), None);
     let output = pg_worker_core::host_command::capture_with_environment_until(
@@ -79,10 +74,30 @@ fn poll() -> Result<()> {
     .ok_or("landing repository unavailable")?;
     let slug = repository(&String::from_utf8_lossy(&output.stdout))
         .map_err(|_| "landing repository unavailable")?;
+    Ok(Some((PathBuf::from(&owner.state_dir), slug)))
+}
+
+/// Sample known watches and retry failed saves before paging through retained runs.
+fn poll() -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let Some((state, slug)) = controller_state(deadline)? else {
+        return Ok(());
+    };
+    let (state, slug) = (state.as_path(), slug.as_str());
+    let Ok(mut scan) = RUNS.try_lock() else {
+        return Ok(());
+    };
+    let watches = scan.get_or_insert_with(Watches::default);
+    if watches.state != state {
+        *watches = Watches {
+            state: state.into(),
+            ..Watches::default()
+        };
+    }
     let mut sampled = BTreeSet::new();
     for _ in (0..watches.active.len()).take_while(|_| Instant::now() < deadline) {
         let run = watches.active.pop_front().expect("active watch");
-        if visit(state, &run, &slug) {
+        if visit(state, &run, slug) {
             watches.active.push_back(run.clone());
         }
         sampled.insert(run);
@@ -103,7 +118,7 @@ fn poll() -> Result<()> {
             .ok()
             .and_then(|entry| entry.file_name().into_string().ok())
         {
-            if !sampled.contains(&run) && visit(state, &run, &slug) {
+            if !sampled.contains(&run) && visit(state, &run, slug) {
                 watches.active.push_back(run);
             }
         }

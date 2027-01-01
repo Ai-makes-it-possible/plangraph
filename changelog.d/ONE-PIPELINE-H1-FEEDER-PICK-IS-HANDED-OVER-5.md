@@ -1,0 +1,1 @@
+- Report an open or claimed predecessor without an owner as dependency_open instead of prerequisite_authority_missing; the item stays parked and only a predecessor missing from the snapshot keeps the authority reason.

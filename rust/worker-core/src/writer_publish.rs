@@ -11,12 +11,17 @@ use std::{
 mod items;
 #[path = "writer_publish_protected.rs"]
 mod protected;
+pub use crate::writer_hooks::verify_managed_hooks;
 pub use items::TRAILER_SEPARATOR_CONFIG;
+#[cfg(target_os = "linux")]
+pub(crate) use protected::native_preparation_home;
 pub use protected::{
     check, check_prepared, check_with, default_scrub_words, is_managed_repository,
     prepare_publication, private_remote, publication_git, python_interpreter,
-    resolve_protected_base,
+    resolve_protected_base, PROTECTED_BASE_CHANGED,
 };
+#[cfg(target_os = "linux")]
+pub use protected::{export_native_preparation, NativePreparation};
 
 pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";
 pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";
@@ -25,6 +30,9 @@ pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";
 pub const COMMIT_REFUSAL: &str = "PG_WRITER_COMMIT_REFUSAL";
 
 pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/1";
+/// The generation a hook pair is replaced from. No pair carries it until the protocol advances,
+/// so nothing is refreshed and a CLI that answers the current version is accepted as before.
+pub const PREVIOUS_MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/0";
 
 /// A declared model is a single launcher-selected token.
 pub fn valid_writer_model(model: &str) -> bool {
@@ -45,56 +53,6 @@ pub fn valid_writer_model(model: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
 }
 
-/// Require the effective Git hooks to be the installed managed pair before a writer runs.
-pub fn verify_managed_hooks(repository: &Path) -> Result<(), String> {
-    let output = publication_git(repository)
-        .args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
-        .output()
-        .map_err(|_| "cannot resolve writer hooks")?;
-    let instruction = "install managed hooks with commit-msg --install-managed CHECKOUT";
-    if !output.status.success() {
-        return Err(instruction.into());
-    }
-    let directory = repository.join(
-        std::str::from_utf8(&output.stdout)
-            .map_err(|_| instruction)?
-            .trim_end(),
-    );
-    if fs::read_to_string(directory.join(".managed-version"))
-        .ok()
-        .as_deref()
-        != Some(MANAGED_HOOK_VERSION)
-    {
-        return Err(instruction.into());
-    }
-    let commit = directory.join("commit-msg");
-    let push = directory.join("pre-push");
-    let contents = fs::read(&commit).map_err(|_| instruction)?;
-    if fs::read(&push).map_err(|_| instruction)? != contents
-        || !contents
-            .windows(MANAGED_HOOK_VERSION.len())
-            .any(|window| window == MANAGED_HOOK_VERSION.as_bytes())
-    {
-        return Err(instruction.into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for hook in [commit, push] {
-            if fs::metadata(hook)
-                .map_err(|_| instruction)?
-                .permissions()
-                .mode()
-                & 0o111
-                == 0
-            {
-                return Err(instruction.into());
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Names the push remote for `plangraph ci writer-gates`; a CLI without the name ignores it.
 pub const WRITER_GATES_REMOTE: &str = "PLANGRAPH_WRITER_GATES_REMOTE";
 /// Waiting in the host's build queue (an hour) and running (half an hour), for one gate command.
@@ -102,7 +60,22 @@ pub const GATE_COMMAND_LIMIT: Duration = Duration::from_secs(5_400);
 pub const MANIFEST: &str = "rust/pg-policy/Cargo.toml";
 
 /// Build and stage the Cargo-reported executable before invoking the policy wrapper.
-fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, String> {
+fn build_policy(
+    cargo: &mut Command,
+    cwd: &Path,
+    stage: Option<&Path>,
+) -> Result<tempfile::TempPath, String> {
+    build_bin(cargo, cwd, MANIFEST, "pg-policy", stage)
+}
+
+/// Build one binary of a manifest and stage a private copy of the executable Cargo reports.
+fn build_bin(
+    cargo: &mut Command,
+    cwd: &Path,
+    manifest: &str,
+    bin: &str,
+    stage: Option<&Path>,
+) -> Result<tempfile::TempPath, String> {
     crate::rust_build::configure_policy_probe(cargo);
     let output = crate::host_command::capture(
         cargo.current_dir(cwd).args([
@@ -110,14 +83,14 @@ fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, S
             "--quiet",
             "--locked",
             "--manifest-path",
-            MANIFEST,
+            manifest,
             "--bin",
-            "pg-policy",
+            bin,
             "--message-format=json",
         ]),
         Duration::from_secs(540),
     )
-    .map_err(|e| format!("build pg-policy: {e}"))?;
+    .map_err(|e| format!("build {bin}: {e}"))?;
     let messages = || {
         output
             .stdout
@@ -130,7 +103,7 @@ fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, S
             .filter_map(|row| row["message"]["rendered"].as_str().map(str::to_owned))
             .collect();
         return Err(format!(
-            "build pg-policy ({}):\n{diagnostics}{}",
+            "build {bin} ({}):\n{diagnostics}{}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
@@ -138,25 +111,34 @@ fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, S
     let executable = messages()
         .find(|row| {
             row["reason"] == "compiler-artifact"
-                && row["target"]["name"] == "pg-policy"
+                && row["target"]["name"] == bin
                 && row["target"]["kind"]
                     .as_array()
                     .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
                 && row["executable"].is_string()
         })
-        .ok_or("Cargo did not report the pg-policy executable")?;
+        .ok_or_else(|| format!("Cargo did not report the {bin} executable"))?;
     let source = Path::new(
         executable["executable"]
             .as_str()
             .expect("checked executable"),
     );
-    let staged = tempfile::Builder::new()
-        .prefix("head-gate-policy-")
-        .suffix(std::env::consts::EXE_SUFFIX)
-        .tempfile()
-        .map_err(|e| format!("stage pg-policy: {e}"))?
+    stage_executable(source, stage).map_err(|e| format!("stage {bin}: {e}"))
+}
+
+/// Copy the admitted executable into an independently owned temporary file.
+pub(crate) fn stage_executable(
+    source: &Path,
+    directory: Option<&Path>,
+) -> std::io::Result<tempfile::TempPath> {
+    let mut builder = tempfile::Builder::new();
+    builder
+        .prefix("pg-executable-")
+        .suffix(std::env::consts::EXE_SUFFIX);
+    let staged = directory
+        .map_or_else(|| builder.tempfile(), |dir| builder.tempfile_in(dir))?
         .into_temp_path();
-    fs::copy(source, &staged).map_err(|e| format!("stage pg-policy: {e}"))?;
+    fs::copy(source, &staged)?;
     Ok(staged)
 }
 
@@ -284,7 +266,7 @@ impl<'a> CheckRunner<'a> {
         }
     }
 
-    /// Borrow protected policy which already holds its own preparation lease.
+    /// Borrow protected policy a preparation staged; the preparation ended its build lease.
     fn prepared(checkout: &'a Path, binary: &'a Path) -> Self {
         Self {
             prepared: Some(binary),
@@ -313,7 +295,7 @@ impl<'a> CheckRunner<'a> {
                 let mut cargo = cargo();
                 apply_env(&mut cargo, &self.environment);
                 self.staged = Some(
-                    build_policy(&mut cargo, self.checkout)
+                    build_policy(&mut cargo, self.checkout, None)
                         .map_err(|error| format!("{name}: {error}"))?,
                 );
             }

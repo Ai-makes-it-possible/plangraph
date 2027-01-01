@@ -1,0 +1,1 @@
+rust/worker-core/tests/host_readiness_credential.rs -> docs/host-readiness-credential-probe.md

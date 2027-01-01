@@ -40,3 +40,7 @@ library for integration with a native handoff outcome. The legacy runner retains
 its successful terminal join and terminal replay. The coordinator owns the new
 runner outcome, the supervisor's authority adapter, the accepted-vote producer,
 the shared CI schema and the downstream admission consumer.
+
+The fixtures build their votes in the legacy full form, with seat bodies and no compact summary,
+so these landing checks run on what a sender that has not opted in to the compact vote writes.
+A vote of either form with one identity counts once.

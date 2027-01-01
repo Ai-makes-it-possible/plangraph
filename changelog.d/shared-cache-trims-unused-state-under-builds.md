@@ -1,0 +1,1 @@
+The shared Cargo cache trim takes incremental sessions, build variants and policy binaries that no process references and that are 6 hours old, even while builds run or another build holds the cache lease, so the cache no longer grows until the build hold closes.

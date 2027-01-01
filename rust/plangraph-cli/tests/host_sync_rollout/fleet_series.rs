@@ -1,6 +1,6 @@
 use super::*;
 
-/// Worker and WSL releases enable the sampler through its deployed unit row.
+/// Worker, WSL and keeper releases enable the sampler through its deployed unit row.
 #[test]
 fn release_enables_the_fleet_sampler_from_its_unit_row() {
     let deploy = include_str!("../../../../deploy/manifest.toml");
@@ -22,7 +22,7 @@ fn release_enables_the_fleet_sampler_from_its_unit_row() {
             include_str!("../../../../deploy/systemd/pg-fleet-series.timer"),
         ),
     ];
-    for role in ["worker", "wsl"] {
+    for role in ["worker", "wsl", "keeper"] {
         let fixture = deploy_units("systemd", role, &format!("[[{family}"), &units);
         let output = fixture.run();
         assert!(output.status.success(), "{role}: {output:?}");

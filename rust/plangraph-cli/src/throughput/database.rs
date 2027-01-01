@@ -242,6 +242,13 @@ impl Db {
         Self::write_hours(&transaction, repo, end, hours, inputs, items.known)
             .map_err(database_error)?;
         Self::fill_items(&transaction, repo, &items.older).map_err(database_error)?;
+        super::session_store::store(
+            &transaction,
+            repo,
+            chrono::Utc::now().timestamp(),
+            inputs.sessions.as_ref(),
+        )
+        .map_err(database_error)?;
         sources.push(sources::weekly_ci(&transaction, repo, end)?);
         sources::store(&transaction, repo, chrono::Utc::now().timestamp(), sources)
             .map_err(database_error)?;

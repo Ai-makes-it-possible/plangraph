@@ -1,0 +1,5 @@
+["fleet readiness controller return"]
+documentation = "docs/fleet-readiness-return-route.md#controller-selection"
+
+["fleet placement request freshness"]
+documentation = "docs/fleet-readiness-return-route.md#placement-request-freshness"

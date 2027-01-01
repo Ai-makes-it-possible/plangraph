@@ -179,6 +179,12 @@ fn no_runtime_invocation() {
         include_str!("agent_view_liveness.rs"),
         include_str!("agent_view_inventory.rs"),
         include_str!("agent_view_inventory_matches.rs"),
+        include_str!("agent_view_inventory_lanes.rs"),
+        include_str!("agent_view_harness.rs"),
+        include_str!("agent_view_harness_checkout.rs"),
+        include_str!("agent_view_harness_events.rs"),
+        include_str!("agent_view_harness_walk.rs"),
+        include_str!("agent_view_harness_wire.rs"),
         include_str!("agent_view_remote.rs"),
         include_str!("agent_view_ssh.rs"),
     ] {

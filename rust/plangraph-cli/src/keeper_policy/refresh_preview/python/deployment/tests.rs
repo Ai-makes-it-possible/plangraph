@@ -1,6 +1,12 @@
 //! Exercise the existing, frozen automatic close primitive through the named-only adapter.
 use super::*;
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use crate::keeper_policy::refresh_preview::{
+    daemon::test_support::interpreter_for,
+    release::closing::{
+        tests::{index, receipt},
+        FIXTURE,
+    },
+};
 
 /// A verified merge with no live proof closes only when the named adapter is active.
 #[test]
@@ -115,6 +121,23 @@ fn named_adapter_replaces_preview_deployment_guards() {
         .unwrap()
         .call(&[], &[("name", &py.text("router").unwrap())])
         .unwrap();
+    // The statement and arguments of the proof a close stores beside its item.
+    let stored = |row: &Value| {
+        py.arguments(&[
+            &py.text(&row["install_proof"].to_string()).unwrap(),
+            &py.text("demo:ITEM").unwrap(),
+        ])
+        .unwrap()
+    };
+    let proof_call = |row: &Value| {
+        conn.attr("execute").unwrap().method(
+            "assert_any_call",
+            &[
+                &py.text(crate::keeper_install_fault::PROOF).unwrap(),
+                &stored(row),
+            ],
+        )
+    };
     let close_with = |apply| {
         close
             .call(
@@ -128,12 +151,52 @@ fn named_adapter_replaces_preview_deployment_guards() {
     assert!(close_with(&no)["deployment_pending"].is_object());
     land.method("assert_not_called", &[]).unwrap();
     store.set(POLICY, &py.text("demo:ITEM").unwrap()).unwrap();
+    // The item's landing was installed and watched to its end: the close keeps that proof.
+    FIXTURE.with(|rows| {
+        *rows.borrow_mut() = Some(index(&[receipt(
+            "run-a",
+            "demo:ITEM",
+            "installed",
+            0,
+            true,
+        )]))
+    });
     let preview = close_with(&no);
+    assert_eq!(preview["install_proof"]["run"], "run-a");
     assert_eq!(preview["deployment"]["disposition"], "unknown");
     assert_eq!(preview["pinned_main"], tip);
     land.method("assert_not_called", &[]).unwrap();
+    // A preview leaves the audit table unchanged.
+    assert!(proof_call(&preview).is_err());
     let applied = close_with(&yes);
     assert_eq!(applied["state"], "done");
     assert_eq!(applied["deployment"]["disposition"], "unknown");
+    assert_eq!(applied["install_proof"]["run"], "run-a");
+    assert_eq!(applied["install_proof"]["state"], "installed");
     land.method("assert_called_once", &[]).unwrap();
+    // The close stores its proof beside the item: the statement, then the proof text and key.
+    proof_call(&applied).unwrap();
+    // The proof is stored inside the landing write: a failing store aborts the close, and the
+    // error reaches the caller instead of being raised after the transaction committed.
+    let broken = py
+        .module("builtins")
+        .unwrap()
+        .method("RuntimeError", &[&py.text("store is read only").unwrap()])
+        .unwrap();
+    let execute = conn.attr("execute").unwrap();
+    execute.set("side_effect", &broken).unwrap();
+    let failed = close.call(
+        &[&store, &principal, &item, &no, &yes, &py.int(0).unwrap()],
+        &[],
+    );
+    assert!(failed.is_err());
+    execute
+        .set(
+            "side_effect",
+            &py.module("builtins").unwrap().attr("None").unwrap(),
+        )
+        .unwrap();
+    // An item no landing names closes without a proof.
+    FIXTURE.with(|rows| *rows.borrow_mut() = Some(index(&[])));
+    assert!(close_with(&yes).get("install_proof").is_none());
 }
