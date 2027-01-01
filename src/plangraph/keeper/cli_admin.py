@@ -267,39 +267,12 @@ def _cmd_mint_oversight_token(args, cfg) -> int:
     build-L1 LOW: write the new plaintext file first (0600, atomic rename),
     THEN revoke the old tokens. If the write fails, the old tokens are kept.
     """
-    import tempfile
-    conn = _open(cfg)
-    try:
-        store = Store(conn)
-        # Phase 1: validate and generate token WITHOUT DB changes
-        prepared = store.prepare_oversight_token(
-            args.name, go_decision=args.go, reason=args.reason)
-    finally:
-        conn.close()
     path = args.token_out
-    # Write to a temporary file first, then atomic rename (build-L1 LOW)
-    dir_name = os.path.dirname(os.path.abspath(path))
-    fd, tmp_path = tempfile.mkstemp(dir=dir_name, prefix=".token-", suffix=".tmp")
     try:
-        try:
-            os.write(fd, (prepared["token"] + "\n").encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, path)
-        # Phase 2: ONLY AFTER successful file write, do the DB operations
-        conn = _open(cfg)
-        try:
-            Store(conn).commit_oversight_token(prepared)
-        finally:
-            conn.close()
+        __import__("subprocess").run(["plangraph", "decision", "mint-oversight-local", cfg.path, sys.executable, args.name, args.go or "", args.reason or "", path], check=True)
         print(f"oversight token written to {path}")
         return 0
     except BaseException:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
         raise
 
 

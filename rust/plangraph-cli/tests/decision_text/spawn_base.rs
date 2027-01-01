@@ -39,6 +39,13 @@ fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
     );
     vec![
         (row.clone(), None),
+        (
+            row.replace(
+                "Source: operator",
+                "Corrected the base recorded in the handoff. Source: operator",
+            ),
+            None,
+        ),
         (row.replace('\n', "\r\n"), None),
         (
             row.replace("D-42", &format!("D-{}42", "0".repeat(4298))),

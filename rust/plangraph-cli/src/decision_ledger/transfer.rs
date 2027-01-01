@@ -368,9 +368,18 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
 
 /// Export the ledger document without any formatting or appended newline.
 pub(super) fn export(env: &BTreeMap<String, String>, args: &[String]) -> Result<(), String> {
-    let options = flags(args, &["--out"], &["--partial"])?;
+    let options = flags(args, &["--out"], &["--partial", "--verified-receipt"])?;
+    let archive = options.contains_key("--verified-receipt");
+    if archive && options.contains_key("--partial") {
+        return Err("--verified-receipt requires a complete export".into());
+    }
     let (client, _) = login(&home(env), env)?;
-    let response: Value = client.get_bounded("v1/decision_document", DOCUMENT_LIMIT)?;
+    let resource = if archive {
+        "v1/decision_document?verified_receipt=1"
+    } else {
+        "v1/decision_document"
+    };
+    let response: Value = client.get_bounded(resource, DOCUMENT_LIMIT)?;
     let withheld = response["withheld"]
         .as_u64()
         .ok_or("Keeper decision export lacks a visibility count")?;
@@ -380,13 +389,24 @@ pub(super) fn export(env: &BTreeMap<String, String>, args: &[String]) -> Result<
     if !options.contains_key("--partial") && response["partial"].as_bool() != Some(false) {
         return Err("Keeper decision document is missing visibility information".into());
     }
-    let document = response["document"]
-        .as_str()
-        .ok_or("Keeper response does not contain a decision document")?;
     if response["import_id"].is_null() {
         return Err("Keeper has no decision import to export".into());
     }
-    DecisionLog::parse(document)?;
+    let document = if archive {
+        let bytes = response["archived_document"]
+            .as_str()
+            .ok_or("Keeper response does not contain a verified receipt")?;
+        if withheld != 0 || response["blob_sha256"] != digest(bytes.as_bytes()) {
+            return Err("Keeper archived bytes do not match a complete verified receipt".into());
+        }
+        log_text(bytes.as_bytes())?
+    } else {
+        let document = response["document"]
+            .as_str()
+            .ok_or("Keeper response does not contain a decision document")?;
+        DecisionLog::parse(document)?;
+        document
+    };
     match options.get("--out") {
         Some(path) => {
             crate::atomic::write_keeping_permissions(Path::new(path), document.as_bytes())

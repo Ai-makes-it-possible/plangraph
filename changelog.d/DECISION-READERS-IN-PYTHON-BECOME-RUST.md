@@ -10,3 +10,4 @@
 - Keep Git GO authorization on complete physical rows, scope second-family waiver checks to the cited decision, and preserve decision-feed visibility across damaged history and scoped pages.
 - Retain physical GO conflicts and the historical waiver ID limit, preserve complete imported row bytes, and select decision admission and ledger regressions in CI.
 - Preserve Unicode retirement and physical row bytes, check the decisions used by closes, repair fences without replacing base bytes, and select the native Windows admission regression.
+- Check review seat overrides and oversight grants against the configured decision source, and recheck the grant before committing a local token.

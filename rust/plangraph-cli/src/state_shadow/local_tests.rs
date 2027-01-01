@@ -644,3 +644,47 @@ fn decision_feed_preserves_visibility_through_quote_round_trips_and_damaged_exam
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].data, json!({"commit":tip,"line":new}));
 }
+
+#[test]
+fn oversized_rollback_cursor_delivers_only_the_next_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let already = "| D-2 | demo | GO routing demo:A |";
+    let mut bytes = "preface that is not an event\n".repeat(2_400_000);
+    assert!(bytes.len() as u64 > crate::decision_ledger::DOCUMENT_LIMIT);
+    bytes.push_str(&format!("{already}\n"));
+    fs::write(&log, &bytes).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "known historical row"]);
+    bytes.push_str("unrelated rollback note\n");
+    fs::write(&log, &bytes).unwrap();
+    git(&["commit", "-qam", "oversized rollback export"]);
+    let export = git(&["rev-parse", "HEAD"]);
+    let next = "| D-3 | demo | GO routing demo:A |";
+    bytes.push_str(&format!("{next}\n"));
+    fs::write(&log, &bytes).unwrap();
+    git(&["commit", "-qam", "one new decision"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+
+    let rollback = crate::site::config::DecisionRollback {
+        seq: 16,
+        commit: export.clone(),
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    let (cursor, events, _) = decisions(
+        &config,
+        json!({"keeper":"keeper:16","git":export}),
+        Some(&rollback),
+        deadline,
+    )
+    .unwrap();
+    assert_eq!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":tip,"line":next}));
+}

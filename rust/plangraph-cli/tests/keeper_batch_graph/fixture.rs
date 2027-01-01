@@ -204,25 +204,61 @@ fn measure(measurement: &Mutex<Observed>, sql: &str, control: &str, locked: bool
 pub(super) fn oversight<'py>(
     raw: &Bound<'py, PyAny>,
     store: &Bound<'py, PyAny>,
-    router: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py = raw.py();
-    py.import("os")?
-        .getattr("environ")?
-        .set_item("PG_OVERSIGHT_LIVE", "1")?;
     let auth = py.import("plangraph.keeper.auth")?;
     auth.call_method1("add_oversight_principal", (raw, "oversight", ["demo"]))?;
-    let kwargs = PyDict::new(py);
-    kwargs.set_item("waives", ["oversight-live"])?;
-    store.call_method(
-        "add_decision",
-        (router, "D-900", "operator", "Fixture grant"),
-        Some(&kwargs),
+    let root = tempfile::tempdir()?;
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(root.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["init", "-q", "--bare", "origin.git"]);
+    let log = root.path().join("router/docs/decisions-log.md");
+    std::fs::create_dir_all(log.parent().unwrap())?;
+    std::fs::write(
+        &log,
+        concat!(
+            "| Id | Project | Decision | By | Why |\n|---|---|---|---|---|\n",
+            "| D-900 | demo | Waives: oversight-live | operator | |\n",
+        ),
     )?;
-    kwargs.clear();
+    git(&["add", "router/docs/decisions-log.md"]);
+    git(&["commit", "-qm", "fixture oversight grant"]);
+    git(&["remote", "add", "origin", "origin.git"]);
+    git(&["push", "-q", "origin", "main"]);
+    let site = root.path().join("site.toml");
+    std::fs::write(&site, "[keeper]\ndecision_source = \"log\"\n")?;
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_plangraph"))
+        .parent()
+        .unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let settings = PyDict::new(py);
+    settings.set_item("HOME", root.path())?;
+    settings.set_item("PATH", path.to_str().unwrap())?;
+    settings.set_item("PG_DATA_DIR", root.path())?;
+    settings.set_item("PG_OVERSIGHT_LIVE", "1")?;
+    settings.set_item("PLANGRAPH_SITE_CONFIG", site)?;
+    settings.set_item("GIT_ALLOW_PROTOCOL", "file")?;
+    settings.set_item("GIT_CONFIG_GLOBAL", "/dev/null")?;
+    let patch = py
+        .import("unittest.mock")?
+        .getattr("patch")?
+        .call_method1("dict", ("os.environ", &settings))?;
+    let kwargs = PyDict::new(py);
     kwargs.set_item("go_decision", "D-900")?;
     kwargs.set_item("reason", "Fixture grant")?;
-    let token = store.call_method("mint_oversight_token", ("oversight",), Some(&kwargs))?;
+    let token = super::in_context(&patch, || {
+        store.call_method("mint_oversight_token", ("oversight",), Some(&kwargs))
+    })?;
     kwargs.clear();
     kwargs.set_item("now", store.call_method0("now")?)?;
     auth.call_method(

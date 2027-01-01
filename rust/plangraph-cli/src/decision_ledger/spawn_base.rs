@@ -1,11 +1,12 @@
 //! Check whether one active decision waives a specific stale base.
 use super::transfer::isolated_data_origin_bytes;
-use super::{home, id_key, read_document, row_cells, source, DecisionLog, Source};
+use super::{
+    home, id_key, read_document, row_cells, source, DecisionLog, Source, FROZEN_ID_DIGIT_LIMIT,
+};
 use crate::land::{git, go_publish_snapshot::decision_snapshot_at};
 use pg_worker_core::host_command;
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, process::Command, time::Duration};
 
-const FROZEN_ID_DIGIT_LIMIT: usize = 4300;
 const LOG_ENV: &str = "PLANGRAPH_BASE_DECISIONS_FILE";
 
 /// Resolve the configured authority and report only the decision ID and refusal reason.
@@ -35,12 +36,57 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
     check().map_err(|reason| format!("{id} spawn-base waiver refused: {reason}"))
 }
 
+/// Carry a bounded authority verdict into the existing saved admission record.
+pub(super) fn admission_report(
+    env: &BTreeMap<String, String>,
+    args: &[String],
+) -> Result<(), String> {
+    let [reason, waiver @ ..] = args else {
+        return Err("spawn-base admission requires the existing base refusal".into());
+    };
+    let result = match run(env, waiver) {
+        Ok(()) => serde_json::json!({"waiver_authorized": true}),
+        Err(error) => {
+            let authority = match error
+                .split_once(" spawn-base waiver refused: ")
+                .map(|(_, detail)| detail)
+            {
+                Some("decision row is withdrawn or superseded") => "decision withdrawn",
+                Some(
+                    "decision row is ambiguous" | "decision row is ambiguous in the legacy log",
+                ) => "decision ambiguous",
+                Some(
+                    "decision row is missing"
+                    | "decision row is missing or differs in the legacy log",
+                ) => "decision missing or disputed",
+                Some("decision cell lacks Source: operator") => "decision lacks operator authority",
+                Some(
+                    "decision cell does not waive the exact spawn base"
+                    | "decision cell does not name the exact origin",
+                ) => "decision scope mismatch",
+                _ => "decision authority unreadable",
+            };
+            serde_json::json!({
+                "waiver_authorized": false,
+                "reason": format!("{reason}: {authority}"),
+            })
+        }
+    };
+    println!("{result}");
+    Ok(())
+}
+
 /// Resolve the old log path to its Git blob without reading worktree contents.
 fn protected_log(env: &BTreeMap<String, String>) -> Result<String, String> {
     let path = env
         .get(LOG_ENV)
         .filter(|path| !path.is_empty())
         .ok_or_else(|| format!("{LOG_ENV} is required for the log source"))?;
+    protected_file(path, env)
+}
+
+/// Read the protected revision of a named file without consulting worktree contents.
+pub(super) fn protected_file(path: &str, env: &BTreeMap<String, String>) -> Result<String, String> {
     let path = std::path::absolute(path).map_err(|_| "cannot resolve decision log path")?;
     let file = match fs::canonicalize(&path) {
         Ok(file) => file,
@@ -103,6 +149,18 @@ pub(super) fn global_credentials(global: Option<&str>) -> Vec<(String, String)> 
         .collect()
 }
 
+/// Keep historical retirement markers while allowing an operator to describe a corrected base.
+fn spawn_waiver_retired(cell: &str) -> bool {
+    let opening = cell
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .to_ascii_lowercase();
+    if let Some(rest) = opening.strip_prefix("corrected") {
+        let mut words = rest.split_whitespace();
+        return words.next() == Some("by") && words.next().is_some_and(|id| id.starts_with("d-"));
+    }
+    super::self_retired(cell)
+}
+
 /// Require one physical row before checking retirement and the three exact decision fields.
 fn authorize(
     document: &str,
@@ -126,7 +184,7 @@ fn authorize(
         return Err("decision row is ambiguous".into());
     }
     let cell = row.split('|').nth(3).unwrap_or_default();
-    if log.authorization_retired().contains(&number) || super::self_retired(cell) {
+    if log.authorization_retired().contains(&number) || spawn_waiver_retired(cell) {
         return Err("decision row is withdrawn or superseded".into());
     }
     let mut original = None;

@@ -230,5 +230,9 @@ mod tests {
         assert_eq!(check(&duplicate), Err("decision_ambiguous"));
         let retired = format!("{row}\n~~~\n```\n| D-43 | demo | Withdraws D-42 |\n~~~\n");
         assert_eq!(check(&retired), Err("decision_withdrawn"));
+        for marker in ["Superseded:", "Replaced:", "Corrected:"] {
+            let retired = row.replace("Feeder-Live:", &format!("{marker} Feeder-Live:"));
+            assert_eq!(check(&retired), Err("decision_withdrawn"), "{retired}");
+        }
     }
 }

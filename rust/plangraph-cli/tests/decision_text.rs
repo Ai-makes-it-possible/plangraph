@@ -123,6 +123,15 @@ fn keeper_reply(root: &Path, response: Value, args: &[&str]) -> Output {
 }
 
 fn with_keeper_document<T>(response: Value, reads: usize, run: impl FnOnce(&str) -> T) -> T {
+    with_keeper_request("GET /v1/decision_document HTTP/1.1", response, reads, run)
+}
+
+fn with_keeper_request<T>(
+    request: &'static str,
+    response: Value,
+    reads: usize,
+    run: impl FnOnce(&str) -> T,
+) -> T {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -146,7 +155,7 @@ fn with_keeper_document<T>(response: Value, reads: usize, run: impl FnOnce(&str)
             let mut reader = BufReader::new(&mut stream);
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            assert_eq!(line.trim_end(), "GET /v1/decision_document HTTP/1.1");
+            assert_eq!(line.trim_end(), request);
             loop {
                 line.clear();
                 assert_ne!(reader.read_line(&mut line).unwrap(), 0);
@@ -324,3 +333,6 @@ fn exact_decision_lookup_preserves_a_multisegment_storage_row() {
     assert!(keeper.status.success(), "{keeper:?}");
     assert_eq!(keeper.stdout, row.as_bytes());
 }
+
+#[path = "decision_text/operator.rs"]
+mod operator;

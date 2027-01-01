@@ -106,7 +106,7 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
             (router, json!({"ops":ops}), 2)
         }
         Case::Oversight | Case::OversightRelease => (
-            fixture::oversight(&raw, &store, &router)?,
+            fixture::oversight(&raw, &store)?,
             json!({"batch_ref":"fixture", "ops":[{
                 "op":"priority", "key":"demo:K0002", "priority":5,
                 "reason":"Fixture priority", "finding":"fixture-1"

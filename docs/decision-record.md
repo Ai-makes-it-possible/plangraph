@@ -50,6 +50,11 @@ to numeric decision IDs. A withdrawal, duplicate or missing row, incomplete
 document, unreadable source or scope mismatch exits nonzero with a reason on
 stderr. The command writes no decision text to stdout.
 
+Before sending a verdict, including a first delivery from a saved payload,
+verify the operator order again for the actual Keeper endpoint. When the
+review command supplies only a Keeper URL, its configured router profile
+can supply the read credential for that same URL.
+
 ## Decision record
 
 ```
@@ -117,6 +122,11 @@ the router profile in `site.toml` when both `PG_URL` and `PG_TOKEN_FILE` are uns
 Process settings override `plangraph.env`. Set both values for an explicit login, and
 use a credential with full decision visibility for a landing authority check.
 
+A router can recover the bytes of the latest verified import with
+`plangraph decision export --verified-receipt`. This export stops at the
+receipt's sequence and checks its SHA-256. A malformed fenced example
+still blocks authority reads, normal export and source activation.
+
 ## Switch the decision source
 
 1. Install the release on every host. Authorize `MIGRATION 31` and apply it with
@@ -131,8 +141,14 @@ use a credential with full decision visibility for a landing authority check.
    The Keeper document supplies decision evidence and rule 3.37.
    Feeder grants, owner incidents, oversight's operator-order check, the spawn-base waiver and OmniRoute use the Keeper even when
    `PLANGRAPH_BASE_DECISIONS_FILE`, `PG_OVERSIGHT_DECISIONS_LOG` or `AUTOOS_DECISIONS_LOG`
-   is set. The review-seat override uses the operator-order index and the
-   local oversight mint uses the separate typed `decisions` table.
+   is set. Review-seat overrides cite an active, unique decision with
+   `operator` in its `By` column. Oversight grants also require the
+   whole `Waives: oversight-live` scope in the decision cell. The local
+   mint uses one loaded Keeper configuration for both phases. The log
+   source reads the protected version of its `decisions_file`. The Keeper
+   source reads through the connection used by the issuer. The file is
+   replaced before rotation as before. A definite phase-two refusal
+   restores a previous file at that path.
 5. Record a decision and publish a GO. Save the IDs and check that the log has no
    decision commits for 24 hours while the Keeper records at least one row.
 

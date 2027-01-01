@@ -482,10 +482,14 @@ impl History<'_> {
     /// Establish visibility at a legacy cursor that has no stored damaged-span state.
     fn previous_visibility(&self, cursor: &str) -> Result<Visibility> {
         let snapshot = decision_log(self.config, cursor, self.deadline)?;
+        let projected;
         let bytes = match &snapshot {
             Snapshot::Missing => return Ok(Visibility::default()),
             Snapshot::Bytes(bytes) => Some(bytes.as_slice()),
-            Snapshot::Oversized => None,
+            Snapshot::Oversized => {
+                projected = projected_log(self.config, cursor, self.deadline).ok();
+                projected.as_deref()
+            }
         };
         if let Some(log) = bytes.and_then(readable) {
             return Ok(Visibility {

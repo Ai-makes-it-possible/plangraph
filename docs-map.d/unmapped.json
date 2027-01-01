@@ -97,7 +97,6 @@
   "rust/pg-policy/src/test_sources.rs",
   "rust/pg-policy/tests/part_entry.rs",
   "rust/pg-policy/tests/plan_item_trailers.rs",
-  "rust/pg-policy/tests/seat_operator_order.rs",
   "rust/pg-policy/tests/test_sources.rs",
   "rust/pg-receipts/src/interleavings.rs",
   "rust/pg-receipts/src/ledger.rs",

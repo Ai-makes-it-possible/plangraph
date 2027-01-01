@@ -11,16 +11,7 @@ use std::{
 pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(), String> {
     let (repo, ids) = arguments(args)?;
     let home = home(env);
-    let document = match source(&home, env)? {
-        Source::Log => {
-            let repo = repo
-                .or_else(|| env.get(DATA_REPO_ENV).map(String::as_str))
-                .filter(|dir| !dir.is_empty())
-                .ok_or_else(|| format!("give --data-repo or set {DATA_REPO_ENV}"))?;
-            decision_snapshot(Path::new(repo))?.1
-        }
-        Source::Keeper => read_document(&home, env)?,
-    };
+    let document = read_source(env, &home, repo)?;
     let document = log_text(document.as_bytes())?;
     if document.trim().is_empty() {
         return Err("decision document is empty".into());
@@ -43,6 +34,24 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
         eprintln!("decision: D-{id} is withdrawn or superseded by D-{retiring}");
     }
     Ok(())
+}
+
+/// Resolve one authoritative document without consulting a local file or falling back.
+pub(super) fn read_source(
+    env: &BTreeMap<String, String>,
+    home: &Path,
+    repo: Option<&str>,
+) -> Result<String, String> {
+    match source(home, env)? {
+        Source::Log => {
+            let repo = repo
+                .or_else(|| env.get(DATA_REPO_ENV).map(String::as_str))
+                .filter(|dir| !dir.is_empty())
+                .ok_or_else(|| format!("give --data-repo or set {DATA_REPO_ENV}"))?;
+            decision_snapshot(Path::new(repo)).map(|(_, text)| text)
+        }
+        Source::Keeper => read_document(home, env),
+    }
 }
 
 /// Accept one optional data checkout and deduplicate IDs while keeping their spelling for errors.

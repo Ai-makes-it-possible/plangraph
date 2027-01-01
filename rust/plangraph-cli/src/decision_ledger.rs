@@ -9,6 +9,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+mod operator;
+#[cfg(unix)]
+pub(crate) use operator::oversight_row;
 mod spawn_base;
 mod text;
 pub(crate) mod transfer;
@@ -25,7 +28,8 @@ pub(crate) fn open_fence_positions(row: &str) -> [(usize, String); 3] {
 }
 
 pub(crate) const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
-const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial] | decision check-spawn-base D-ID BASE ORIGIN";
+const FROZEN_ID_DIGIT_LIMIT: usize = 4300;
+const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial | --verified-receipt] | decision check-spawn-base D-ID BASE ORIGIN";
 
 /// Ignore numeric padding while preserving the letter suffix and at least one digit.
 fn id_key(id: &str) -> &str {
@@ -46,6 +50,73 @@ pub(crate) fn row_cells(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((id, cells.next()?.trim()))
+}
+
+/// Find one canonical all-digit ID in both authority views of the same bytes.
+fn active_numbered_row<'a>(
+    log: &DecisionLog<'a>,
+    id: &str,
+    exact: bool,
+) -> Result<&'a str, String> {
+    fn digits(line: &str) -> Option<&str> {
+        let (digits, _) = line.strip_prefix("| D-")?.split_once(" |")?;
+        (!digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())).then_some(digits)
+    }
+
+    let requested = id.strip_prefix("D-").ok_or("invalid decision ID")?;
+    if requested.is_empty()
+        || requested.parse::<u64>().is_err()
+        || !requested.bytes().all(|digit| digit.is_ascii_digit())
+    {
+        return Err("invalid decision ID".into());
+    }
+    let key = id_key(requested);
+    let unique = |lines: &mut dyn Iterator<Item = &'a str>| {
+        let mut row = None;
+        for line in lines {
+            if let Some(number) = digits(line) {
+                if number.len() > FROZEN_ID_DIGIT_LIMIT {
+                    return Err("decision document has an unreadable historical ID");
+                }
+                if id_key(number) == key && row.replace(line).is_some() {
+                    return Err("decision row is ambiguous");
+                }
+            }
+        }
+        row.ok_or("decision row is missing")
+    };
+    let strict = unique(&mut log.lines())?;
+    let legacy = unique(&mut log.legacy_lines())?;
+    if !std::ptr::eq(strict, legacy) || exact && digits(strict) != Some(requested) {
+        return Err("decision row differs from its historical occurrence or spelling".into());
+    }
+    Ok(strict)
+}
+
+/// Bind a proof to exactly one occurrence, also counting the reserved quoted IDs.
+pub(crate) fn close_proof_row<'a>(
+    log: &DecisionLog<'a>,
+    id: &str,
+    exact: bool,
+) -> Result<&'a str, String> {
+    let row = active_numbered_row(log, id, exact)?;
+    let key = id_key(&id[2..]);
+    let mut occurrences = decision_segments(log.raw())
+        .map(|(line, _)| line)
+        .filter(|line| row_cells(line).is_some_and(|(number, _)| id_key(number) == key));
+    if !occurrences
+        .next()
+        .is_some_and(|line| std::ptr::eq(line, row))
+        || occurrences.next().is_some()
+    {
+        return Err("decision row is missing or duplicated".into());
+    }
+    if is_retired(&log.authorization_retired(), id)
+        || self_retired(row.split('|').nth(3).unwrap_or_default())
+    {
+        return Err("decision row is withdrawn or superseded".into());
+    }
+    Ok(row)
 }
 
 /// Remove an LF or CRLF delimiter from a physical record, retaining any other bytes.
@@ -102,6 +173,17 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
         Some((verb, rest)) if verb == "export" => transfer::export(env, rest),
         Some((verb, rest)) if verb == "text" => text::run(env, rest),
         Some((verb, rest)) if verb == "check-spawn-base" => spawn_base::run(env, rest),
+        Some((verb, rest)) if verb == "spawn-base-admission" => {
+            spawn_base::admission_report(env, rest)
+        }
+        Some((verb, rest)) if verb == "check-review-seat" => operator::review(env, rest),
+        Some((verb, rest)) if verb == "review-seat-order" => operator::review_bridge(env, rest),
+        Some((verb, rest)) if verb == "saved-seat-order" => operator::saved_seat(env, rest),
+        Some((verb, rest)) if verb == "ready-seat-order" => operator::ready_seat(env, rest),
+        Some((verb, rest)) if verb == "oversight-store-grant" => operator::store_grant(env, rest),
+        Some((verb, rest)) if verb == "mint-oversight-local" => operator::mint(rest),
+        Some((verb, rest)) if verb == "check-oversight-grant" => operator::oversight(env, rest),
+        Some((verb, rest)) if verb == "check-claimed-close" => operator::claimed_close(rest),
         _ => Err(USAGE.into()),
     };
     match result {

@@ -324,8 +324,11 @@ found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
 The batch fixtures use the explicit test DSN and claim each fresh PostgreSQL
-schema in its migration transaction. The commit-race tests require one full
-item read when another client commits during the early read and check the exact
+schema in its migration transaction. The oversight cases mint against an
+operator grant in an isolated protected Git repository. Local mint fixtures
+replace the synthetic config between preparation and rotation to verify both
+phases keep using the issuer's loaded authority. The commit-race tests
+require one full item read when another client commits during the early read and check the exact
 order of the item lookups that reconcile a commit before the lock. HTTP tests
 check that committed graph reads happen outside the request lock. The 400-change
 fixture requires one full item-table read. `BATCH_FIXTURE_PROFILE` sets the output

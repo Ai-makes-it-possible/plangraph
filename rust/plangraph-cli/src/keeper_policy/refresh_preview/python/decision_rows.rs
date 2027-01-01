@@ -238,6 +238,41 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             let full = role != "l1" || all_projects(py, &config, &conn, &projects)?;
             let mut result = json!({"source":source(py,&config)?, "import_id":position.import_id,
             "seq":position.seq, "withheld":0, "partial":!full});
+            let archive = handler.method("_one", &[&query, &py.text("verified_receipt")?])?;
+            if archive.truth()? {
+                if role != "router" || !full {
+                    return refused(
+                        py,
+                        "forbidden",
+                        "only the router can archive a verified decision receipt",
+                    );
+                }
+                let Some(import_id) = position.import_id else {
+                    return refused(py, "not_found", "there is no verified decision receipt");
+                };
+                let receipt = store::import_receipt(py, &conn, import_id)?;
+                let at = store::Head {
+                    import_id: Some(import_id),
+                    seq: receipt.highest_seq,
+                };
+                let bytes = document(py, &conn, &at)?;
+                if crate::decision_ledger::digest(bytes.as_bytes()) != receipt.blob_sha256
+                    || crate::decision_ledger::log_text(bytes.as_bytes()).is_err()
+                {
+                    return refused(
+                        py,
+                        "conflict",
+                        "archived bytes differ from the verified decision receipt",
+                    );
+                }
+                result["archived_document"] = json!(bytes);
+                result["blob_sha256"] = json!(receipt.blob_sha256);
+                result["seq"] = json!(at.seq);
+                return Ok(Some(py.arguments(&[
+                    &py.json(&result)?,
+                    &py.module("builtins")?.attr("False")?,
+                ])?));
+            }
             let router_ref = handler.method("_one", &[&query, &py.text("router_decision")?])?;
             if router_ref.truth()? {
                 let reference = py.decode(&router_ref)?;

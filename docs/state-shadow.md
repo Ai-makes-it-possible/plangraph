@@ -53,8 +53,10 @@ collector reads Git through the import commit before processing ledger
 appends. For rollback, drain collectors through the exported sequence and fetch
 the protected export commit. Set `seq` and `commit` in `[keeper.decision_rollback]`
 alongside the `decision_source = "log"` setting in `[keeper]`. A matching Keeper
-bookmark resumes strictly after that Git commit, skipping the export. The collector
-saves the new Git bookmark with the events from its scan. A missing, mismatched
+bookmark resumes strictly after that Git commit, skipping the export. For an
+oversized export, the collector uses its validated physical projection to
+identify rows already delivered. It saves the new Git bookmark with the events
+from its scan. A missing, mismatched
 or unverifiable mapping leaves the Keeper bookmark in place and reports a source failure.
 Run transitions are included
 when the run's role matches the collector or its item belongs to a project

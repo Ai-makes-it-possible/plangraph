@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap, sync::Mutex};
 
 const CONFIG: &str = "_native_decision_ledger_config";
+static PROOF: MethodDef = method(c"native_decision_close_proof", proof);
 static FETCH: MethodDef = method(c"native_decision_fetch_row", fetch);
 static PREMISE: MethodDef = method(c"native_decision_premise", premise);
 
@@ -25,6 +26,10 @@ pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
     adapter.set(CONFIG, config)?;
     let close = py.module("plangraph.keeper.store_decision_close")?;
     close.set("_fetch_row", &py.scoped_callable(&FETCH, config)?)?;
+    close.set(
+        "_proof",
+        &py.scoped_callable(&PROOF, &close.attr("_proof")?)?,
+    )?;
     let context = py
         .module("plangraph.keeper.store_context")?
         .attr("ContextMixin")?;
@@ -291,6 +296,32 @@ fn request_connection(py: &Python) -> Result<Option<Object<'_>>> {
     Ok(Some(handler.attr("server")?.attr("store")?.attr("conn")?))
 }
 
+/// Preserve the historical CLOSE token check while hashing the complete storage row.
+unsafe extern "C" fn proof(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let row = py.decode(&args.tuple_at(4)?)?;
+        let prefix = pg_worker_core::review_split::decision_segments(&row)
+            .next()
+            .map(|(prefix, _)| prefix)
+            .ok_or("empty decision proof row")?;
+        let call = py.arguments(&[
+            &args.tuple_at(0)?,
+            &args.tuple_at(1)?,
+            &args.tuple_at(2)?,
+            &args.tuple_at(3)?,
+            &py.text(prefix)?,
+        ])?;
+        if original
+            .forward_keywords(&call, std::ptr::null_mut())?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        py.text(&crate::decision_ledger::digest(row.as_bytes()))
+            .map(Some)
+    })
+}
+
 /// Read direct-close evidence by id and name the append sequence or the import as its proof.
 unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
     invoke(config, args, |py, config, args| {
@@ -300,33 +331,22 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
             let doc = cached_document(py, &config, &conn, &position)?;
             let text = py.decode(&doc)?;
             let log = crate::decision_ledger::DecisionLog::parse(&text)?;
-            let module = py.module("plangraph.keeper.evidence_decisions")?;
             let Some(id) = decision
                 .strip_prefix("D-")
                 .and_then(|n| n.parse::<i64>().ok())
             else {
                 return Ok(None);
             };
-            let views =
-                crate::keeper_policy::refresh_preview::decision_row::DecisionRowViews::parse(
-                    py, &module, &log,
-                )?;
-            let Ok(line) = views.unique(&format!("D-{id}")) else {
+            let Ok(line) = crate::decision_ledger::close_proof_row(&log, &decision, false) else {
                 return Ok(None);
             };
-            // The historical direct-close reader required one exact ID spelling in the source,
-            // including quoted occurrences. The two views also check normalized uniqueness.
-            let prefix = format!("| {decision} |");
-            let mut occurrences = pg_worker_core::review_split::decision_segments(&text)
-                .map(|(line, _)| line)
-                .filter(|line| line.starts_with(&prefix));
-            if occurrences.next() != Some(line)
-                || occurrences.next().is_some()
-                || crate::decision_ledger::is_retired(&log.authorization_retired(), &decision)
-                || crate::decision_ledger::self_retired(line.split('|').nth(3).unwrap_or_default())
-            {
+            let Some(full_row) = log.physical_starts().find_map(|(full, first)| {
+                first
+                    .filter(|first| std::ptr::eq(*first, line))
+                    .map(|_| crate::decision_ledger::physical_body(full))
+            }) else {
                 return Ok(None);
-            }
+            };
             let seq: Option<i64> = store::select(
                 py,
                 &conn,
@@ -346,7 +366,7 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
                     .base_id
                 ),
             };
-            Ok(Some((read_from, line.to_owned(), stamp(&position))))
+            Ok(Some((read_from, full_row.to_owned(), stamp(&position))))
         });
         match result {
             Ok(Some((from, line, head))) => {

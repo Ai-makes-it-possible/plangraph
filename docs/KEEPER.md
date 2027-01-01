@@ -108,9 +108,10 @@ means nothing, R5) and its token is minted only by the local admin CLI:
 
     pg admin mint-oversight-token NAME --go D-NNN [--reason TEXT] --token-out FILE
 
-Minting requires `PG_OVERSIGHT_LIVE=1` on the host **and** a `decisions` row
-`D-NNN` with `kind='operator'` carrying the whole `oversight-live` scope in
-`waives` (R2: no HTTP/MCP verb; default deployment has no live token). There is
+Minting requires `PG_OVERSIGHT_LIVE=1` on the host **and** an active, unique
+`D-NNN` in the configured decision source with `operator` in its `By` column
+and the whole `Waives: oversight-live` scope in its decision cell (R2: no
+HTTP/MCP verb, and the default deployment has no live token). There is
 no extension: the token expires after 3600 s; minting again revokes every live
 token of the principal and starts generation N+1. The plaintext is returned once,
 written 0600 to `--token-out`, and never stored, logged or printed.

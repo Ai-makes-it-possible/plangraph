@@ -131,9 +131,10 @@ At most 16 live tokens per item. A use after revocation is `401` or `403`.
 An `oversight` principal is a scoped, short-lived identity (token prefix
 `pgo1_`) that is **never** an HTTP mutation door of its own: it is minted only
 by `pg admin mint-oversight-token NAME --go D-NNN [--reason TEXT] --token-out
-FILE` on the keeper host. Minting requires `PG_OVERSIGHT_LIVE=1` and a
-`decisions` row `D-NNN` with `kind='operator'` whose `waives` list carries
-`oversight-live`; either half missing is `403` and no token is written. The
+FILE` on the keeper host. Minting requires `PG_OVERSIGHT_LIVE=1` and an active,
+unique `D-NNN` in the configured source with `operator` in its `By` column
+and the whole `Waives: oversight-live` scope in its decision cell. A refusal
+in the preparation phase returns `403` before the file write. The
 plaintext appears once (written 0600 to `--token-out`, never printed, logged or
 stored), expires after 3600 s with no extension, and minting again rotates the
 generation and revokes every live token of the principal. `pg admin revoke NAME`
