@@ -1,1 +1,1 @@
-deploy/systemd/plangraph-keeper.service -> docs/keeper-operations.md
+deploy/systemd/plangraph-keeper.service -> docs/keeper-backup.md

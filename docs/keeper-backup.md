@@ -102,3 +102,16 @@ Test: `cargo test -p pg-keeper-backup`. Rules run against a fake `Pg`; `tests/cl
 
 The systemd unit verification fixture uses the shared atomic writer for its
 stand-in backup executable.
+
+## A stopped Keeper
+
+`plangraph-keeper.service` has `Restart=always`, so the Keeper starts again after
+any exit that nobody ordered; `systemctl --user stop` still stops it. On SIGTERM
+or SIGINT it writes one line to the journal before it shuts down:
+`keeper: SIGTERM from pid N uid N: PROGRAM`, with the sender's program name and never
+its arguments. Read it with
+`journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
+for the Keeper to answer before `keeper-whoami` fails a rollout.
+
+While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
+source `keeper-items` ([land queue](land-queue.md)).

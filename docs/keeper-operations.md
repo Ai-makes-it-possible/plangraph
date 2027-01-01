@@ -988,15 +988,4 @@ The exit status is 1 when a source or a whole renewal call failed.
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
 runs on. The separate [renewed-claim watchdog](keeper/crit-path-stall.md#renewed-claims) follows bounded scan pages and reports idle epochs in shadow mode by default. No heartbeat instance is enabled by host sync.
 
-## A stopped Keeper
-
-`plangraph-keeper.service` has `Restart=always`, so the Keeper starts again after
-any exit that nobody ordered; `systemctl --user stop` still stops it. On SIGTERM
-or SIGINT it writes one line to the journal before it shuts down:
-`keeper: SIGTERM from pid N uid N: PROGRAM`, with the sender's program name and never
-its arguments. Read it with
-`journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
-for the Keeper to answer before `keeper-whoami` fails a rollout.
-
-While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
-source `keeper-items` ([land queue](land-queue.md)).
+A stopped Keeper and its journal line are described in [Keeper backup](keeper-backup.md#a-stopped-keeper).
