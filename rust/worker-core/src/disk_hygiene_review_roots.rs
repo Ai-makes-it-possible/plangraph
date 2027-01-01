@@ -79,16 +79,38 @@ pub(super) fn review_roots(
     found.into_iter().collect()
 }
 
-/// Review clone parents that are not also hand-writer roots.
-pub(in crate::disk_hygiene) fn extra_review_roots(
+/// The hand-writer roots followed by the review clone parents that are not among them.
+pub(in crate::disk_hygiene) fn with_review_roots(
     roots: &[PathBuf],
     writers: &[PathBuf],
-    policy: &Policy,
-    report: &mut HygieneReport,
-    permit: &mut impl FnMut() -> bool,
+    (policy, report, permit): (&Policy, &mut HygieneReport, &mut impl FnMut() -> bool),
 ) -> Vec<PathBuf> {
-    review_roots(roots, policy, report, permit)
-        .into_iter()
-        .filter(|root| !writers.contains(root))
-        .collect()
+    let mut all = writers.to_vec();
+    let reviews = review_roots(roots, policy, report, permit);
+    all.extend(reviews.into_iter().filter(|root| !writers.contains(root)));
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn review_dirs_join_the_hand_writer_roots_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let review = dir.path().join("review");
+        let other = dir.path().join("other");
+        fs::create_dir(&review).unwrap();
+        fs::create_dir(&other).unwrap();
+        let policy = Policy::from_entries(vec![]).unwrap();
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        let mut permit = || true;
+        let roots = [review.clone(), other.clone()];
+        let writers = [other.clone()];
+        let all = with_review_roots(&roots, &writers, (&policy, &mut report, &mut permit));
+        assert_eq!(all, vec![other, review]);
+        let again = with_review_roots(&roots, &all, (&policy, &mut report, &mut permit));
+        assert_eq!(again, all);
+    }
 }

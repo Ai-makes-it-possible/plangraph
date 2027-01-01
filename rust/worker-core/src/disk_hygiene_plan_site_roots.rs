@@ -4,7 +4,7 @@ use super::{Candidate, HygieneReport};
 mod review;
 use crate::disk_hygiene::HYGIENE_IDLE;
 use crate::{automatic_reap, cleanup_policy::Policy, idle_targets::discovery_probe};
-pub(super) use review::extra_review_roots;
+pub(super) use review::with_review_roots;
 use std::{
     collections::BTreeSet,
     fs, io,
