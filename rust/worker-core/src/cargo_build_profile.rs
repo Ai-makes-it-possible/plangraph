@@ -41,6 +41,8 @@ struct Admission {
     writer_floor: bool,
     /// A question, which takes no round-robin turn.
     preview: bool,
+    /// No drive is passed over for being held: the question is where a target is.
+    unheld: bool,
 }
 
 /// Check whether Cargo build mounts are configured, without probing the filesystems.
@@ -53,14 +55,14 @@ pub fn has_configured_mounts(lookup: &dyn Fn(&str) -> Option<OsString>) -> io::R
 /// Admit a build or revalidate headroom on a saved run's mount.
 pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
     let placement = resolve_local(pin, false)?;
-    crate::disk_pressure::admit_placement(&placement)?;
+    crate::disk_pressure::admit_placement(&placement, None)?;
     Ok(placement)
 }
 
 /// Admit the Cargo build that prepares a writer's publication policy.
 #[cfg(target_os = "linux")]
-pub(crate) fn resolve_writer() -> io::Result<Placement> {
-    resolve_writer_with(&|key| env::var_os(key), || {
+pub(crate) fn resolve_writer(checkout: &Path) -> io::Result<Placement> {
+    resolve_writer_with(&|key| env::var_os(key), Some(checkout), || {
         Ok(crate::cargo_cache::shared_cache_roots()?.remove(0))
     })
 }
@@ -69,6 +71,7 @@ pub(crate) fn resolve_writer() -> io::Result<Placement> {
 #[cfg(target_os = "linux")]
 fn resolve_writer_with(
     lookup: &dyn Fn(&str) -> Option<OsString>,
+    checkout: Option<&Path>,
     legacy: impl FnOnce() -> io::Result<PathBuf>,
 ) -> io::Result<Placement> {
     let placement = BuildConfig::local_with(lookup)?.resolve_with_cache(
@@ -81,14 +84,14 @@ fn resolve_writer_with(
         &BuildMountProbe,
         legacy,
     )?;
-    crate::disk_pressure::admit_placement_with(lookup, &placement)?;
+    crate::disk_pressure::admit_placement_with(lookup, &placement, checkout)?;
     Ok(placement)
 }
 
 /// Read the build placement without advancing the round-robin cursor.
 pub fn preview() -> io::Result<Placement> {
     let placement = resolve_local(None, true)?;
-    crate::disk_pressure::admit_placement(&placement)?;
+    crate::disk_pressure::admit_placement(&placement, None)?;
     Ok(placement)
 }
 
@@ -115,10 +118,10 @@ fn resolve_unheld_with(
     percent: Option<&OsStr>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
-    // Without the pressure record no drive is passed over for being held.
     config.state = None;
     let admission = Admission {
         preview: true,
+        unheld: true,
         ..Admission::default()
     };
     config.resolve_with(None, admission, percent, probe)
@@ -149,7 +152,7 @@ pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::
         env::var_os(FREE_PERCENT).as_deref(),
         &BuildMountProbe,
     )?;
-    crate::disk_pressure::admit_placement(&placement)?;
+    crate::disk_pressure::admit_placement(&placement, None)?;
     Ok(placement)
 }
 
@@ -389,6 +392,7 @@ impl BuildConfig {
         let choice = Choice {
             new_writer: admission.writer_floor,
             preview: admission.preview,
+            unheld: admission.unheld,
             state: self.state.clone(),
         };
         let rules = BuildRules {

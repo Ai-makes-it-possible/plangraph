@@ -94,8 +94,13 @@ pub trait MountProbe {
 
 /// Check the build hold before using an inherited pin or sampling placement headroom.
 pub fn resolve_child() -> io::Result<Placement> {
+    resolve_child_in(None)
+}
+
+/// [`resolve_child`] for a build that runs in `checkout`: a hold on its drive refuses it too.
+pub fn resolve_child_in(checkout: Option<&Path>) -> io::Result<Placement> {
     let placement = resolve_child_with(|| profile::resolve_local(None, false))?;
-    crate::disk_pressure::admit_placement(&placement)?;
+    crate::disk_pressure::admit_placement(&placement, checkout)?;
     Ok(placement)
 }
 
@@ -331,7 +336,11 @@ fn resolve_with_policy(
     let mut samples = Vec::new();
     let mut skipped = Vec::new();
     let mut identities = HashMap::new();
-    let held = crate::disk_pressure::held_in(choice.state.as_deref());
+    let held = if choice.unheld {
+        Default::default()
+    } else {
+        crate::disk_pressure::held_in(choice.state.as_deref())
+    };
     let (mount, space) =
         disks::select_with_policy(&paths, share, policy.as_ref(), "build", |mount| {
             let result = verify(mount, &points, probe, true)

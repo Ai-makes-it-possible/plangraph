@@ -104,6 +104,20 @@ fn a_large_build_mount_keeps_a_saved_writer_with_the_writer_floor() {
     );
 }
 
+/// The startup probe resolves a round-robin host and takes no turn of the cursor.
+#[test]
+fn the_startup_probe_resolves_a_round_robin_host_without_taking_a_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    let (mut config, drives) = fixture(&home, home.to_str().unwrap(), "round-robin");
+    let state = temp.path().join("state");
+    config.state = Some(state.clone());
+    let placement = resolve_unheld_with(config, None, &drives).unwrap();
+    assert!(placement.mount.is_some(), "{placement:?}");
+    assert!(!state.join("drive-selection").exists());
+}
+
 /// The startup writability probe finds a target while every build drive is held; a build does not.
 #[test]
 fn the_startup_probe_resolves_a_target_while_every_build_drive_is_held() {

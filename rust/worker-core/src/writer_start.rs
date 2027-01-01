@@ -305,6 +305,7 @@ fn select_work_drive_on(
     let choice = Choice {
         new_writer: true,
         preview: intent == Intent::Ask,
+        unheld: false,
         state: crate::cleanup_policy::site_state_from(lookup).ok(),
     };
     let held = crate::disk_pressure::held_in(choice.state.as_deref());

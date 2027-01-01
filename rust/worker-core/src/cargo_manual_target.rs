@@ -35,7 +35,7 @@ pub(crate) fn hand_writer_target(
     if !cargo_cache::under_roots(&cwd, &roots) {
         return Ok(None);
     }
-    let build = resolve_writer_with(&lookup, || {
+    let build = resolve_writer_with(&lookup, Some(&cwd), || {
         let target = cargo_cache::shared_target_from(
             lookup("PLANGRAPH_CARGO_TARGET_DIR").as_deref(),
             home,

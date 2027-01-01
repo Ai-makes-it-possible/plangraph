@@ -172,7 +172,7 @@ impl Fleet for Machines {
 pub(super) fn check_capacity(checkout: &Path) -> Result<(), String> {
     use pg_worker_core::{cargo_build_target, disk_hygiene::Thresholds, disk_runtime};
 
-    let target = cargo_build_target::resolve_child().map_err(|error| error.to_string())?;
+    let target = cargo_build_target::resolve_child_in(Some(checkout)).map_err(|error| error.to_string())?;
     let disk = |path: &Path| {
         let root = path
             .ancestors()

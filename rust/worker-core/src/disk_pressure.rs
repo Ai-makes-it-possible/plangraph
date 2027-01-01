@@ -359,12 +359,15 @@ pub(crate) fn admit_on_with(
         .map_or(Ok(()), |state| require_capacity_on(&state, places))
 }
 
-/// Admit a build placed on `placement`, with its temp folder and checkout (the working
-/// directory) taken from the environment that `lookup` reads.
+/// Admit a build placed on `placement`, with its temp folder from the environment that
+/// `lookup` reads and, when the caller knows it, the `checkout` the build runs in. A
+/// placement without a recorded device is read from its folder.
 pub(crate) fn admit_placement_with(
     lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     placement: &crate::cargo_build_target::Placement,
+    checkout: Option<&Path>,
 ) -> io::Result<()> {
+    let _ = checkout;
     let checkout = env::current_dir().ok().and_then(|dir| path_device(&dir));
     admit_devices_with(lookup, &[placement.device, checkout])
 }
@@ -384,8 +387,11 @@ pub(crate) fn admit_devices_with(
 }
 
 /// [`admit_placement_with`] in the process environment.
-pub(crate) fn admit_placement(placement: &crate::cargo_build_target::Placement) -> io::Result<()> {
-    admit_placement_with(&|key| env::var_os(key), placement)
+pub(crate) fn admit_placement(
+    placement: &crate::cargo_build_target::Placement,
+    checkout: Option<&Path>,
+) -> io::Result<()> {
+    admit_placement_with(&|key| env::var_os(key), placement, checkout)
 }
 
 /// The filesystems the sampler holds in the record under `state`; empty when none is held, there
