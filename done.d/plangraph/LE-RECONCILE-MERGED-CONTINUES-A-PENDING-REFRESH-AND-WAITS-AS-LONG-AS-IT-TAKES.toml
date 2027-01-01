@@ -1,0 +1,9 @@
+item = "plangraph:LE-RECONCILE-MERGED-CONTINUES-A-PENDING-REFRESH-AND-WAITS-AS-LONG-AS-IT-TAKES"
+[[point]]
+text = "By test: a refresh of 110 s lets the pass finish; a wait derived from recent durations stays below the unit timeout; three skips behind a normal long refresh do not fail the unit; a refresh that makes no progress does fail it."
+state = "proved"
+proof = "rust/plangraph-cli/src/merge_close/wait.rs::a_refresh_of_110_seconds_finishes_inside_the_wait; rust/plangraph-cli/src/merge_close/wait.rs::the_wait_stays_inside_the_unit_time; rust/plangraph-cli/src/merge_close/wait.rs::only_a_refresh_that_outlasts_the_longest_wait_counts"
+[[point]]
+text = "Live: the next hourly pg-reconcile-merged run on the controller ends with status 0 and merged items close."
+state = "live"
+proof = "on the controller after the next hourly run: systemctl --user show pg-reconcile-merged.service -p Result,ExecMainStatus prints Result=success and ExecMainStatus=0"

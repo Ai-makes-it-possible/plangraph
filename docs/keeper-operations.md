@@ -645,7 +645,8 @@ scoped reason `merge close pass already running` or HTTP 409
 A refused request is retried once after 30 seconds (`PG_MERGE_CLOSE_BUSY_WAIT_SECS`) if the 400 s
 budget has room. A skipped pass exits 0 with a `skip:` line and counts in
 `skipped-passes` in the unit's state directory. The third skip in a row exits 1;
-a completed pass starts the count over. Both commands measure that room from the
+a completed pass starts the count over. `pg-reconcile-merged` waits 95 to 240 s by its recent
+passes (`refresh-seconds`) and counts only a pending pass that waited 240 s. Both commands measure that room from the
 start of their own pass. A timed-out proposal request of
 `reconcile-merged` is skipped the same way, because it applies nothing. A timed-out scoped close
 fails at once: its apply may have committed, and the next tick reconciles from

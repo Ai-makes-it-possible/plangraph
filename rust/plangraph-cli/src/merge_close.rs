@@ -20,6 +20,7 @@ mod preflight;
 mod proposals;
 mod refresh;
 pub mod undeployed;
+mod wait;
 
 use refresh::refresh_index;
 
@@ -711,19 +712,36 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
     };
     let keeper = bounded(MAX_TIME_SECS);
     let control = bounded(10);
+    let counter = busy::counter(env);
+    let history = wait::history_file(counter.as_deref());
+    let fixed = env.get(WAIT_SWITCH).is_some_and(|v| !v.trim().is_empty());
+    let begun = Instant::now();
+    let mut waited = REFRESH_TIMEOUT;
     let result = require_seats(env).and_then(|seats| {
-        let wait = refresh_wait(env, REFRESH_TIMEOUT)?;
+        waited = refresh_wait(env, wait::derived(&wait::read(history.as_deref())))?;
         busy::retry(env, left, || {
-            reconcile_with(&keeper, &control, seats, state.as_ref(), wait.min(left()))
+            reconcile_with(&keeper, &control, seats, state.as_ref(), waited.min(left()))
         })
     });
-    let counter = busy::counter(env);
     match result {
         Ok(line) => {
             println!("{line}");
+            let pending = line.starts_with("refresh_pending");
+            // A pending pass teaches the next wait; a finished one records how long it took.
+            wait::record(
+                history.as_deref(),
+                begun.elapsed().as_secs() + if pending { 30 } else { 0 },
+            );
             match counter.as_deref() {
-                Some(counter) if line.starts_with("refresh_pending") => {
+                Some(counter) if pending && wait::stalled(fixed, waited) => {
                     busy::skip("reconcile-merged", Some(counter), REFRESH_STILL_RUNNING)
+                }
+                Some(_) if pending => {
+                    eprintln!(
+                        "skip: refresh longer than the wait of {}s, waiting longer next time",
+                        waited.as_secs()
+                    );
+                    0
                 }
                 counter => {
                     busy::ran(counter);
