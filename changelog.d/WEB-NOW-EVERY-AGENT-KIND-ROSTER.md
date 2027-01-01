@@ -1,0 +1,1 @@
+- The launcher check compares both coordinator rows against the published roster when a turn ends and the other coordinator starts work.

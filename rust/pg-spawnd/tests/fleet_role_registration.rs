@@ -173,19 +173,33 @@ fn launcher_roles_reach_masked_publication_across_a_turn_boundary() {
     assert_eq!(second.response(), "ready");
     first.step("turn");
     second.step("event_wait");
-    inventory(root, &["--local", "--write", "--json"]);
-    let turn = inventory(root, &["--publish"]);
-    assert_eq!(turn["hosts"][0]["agents"].as_array().unwrap().len(), 3);
+    let compare_roster = || {
+        let live = inventory(root, &["--local", "--write", "--json"]);
+        let published = inventory(root, &["--publish"]);
+        for view in [&live, &published] {
+            assert_eq!(view["hosts"][0]["agents"].as_array().unwrap().len(), 3);
+            assert!(!view.to_string().contains("MaskedCoordinator"));
+        }
+        for provider in ["codex", "claude"] {
+            let source = coordinator(&live, provider);
+            let visible = coordinator(&published, provider);
+            for field in ["id", "state", "wait"] {
+                assert_eq!(source[field], visible[field], "{provider} {field}");
+            }
+        }
+        published
+    };
+    let turn = compare_roster();
     assert_eq!(coordinator(&turn, "codex")["state"], "running");
     assert_eq!(coordinator(&turn, "claude")["state"], "waiting");
-    assert!(!turn.to_string().contains("MaskedCoordinator"));
     first.step("event_wait");
-    let live = inventory(root, &["--local", "--write", "--json"]);
-    let waiting = inventory(root, &["--publish"]);
+    second.step("turn");
+    let waiting = compare_roster();
+    let other = coordinator(&waiting, "claude");
+    assert_eq!(other["id"], coordinator(&turn, "claude")["id"]);
+    assert_eq!(other["state"], "running");
+    assert!(other["wait"].is_null());
     let row = coordinator(&waiting, "codex");
-    for field in ["id", "state", "wait"] {
-        assert_eq!(row[field], coordinator(&live, "codex")[field]);
-    }
     assert_eq!(row["id"], coordinator(&turn, "codex")["id"]);
     assert_eq!(row["state"], "waiting");
     assert_eq!(row["wait"], "next_event");

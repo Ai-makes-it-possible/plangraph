@@ -188,6 +188,8 @@ A row holds program, model, item key, start, the last name of the folder, and a 
 
 ## Tests
 
+`fleet_role_registration.rs` compares the local inventory with the published roster before and after the two launchers exchange running and event-wait states. Each provider keeps its identity. The masked label stays out of both views.
+
 `agent_view_processes_tests.rs` on a made process tree through `agent_view_inventory.rs::local`: one row per agent for claude, codex, opencode, gemini with and without a record; helpers and servers give no row; a secret in an argument is not published. `ui/tests/now.spec.ts`: the hand-started row and the count of places taken by hand. All fail on the base.
 
 `agent_view_job_tests.rs` covers matching from the roster and the job record, a reused PID, two workers of a shared session, a finished job with a live worker, and collection with an absent roster or a failed or partial scan. The process tests simulate PID reuse during the command-line and environment reads. The job ordering tests reverse the input order and check row ownership and relationships.
