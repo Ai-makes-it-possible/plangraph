@@ -94,6 +94,7 @@ then the user installation and checkout release directories; the name a read-onl
 remote query paths stay in use when the helper or registry is unavailable,
 the reply is rejected, or the command exceeds 30 seconds. An unavailable or
 rejected placement projection disables registry-derived overflow placement.
+The spawner calls `genconfig only-host NAME` (host map on stdin) to keep only the computer a card names as `placement_host`.
 When `hosts.json` is absent, the collector keeps the configured routes without
 starting the wrapper.
 Overflow uses the transferred checkout ref when one exists. For a registered
