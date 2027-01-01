@@ -102,39 +102,35 @@ pub(in crate::feeder) fn facts(
                 p.quota_max_age_seconds,
             )
         });
-    let writer_quota_rows = p
-        .writer_models
-        .iter()
-        .any(|budget| budget.model != writer_order::native_model())
-        .then(|| {
-            // A native Codex reading can be local even when another pool is
-            // published by the center. Compare the windows from both sources.
-            let center_rows = if quota::native_reads_local(local_rows.as_ref(), supplied_quota) {
-                match quota::rows_for_host(
-                    None,
-                    None,
-                    &center,
-                    now,
-                    p.quota_facts_max_age_seconds,
-                    p.quota_max_age_seconds,
-                ) {
-                    Ok(rows) | Err(quota::StaleQuota(_, rows)) => rows,
-                }
-            } else {
-                quota_rows.cloned()
-            };
-            Value::Array(
-                [center_rows, local_rows]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|rows| match rows {
-                        Value::Array(rows) => Some(rows),
-                        _ => None,
-                    })
-                    .flatten()
-                    .collect(),
-            )
-        });
+    let writer_quota_rows = (!p.writer_models.is_empty()).then(|| {
+        // A native Codex reading can be local even when another pool is
+        // published by the center. Compare the windows from both sources.
+        let center_rows = if quota::native_reads_local(local_rows.as_ref(), supplied_quota) {
+            match quota::rows_for_host(
+                None,
+                None,
+                &center,
+                now,
+                p.quota_facts_max_age_seconds,
+                p.quota_max_age_seconds,
+            ) {
+                Ok(rows) | Err(quota::StaleQuota(_, rows)) => rows,
+            }
+        } else {
+            quota_rows.cloned()
+        };
+        Value::Array(
+            [center_rows, local_rows]
+                .into_iter()
+                .flatten()
+                .filter_map(|rows| match rows {
+                    Value::Array(rows) => Some(rows),
+                    _ => None,
+                })
+                .flatten()
+                .collect(),
+        )
+    });
     let outcome = finish_facts(f, runs, p, now, off, host_override(env).or(local), rows)?;
     Ok(TickFacts {
         outcome,
