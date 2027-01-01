@@ -1,6 +1,7 @@
 //! The exact named pass, rehearsal, and legacy event history on a held Keeper.
 use super::migration::{migration_tools, prepend_tools, role_dsn, write_dsn};
 use super::{fs, json, Command, Keeper, Path, PermissionsExt, Value};
+use pg_worker_core::run::chain_record::{self, Common, Install, Receipt};
 
 fn git(repo: &Path, args: &[&str]) -> String {
     crate::git(repo, args)
@@ -247,4 +248,108 @@ fn verified_merge_closes_without_live_deploy_proof() {
         .unwrap()
         .get(0);
     assert_eq!(written, 1);
+}
+
+/// Set up a controller whose one run installed the item's landing, then run the scheduled pass.
+/// With `refuse_proof` the database refuses the proof row, as a read-only connection would.
+fn scheduled_pass(keeper: &mut Keeper, refuse_proof: bool) -> Value {
+    fixture_repos(keeper);
+    keeper.db.batch_execute(super::INSTALL).unwrap();
+    let root = keeper.root.path().to_owned();
+    let state = root.join("state");
+    let repo = root.join("release-repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-qb", "main"]);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/fixture/plangraph.git",
+        ],
+    );
+    fs::write(
+        root.join("hosts.json"),
+        json!({"version":1,"self":"watch-host","hosts":[{
+            "id":"watch-host","aliases":[],"transport":"local","os":"linux","orchestration_only":true,
+            "env":{"PG_HOST_ROLES":"keeper"}, "state_dir":state,
+            "caps":{"max_runs":4,"max_writers":1,"max_seats":1,"max_sessions":4,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{}}, "session_mb":1,"roles":["orchestrate"],
+            "repos":{"plangraph":{"root":repo,"worktrees_root":root.join("lanes"),"remote":"origin",
+                "import_roots":[],"cache_env":{}}}
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let common: Common = serde_json::from_value(json!({
+        "schema":1,"batch_id":"fixture","writer_run_id":"run-fixture1",
+        "repository":"fixture/plangraph",
+        "items":[{"key":"demo:MERGED","revision":"rev1"}],
+        "time":chrono::Utc::now(),"attempt":1,"state":"no_install","reason":"the landing installs nothing"
+    }))
+    .unwrap();
+    let detail = Install::default();
+    chain_record::write(&state, &Receipt { common, detail }).unwrap();
+    keeper.start();
+    keeper.define(json!([
+        {"project":"demo","id":"MERGED","title":"Merged","review_tier":"none","evidence_kinds":["decision","commit"],"done_criteria":"Live: the fixture service runs"},
+        {"project":"demo","id":"GOAL","title":"Finish the close exercise","kind":"goal","depends_on":["MERGED"]}
+    ]));
+    keeper.stop();
+    keeper.start();
+    fs::remove_file(root.join(".config/plangraph/merge-close.off")).unwrap();
+    if refuse_proof {
+        keeper
+            .db
+            .batch_execute(
+                "ALTER TABLE keeper_deployment_audit
+                 ADD CONSTRAINT refuse_proof CHECK (kind <> 'install_proof') NOT VALID",
+            )
+            .unwrap();
+    }
+    keeper.post(
+        "/v1/close_merged_auto",
+        json!({"refresh":{"apply":true,"scheduled":true,"require_seats":false}}),
+    )
+}
+
+/// The install proof rows and the deployment rows the close of the fixture item left.
+fn proofs(keeper: &mut Keeper) -> (i64, i64) {
+    let mut count = |sql: &str| -> i64 { keeper.db.query_one(sql, &[]).unwrap().get(0) };
+    (
+        count("SELECT count(*) FROM keeper_deployment_audit WHERE key='demo:MERGED' AND kind='install_proof'"),
+        count("SELECT count(*) FROM keeper_deployment WHERE key='demo:MERGED'"),
+    )
+}
+
+/// On PostgreSQL the scheduled close and its install proof commit together: the close is found
+/// with its proof row, and a proof row the database refuses leaves neither.
+#[test]
+fn scheduled_close_and_its_install_proof_commit_together() {
+    let Some(mut keeper) = Keeper::new() else {
+        return;
+    };
+    let report = scheduled_pass(&mut keeper, false);
+    assert_eq!(state(&keeper, "demo:MERGED"), "done", "{report}");
+    assert_eq!(proofs(&mut keeper), (1, 1), "{report}");
+    let row = keeper
+        .db
+        .query_one(
+            "SELECT detail->>'run', detail->>'state' FROM keeper_deployment_audit
+             WHERE key='demo:MERGED' AND kind='install_proof'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        (row.get::<_, String>(0), row.get::<_, String>(1)),
+        ("run-fixture1".to_owned(), "no_install".to_owned())
+    );
+
+    let Some(mut refused) = Keeper::new() else {
+        return;
+    };
+    let report = scheduled_pass(&mut refused, true);
+    assert_eq!(state(&refused, "demo:MERGED"), "open", "{report}");
+    assert_eq!(proofs(&mut refused), (0, 0), "{report}");
 }

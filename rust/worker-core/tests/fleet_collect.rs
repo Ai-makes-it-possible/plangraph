@@ -133,6 +133,57 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
     }
 }
 
+/// A peer that names itself by an alias the registry lists is that peer, not another computer.
+#[test]
+fn a_peer_reading_under_a_registered_alias_is_collected() {
+    let state = tempfile::tempdir().unwrap();
+    let mut peer = writer_host(state.path(), "heather", "ssh");
+    peer["aliases"] = json!(["heath"]);
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"fern",
+        "hosts":[writer_host(state.path(), "fern", "local"),peer]})
+        .to_string(),
+    )
+    .unwrap();
+    fleet_collect::publish(
+        state.path(),
+        &registry,
+        || 1000,
+        |host| {
+            Ok(observed(
+                if host.id == "heather" {
+                    "heath"
+                } else {
+                    &host.id
+                },
+                1000,
+            ))
+        },
+        |_| Err("fixture has no readiness".into()),
+    )
+    .unwrap();
+    let rows = fleet_series::read(&state.path().join("fleet/heather.ndjson")).unwrap();
+    assert!(rows[0].reachable, "{rows:?}");
+    let other = |name: &str| {
+        fleet_collect::publish(
+            state.path(),
+            &registry,
+            || 1000,
+            |host| {
+                Ok(observed(
+                    if host.id == "heather" { name } else { &host.id },
+                    1000,
+                ))
+            },
+            |_| Err("fixture has no readiness".into()),
+        )
+        .unwrap();
+        fleet_series::read(&state.path().join("fleet/heather.ndjson")).unwrap()
+    };
+    // Another computer's name is still refused.
+    assert!(!other("fern").last().unwrap().reachable);
+}
+
 /// A corrupt history gets reported after the other histories and placement file are published.
 #[test]
 fn broken_history_does_not_interrupt_the_round() {
