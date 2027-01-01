@@ -1,0 +1,16 @@
+item = "plangraph:CI-UPLOAD-CHECK-WAITS-IN-ORDER-FOR-THE-BUILD-FOLDER"
+
+[[point]]
+text = "A check step that finds the Cargo target busy waits in order (first come, first served) up to 30 minutes, prints one line naming the holder and for how long it holds, and never fails for the wait alone; a spent bound names the holder."
+state = "proved"
+proof = "rust/plangraph-cli/tests/preflight_cargo_admission.rs::a_busy_target_is_waited_for_past_five_seconds_and_the_step_then_runs"
+
+[[point]]
+text = "Rust tests: a step waits past 5 s and then runs; waiters are served in arrival order; the wait line names holder and age."
+state = "proved"
+proof = "rust/worker-core/src/cargo_lease_wait.rs::tests::waiters_get_the_lease_in_the_order_they_came"
+
+[[point]]
+text = "Live: a day of uploads on tower-1 without 'target busy'."
+state = "live"
+proof = "the upload logs of one day on tower-1 hold no 'target busy' line"

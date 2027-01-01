@@ -224,11 +224,9 @@ impl Admission {
         target: &Path,
         pin: &cargo_build_target::Placement,
     ) -> Result<ExclusiveLease, Outcome> {
-        let limit = match self.step {
-            Step::TrainCliBuild => Duration::from_secs(600),
-            _ => Duration::from_secs(5),
-        };
-        let end = Instant::now() + limit;
+        // Every step waits its turn for the bound the fleet states for a Cargo lease.
+        let end = Instant::now() + pg_worker_core::cargo_lease_wait::bound();
+        let line = pg_worker_core::cargo_lease_order::Ticket::take(target);
         let mut waiting = false;
         loop {
             if let Some(reason) = self.stop_reason() {
@@ -243,21 +241,30 @@ impl Admission {
             if waiting && Instant::now() >= end {
                 return Err(failure(
                     "lease_timeout",
-                    "cargo lease unavailable: target busy",
+                    format!(
+                        "cargo lease unavailable: target busy, {}",
+                        pg_worker_core::disk_runtime::lease_holder_line(target)
+                    ),
                 ));
             }
-            match cargo_cache::try_preflight_lease(target, pin) {
-                Ok(Some(lease)) => return Ok(lease),
-                Ok(None) => (),
-                Err(error) => {
-                    return Err(failure(
-                        "admission_failed",
-                        format!("cargo lease unavailable: {error}"),
-                    ));
+            if line.as_ref().is_none_or(|line| line.first()) {
+                match cargo_cache::try_preflight_lease(target, pin) {
+                    Ok(Some(lease)) => return Ok(lease),
+                    Ok(None) => (),
+                    Err(error) => {
+                        return Err(failure(
+                            "admission_failed",
+                            format!("cargo lease unavailable: {error}"),
+                        ));
+                    }
                 }
             }
             if !waiting {
                 self.emit("wait", "target_busy", None);
+                eprintln!(
+                    "PREFLIGHT_WAIT cargo target busy, {}, waiting in order",
+                    pg_worker_core::disk_runtime::lease_holder_line(target)
+                );
                 waiting = true;
             }
             thread::sleep(

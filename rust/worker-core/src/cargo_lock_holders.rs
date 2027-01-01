@@ -15,8 +15,31 @@ pub(crate) fn preflight_refusal(target: &Path) -> String {
     "cache lease held (holder pid unavailable)".into()
 }
 
+/// How long the oldest observed holder has run, as `for 93 s`; empty when no holder is seen.
+pub(crate) fn holder_age(target: &Path) -> String {
+    #[cfg(target_os = "linux")]
+    if let Some(age) = linux::oldest_holder_seconds(Path::new("/proc"), target) {
+        return format!("for {age} s");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = target;
+    String::new()
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
+    /// Seconds since the oldest holder of `target` started, read from the process table.
+    pub(super) fn oldest_holder_seconds(root: &Path, target: &Path) -> Option<u64> {
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+        let up = fs::read_to_string(root.join("uptime")).ok()?;
+        let up: f64 = up.split_whitespace().next()?.parse().ok()?;
+        holder_pids(root, target)?
+            .into_iter()
+            .filter_map(|pid| proc_start_time(root, pid))
+            .map(|start| (up as u64).saturating_sub(start / ticks))
+            .max()
+    }
+
     use crate::{cargo_cache::lease_lock_path, run::group_unix::proc_start_time};
     use std::{
         collections::BTreeSet,

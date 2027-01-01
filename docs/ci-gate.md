@@ -848,3 +848,5 @@ including hooks defined conditionally and reads delegated to module-level helper
 Use individually named skips with reasons for tests that need an exception.
 
 A build work mount whose top directory belongs to another account still counts as writable when its own `plangraph` folder on the same filesystem is writable for the build user; every other ownership and mount check is unchanged.
+
+A check step that finds the shared Cargo target busy waits in order, first come first served, for the fleet lease bound of 30 minutes (PLANGRAPH_CARGO_LEASE_WAIT_SECS shortens it) and prints one PREFLIGHT_WAIT line naming the holder and how long it has run; it fails with lease_timeout only when that bound is spent.

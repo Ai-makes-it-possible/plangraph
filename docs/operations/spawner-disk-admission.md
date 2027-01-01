@@ -405,3 +405,5 @@ process references, so builds that follow each other without a gap do not let th
 until the hold closes. Under a lease held by another build, an incremental or build entry also
 needs every compiler session `*.lock` file below it to be free; the newest `policy-bin` entry
 stays.
+
+A waiting run names the holder of a busy Cargo target together with how long the oldest holder process has run (`lease_holder_line`, from the process start time); the refusal text itself keeps its `holder pid N` form.

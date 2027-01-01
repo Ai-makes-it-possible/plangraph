@@ -655,3 +655,5 @@ prepares the destination ref and designated receipt ref for an atomic push.
 The caller supplies the remote endpoint and owns the publication attempt.
 
 The managed hook protocol stays at version 1 until every host runs the CLI that answers version 2, so an older CLI keeps being accepted during the rollout.
+
+Waiters for one Cargo target lease are served in the order they came: each takes a ticket file in a folder of /tmp named by the lock file, and tries the lease only while no live older ticket exists; a ticket of a dead process is dropped.

@@ -163,7 +163,9 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
     let holder = cargo_cache::try_exclusive_lease(&fixture.target())
         .unwrap()
         .unwrap();
-    let busy = fixture.start("busy", "", &fixture.head);
+    let busy = fixture.start_configured("busy", "", &fixture.head, true, |command| {
+        command.env("PLANGRAPH_CARGO_LEASE_WAIT_SECS", "2");
+    });
     // This fixture's target is inside its disposable checkout, so trimming
     // refuses it immediately. A blocking cached read would consume five seconds
     // before the native compiler admission could report this wait.
@@ -184,6 +186,10 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
         detail.contains("pg-policy build: cargo lease unavailable: target busy"),
         "{detail}"
     );
+    assert!(
+        detail.contains("PREFLIGHT_WAIT cargo target busy, cache lease held (holder pid"),
+        "the wait names the holder: {detail}"
+    );
     assert!(!detail.contains("cached policy ran"), "{detail}");
     assert!(!fixture.dir.path().join("busy.children").exists());
 
@@ -196,6 +202,27 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
     );
     assert!(detail.contains("cached policy ran"), "{detail}");
     assert!(!fixture.dir.path().join("reused.children").exists());
+}
+
+/// A busy target is waited for well past five seconds and the step then runs; it never fails for the wait.
+#[test]
+fn a_busy_target_is_waited_for_past_five_seconds_and_the_step_then_runs() {
+    let mut fixture = Fixture::new();
+    fixture.base.clone_from(&fixture.head);
+    let artifact = fixture.cached_policy();
+    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    script(&artifact, "echo cached policy ran");
+    let holder = cargo_cache::try_exclusive_lease(&fixture.target())
+        .unwrap()
+        .unwrap();
+    let late = fixture.start("late", "", &fixture.head);
+    late.row_within("wait", "target_busy", Duration::from_secs(4));
+    std::thread::sleep(Duration::from_secs(7));
+    drop(holder);
+    let (status, _rows, detail) = late.finish();
+    assert!(status.success(), "{detail}");
+    assert!(detail.contains("PASS policy"), "{detail}");
+    assert!(!detail.contains("lease_timeout"), "{detail}");
 }
 
 /// Verify compiler intervals at the actual local/lane preflight entry point.

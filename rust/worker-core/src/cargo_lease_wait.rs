@@ -34,7 +34,7 @@ pub fn is_spent(failure: &str) -> bool {
 /// Retry `acquire` while it reports `WouldBlock`, for at most `bound`. `waiting` hears the holder
 /// before every retry and ends the wait by returning an error, for a stopped run. No attempt
 /// follows the deadline. The refusal names the holder that was still there, and after a real wait
-/// it starts with `cargo_lease_timeout`.
+/// it starts with `cargo_lease_timeout`. Waiters for one target are served in the order they came.
 pub fn wait_for_lease<T>(
     target: &Path,
     bound: Duration,
@@ -42,8 +42,19 @@ pub fn wait_for_lease<T>(
     mut waiting: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<T> {
     let deadline = Instant::now() + bound;
+    let line = crate::cargo_lease_order::Ticket::take(target);
     loop {
-        let busy = match acquire() {
+        let attempt = match line
+            .as_ref()
+            .map(crate::cargo_lease_order::Ticket::waiting_ahead)
+        {
+            Some(ahead) if ahead > 0 => Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                format!("{ahead} waiting ahead"),
+            )),
+            _ => acquire(),
+        };
+        let busy = match attempt {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
             outcome => return outcome,
         };
@@ -154,5 +165,38 @@ mod tests {
         };
         assert!(!is_spent(&refused.to_string()), "{refused}");
         drop(at_once);
+    }
+
+    /// Two waiters for one busy target get it in the order they came, not in the order they poll.
+    #[test]
+    fn waiters_get_the_lease_in_the_order_they_came() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("cargo-target");
+        let held = try_exclusive_lease(&target).unwrap().unwrap();
+        let order = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for name in ["first", "second"] {
+                let (target, order) = (&target, &order);
+                scope.spawn(move || {
+                    let lease = wait_for_lease(
+                        target,
+                        Duration::from_secs(30),
+                        || {
+                            try_exclusive_lease(target)?
+                                .ok_or_else(|| io::ErrorKind::WouldBlock.into())
+                        },
+                        |_| Ok(()),
+                    )
+                    .unwrap();
+                    order.lock().unwrap().push(name);
+                    std::thread::sleep(Duration::from_millis(100));
+                    drop(lease);
+                });
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        assert_eq!(*order.lock().unwrap(), ["first", "second"]);
     }
 }
