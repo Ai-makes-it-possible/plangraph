@@ -1,0 +1,1 @@
+The worker crate's lock file is refreshed, and a test keeps both cache-key lock files current, so a push to main sees the cache key its worker job saved and skips the suites a merge run already passed.

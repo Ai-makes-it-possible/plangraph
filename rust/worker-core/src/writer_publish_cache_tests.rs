@@ -23,7 +23,7 @@ fn kept(parent: &Path, commit: &str) -> Cache {
 }
 
 fn bytes(cache: &Cache) -> Option<Vec<u8>> {
-    let staged = cache.take("pg-policy", "test-")?;
+    let staged = cache.take("pg-policy", None)?;
     Some(fs::read(&staged).unwrap())
 }
 
@@ -33,7 +33,7 @@ fn the_same_commit_reuses_its_program() {
     let parent = tempfile::tempdir().unwrap();
     let cache = kept(parent.path(), COMMIT);
     assert_eq!(bytes(&cache).as_deref(), Some(COMMIT.as_bytes()));
-    let staged = cache.take("pg-policy", "test-").unwrap();
+    let staged = cache.take("pg-policy", None).unwrap();
     assert_eq!(
         fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
         0o700

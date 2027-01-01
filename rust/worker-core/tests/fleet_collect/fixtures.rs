@@ -1,5 +1,159 @@
 use pg_worker_core::{fleet_collect::Observation, host_probe::HostProbe};
 
+/// Require the selected transport and run the controller's actual shell command in a fixture home.
+#[cfg(target_os = "linux")]
+pub(super) fn fake_fleet_ssh(bin: &std::path::Path) {
+    pg_worker_core::executable_test_support::write_executable(
+        bin.join("ssh"),
+        r#"#!/bin/sh
+case "$6" in
+    heather)
+        report='exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json'
+        snapshot="$HOME/peer-state/fleet/local.json"
+        bound="exec /usr/bin/timeout --signal=KILL 4s cat --"
+        case "$FIXTURE_TRANSPORT" in
+            wsl)
+                [ "$#" = 13 ] || [ "$#" = 16 ] || exit 9
+                [ "$7 $8 $9 ${10}" = "wsl.exe --distribution Fixture --exec" ] || exit 9
+                if [ "$#" = 16 ] && [ "${11} ${12} ${13} ${14} ${15}" = '/usr/bin/timeout --signal=KILL 4s cat --' ] && [ "${16}" = "$snapshot" ]; then
+                    exec /usr/bin/timeout --signal=KILL 4s /bin/cat -- "$snapshot"
+                fi
+                [ "${11} ${12}" = 'sh -c' ] && [ "${13}" = "\"$report\"" ] || exit 9
+                request=${13#\"}; request=${request%\"}
+                ;;
+            posix)
+                [ "$#" = 7 ] || exit 9
+                if [ "$7" = "$bound '$snapshot'" ]; then
+                    exec /usr/bin/timeout --signal=KILL 4s /bin/cat -- "$snapshot"
+                fi
+                [ "$7" = "$report" ] || exit 9
+                request=$7
+                ;;
+            *) exit 9 ;;
+        esac
+        exec /usr/bin/env -i HOME="$HOME/guest" PATH=/usr/bin:/bin /bin/sh -c "$request"
+        ;;
+    juniper) exec /bin/sleep 30 ;;
+    *) exit 9 ;;
+esac
+"#,
+    );
+}
+
+/// Block a real guest cat and distinguish its destination timeout from the SSH caller deadline.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_controller_destination_timeout(
+    report: &std::path::Path,
+    sample: &impl Fn(&str) -> std::process::Output,
+) {
+    use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+    fs::remove_file(report).unwrap();
+    let path = CString::new(report.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the C string lives through mkfifo and names a disposable fixture path.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let start = std::time::Instant::now();
+    let reply = sample("wsl");
+    assert!(
+        start.elapsed() >= std::time::Duration::from_secs(4),
+        "{reply:?}"
+    );
+    assert!(reply.status.success(), "{reply:?}");
+    let output = String::from_utf8(reply.stdout).unwrap();
+    let peer: serde_json::Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(peer["collected"], true, "{peer}");
+    assert_eq!(
+        peer["readiness_refusal"],
+        "local: host-ready identity mismatch; controller: command timed out"
+    );
+    fs::remove_file(report).unwrap();
+}
+
+/// Block a real peer snapshot read: it ends at the destination timeout with a timeout reason.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_blocked_peer_snapshot(
+    snapshot: &std::path::Path,
+    sample: &impl Fn(&str) -> std::process::Output,
+) {
+    use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+    fs::remove_file(snapshot).unwrap();
+    let path = CString::new(snapshot.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the C string lives through mkfifo and names a disposable fixture path.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let start = std::time::Instant::now();
+    let reply = sample("posix");
+    let took = start.elapsed();
+    assert!(
+        took >= std::time::Duration::from_secs(4),
+        "{took:?} {reply:?}"
+    );
+    let output = String::from_utf8(reply.stdout).unwrap();
+    let peer: serde_json::Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(peer["collected"], false, "{peer}");
+    assert_eq!(peer["reason"], "command timed out", "{peer}");
+    fs::remove_file(snapshot).unwrap();
+}
+
+/// The healthy controller report carries every capability the chooser requires: it picks the peer.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_chooser_selects_peer(state: &std::path::Path) {
+    let request: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(state.join("placement-shadow/implement.json")).unwrap(),
+    )
+    .unwrap();
+    let choice =
+        pg_worker_core::admission::decide(&serde_json::from_value(request).unwrap()).unwrap();
+    assert_eq!(choice.host.as_deref(), Some("heather"), "{choice:?}");
+}
+
+/// Keep the original sweep time and the timer's physical readings in placement evidence.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_controller_projection(
+    healthy: &serde_json::Value,
+    checked_at: chrono::DateTime<chrono::Utc>,
+) {
+    assert_eq!(healthy["host"], "heather");
+    assert_eq!(
+        healthy["capabilities"]["checked_at"],
+        checked_at.timestamp()
+    );
+    assert_eq!(
+        healthy["capabilities"]["checked_at_subsec_nanos"],
+        123_000_000
+    );
+    assert_eq!(healthy["state_disk_free_bytes"], 125_u64 << 30);
+    assert_eq!(healthy["work_free_bytes"], 300_u64 << 30);
+    assert_eq!(healthy["cargo_free_bytes"], 200_u64 << 30);
+    assert_eq!(healthy["mem_available_mb"], 16000);
+    assert_eq!(healthy["load1"], 2.0);
+    assert_eq!(healthy["running_writers"], 1);
+}
+
+/// A fresh controller report cannot qualify a stale timer snapshot or renew its timestamp.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_stale_snapshot(
+    path: &std::path::Path,
+    at: u64,
+    read_peer: &impl Fn() -> serde_json::Value,
+) {
+    let snapshot = serde_json::to_string(&observed("heather", at - 121)).unwrap();
+    std::fs::write(path, snapshot).unwrap();
+    let row = read_peer();
+    assert_eq!(row["ts"], at - 121);
+    let reason = row["observation_error"].as_str().unwrap();
+    assert!(
+        reason.starts_with("unknown: reading ") && reason.ends_with(" s old"),
+        "{row}"
+    );
+    for field in [
+        "running_writers",
+        "mem_available_mb",
+        "capabilities",
+        "work_free_bytes",
+    ] {
+        assert!(row[field].is_null(), "{field}: {row}");
+    }
+}
+
 /// Publish at the readiness boundary and after a peer advances the round past it.
 #[test]
 fn publisher_rechecks_readiness_after_peer_reads() {
@@ -161,7 +315,7 @@ pub(super) fn assert_disk_observations(
     assert_eq!(refused["state_disk_free_bytes"], serde_json::Value::Null);
     assert_eq!(
         refused["readiness_refusal"],
-        "local: host-ready identity mismatch; keeper: failed readiness: disk.mount: floor; doctor: failed"
+        "local: host-ready identity mismatch; controller: failed readiness: disk.mount: floor; doctor: failed"
     );
     assert!(refused["observation_error"].is_null());
     assert_eq!(
@@ -205,6 +359,11 @@ pub(super) fn assert_peer_diagnostics(
     bad_disk["state_disk_free_bytes"] = serde_json::json!("fixture payload");
     check(
         &bad_disk.to_string(),
+        "invalid peer snapshot schema at state_disk_free_bytes",
+    );
+    let out_of_range = bad_disk.to_string().replace("\"fixture payload\"", "1e400");
+    check(
+        &out_of_range,
         "invalid peer snapshot schema at state_disk_free_bytes",
     );
     let mut missing_probe = legacy.clone();

@@ -42,7 +42,7 @@ impl Cache {
     /// A private copy of the program kept for this commit, or `None` when there is none that
     /// passes every check.
     #[cfg(unix)]
-    pub(super) fn take(&self, name: &str, prefix: &str) -> Option<tempfile::TempPath> {
+    pub(super) fn take(&self, name: &str, stage: Option<&Path>) -> Option<tempfile::TempPath> {
         let private_dir = |path: &Path| fs::symlink_metadata(path).ok().filter(own_folder);
         private_dir(&self.root)?;
         let folder = private_dir(&self.dir)?;
@@ -59,10 +59,12 @@ impl Cache {
         if (opened.dev(), opened.ino()) != (listed.dev(), listed.ino()) {
             return None;
         }
-        let mut staged = tempfile::Builder::new()
-            .prefix(prefix)
-            .suffix(std::env::consts::EXE_SUFFIX)
-            .tempfile()
+        let mut builder = tempfile::Builder::new();
+        builder
+            .prefix("pg-executable-")
+            .suffix(std::env::consts::EXE_SUFFIX);
+        let mut staged = stage
+            .map_or_else(|| builder.tempfile(), |dir| builder.tempfile_in(dir))
             .ok()?;
         let mut hash = Sha256::new();
         let mut bytes = [0; 64 * 1024];
@@ -182,7 +184,7 @@ impl Cache {
     }
 
     #[cfg(not(unix))]
-    pub(super) fn take(&self, _name: &str, _prefix: &str) -> Option<tempfile::TempPath> {
+    pub(super) fn take(&self, _name: &str, _stage: Option<&Path>) -> Option<tempfile::TempPath> {
         None
     }
 

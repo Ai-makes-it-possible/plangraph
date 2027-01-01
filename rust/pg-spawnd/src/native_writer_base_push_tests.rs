@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "native_writer_phase_push_tests.rs"]
+mod phase;
+
 /// A refusal from protected policy returns before the native push writes a remote ref.
 #[test]
 fn writer_provenance_native_push_refuses_before_transport() {
