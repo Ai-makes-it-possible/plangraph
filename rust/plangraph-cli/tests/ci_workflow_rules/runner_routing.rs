@@ -140,6 +140,17 @@ pub(super) fn assert_rust_runner_setup() {
             Err("expected exactly one actions/cache step"),
             "{id}"
         );
+        let mut lookalike = job.clone();
+        lookalike["steps"].as_array_mut().unwrap().push(json!({
+            "name": "Restore apt package cache for protobuf",
+            "uses": "actions/cache/restore@v4",
+            "with": {"path": "~/apt-archives/other", "key": "apt"}
+        }));
+        assert_eq!(
+            check_hosted_cache(&lookalike, path),
+            Err("expected exactly one actions/cache step"),
+            "{id}"
+        );
     }
 }
 
@@ -151,6 +162,7 @@ fn check_hosted_cache(job: &Value, path: &str) -> Result<(), &'static str> {
             s["uses"]
                 .as_str()
                 .is_some_and(|u| u.starts_with("actions/cache"))
+                && !crate::apt_retries::is_apt_package_cache(s)
         })
         .collect::<Vec<_>>();
     let [cache] = caches.as_slice() else {

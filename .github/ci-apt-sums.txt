@@ -1,0 +1,7 @@
+10dc45fcc354dcddb50f35b73ec11ed67f55053476ddc8d3f520e2bfcfbc8016  protobuf-compiler_3.21.12-8.2ubuntu0.4_amd64.deb
+acc0ec3dee7e496451656170e0210c56efd49ffcff243df8ce9893aa55f44e24  libprotobuf-dev_3.21.12-8.2ubuntu0.4_amd64.deb
+765aec7fc6c7c14aea8d10677c17617d71acc5103ad580f0e97bff903acccdaf  libprotobuf32t64_3.21.12-8.2ubuntu0.4_amd64.deb
+231a7b9b99e58c1601cd82286f0ed7eb18eaeca24f71350cf4fb13c9d8031ecf  libprotobuf-lite32t64_3.21.12-8.2ubuntu0.4_amd64.deb
+a135645fed6c3c766cc0cf23f49e1fdf766a5611a3c80ac6f2e62f8ed6a17e45  libprotoc32t64_3.21.12-8.2ubuntu0.4_amd64.deb
+419902a649e1078f24596cdf31ced9c839519828790f59888056fcdcd58e8a28  zlib1g-dev_1.3.dfsg-3.1ubuntu2.3_amd64.deb
+2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094  bubblewrap_0.9.0-1ubuntu0.3_amd64.deb

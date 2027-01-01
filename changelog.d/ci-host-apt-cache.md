@@ -1,0 +1,1 @@
+Take the protobuf compiler and bubblewrap of the CI jobs from the Actions cache (saved by a push on main, checked against sha256 sums kept in the repository) and install before any package index update, so a slow package server no longer fails the install step.

@@ -133,11 +133,19 @@ fn host_package_steps_share_the_bounded_installer() {
         assert_eq!(step["uses"], "./.github/actions/bounded-step", "{id}");
         assert_eq!(step["with"], install["with"], "{id}");
         assert!(step["continue-on-error"].is_null(), "{id}");
+        assert_eq!(
+            job_steps[at + 1]["name"]
+                .as_str()
+                .unwrap()
+                .split(' ')
+                .next(),
+            Some("Save")
+        );
         if next.is_empty() {
             assert!(step["if"].is_null(), "{id}");
         } else {
-            assert_eq!(job_steps[at + 1]["name"], next, "{id}");
-            assert_eq!(step["if"], job_steps[at + 1]["if"], "{id}");
+            assert_eq!(job_steps[at + 2]["name"], next, "{id}");
+            assert_eq!(step["if"], job_steps[at + 2]["if"], "{id}");
         }
     }
 }
@@ -179,22 +187,24 @@ sudo() {
         (
             "protobuf",
             ["1", "1", "0", "1", "1"],
-            "update repair update install repair install",
+            "install repair update repair update install",
             true,
         ),
         (
             "archive",
             ["0", "0", "0", "0", "3"],
-            "update install repair install repair install",
+            "install repair update install repair install",
             false,
         ),
         (
             "jail",
-            ["0", "0", "0", "3", "0"],
-            "update repair update repair update",
+            ["0", "0", "0", "3", "3"],
+            "install repair update repair update",
             false,
         ),
+        ("jail", ["0", "0", "0", "3", "0"], "install", true),
     ] {
+        let home = tempfile::tempdir().unwrap();
         let keys = [
             "CI_SELF_HOSTED_RUN",
             "HAVE_PROGRAM",
@@ -207,6 +217,8 @@ sudo() {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("CI_APT_TARGET", target)
+            .env("HOME", home.path())
+            .env("GITHUB_WORKSPACE", home.path())
             .envs(keys.into_iter().zip(flags))
             .output()
             .unwrap();
@@ -222,4 +234,201 @@ sudo() {
             .collect();
         assert_eq!(calls.join(" "), want, "{target}: {flags:?}\n{stdout}");
     }
+}
+
+/// The only cache steps the guards over cache steps let through besides the build cache: the restore and the
+/// save of the apt package files of one kind, by exact name, action, path, key and condition.
+pub(crate) fn is_apt_package_cache(step: &Value) -> bool {
+    let Some(object) = step.as_object() else {
+        return false;
+    };
+    let name = step["name"].as_str().unwrap_or_default();
+    ["bubblewrap", "protobuf"].into_iter().any(|kind| {
+        let with = json!({
+            "path": format!("~/apt-archives/{kind}"),
+            "key": format!("apt-{kind}-{CACHE_KEY}"),
+        });
+        let (action, word, gate) = match name.split(' ').next() {
+            Some("Restore") => ("actions/cache/restore@v4", "Restore", None),
+            Some("Save") => (
+                "actions/cache/save@v4",
+                "Save",
+                Some(format!(
+                    "github.ref == 'refs/heads/main' && steps.apt-{kind}.outputs.cache-hit != 'true'"
+                )),
+            ),
+            _ => return false,
+        };
+        let mut want = vec!["name", "timeout-minutes", "uses", "with"];
+        want.push(if gate.is_some() { "if" } else { "id" });
+        let mut have: Vec<_> = object.keys().map(String::as_str).collect();
+        have.sort_unstable();
+        want.sort_unstable();
+        name == format!("{word} apt package cache for {kind}")
+            && have == want
+            && step["uses"] == action
+            && step["with"] == with
+            && step["timeout-minutes"] == 3
+            && gate.is_none_or(|gate| step["if"] == gate)
+            && (word == "Save" || step["id"] == format!("apt-{kind}"))
+    })
+}
+
+const CACHE_KEY: &str =
+    "${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('.github/ci-apt-sums.txt') }}";
+
+/// Every install step restores its package files first and only a run on main saves them after a miss.
+#[test]
+fn host_package_steps_take_their_files_from_the_cache() {
+    let wf = workflow();
+    for (id, name, kind) in [
+        (
+            "postgres-fixtures-build",
+            "Install bubblewrap for the archive",
+            "bubblewrap",
+        ),
+        ("rust", "Install bubblewrap for the archive", "bubblewrap"),
+        (
+            "rust-test",
+            "Install bubblewrap for the archive",
+            "bubblewrap",
+        ),
+        ("rust-worker", "Install protobuf compiler", "protobuf"),
+        ("rust-worker-guard", "Install protobuf compiler", "protobuf"),
+        ("rust-spike", "Install protobuf compiler", "protobuf"),
+        ("ui", "Install bubblewrap for the jail", "bubblewrap"),
+    ] {
+        let job_steps = steps(&jobs(&wf)[id]);
+        let at = job_steps.iter().position(|s| s["name"] == name).unwrap();
+        let (restore, save) = (job_steps[at - 1], job_steps[at + 1]);
+        let path = format!("~/apt-archives/{kind}");
+        let key = format!("apt-{kind}-{CACHE_KEY}");
+        assert_eq!(restore["uses"], "actions/cache/restore@v4", "{id}");
+        assert_eq!(restore["with"]["path"], path, "{id}");
+        assert_eq!(restore["with"]["key"], key, "{id}");
+        assert_eq!(save["uses"], "actions/cache/save@v4", "{id}");
+        assert_eq!(save["with"]["path"], path, "{id}");
+        assert_eq!(save["with"]["key"], key, "{id}");
+        let (restore_id, gate) = (
+            restore["id"].as_str().unwrap(),
+            save["if"].as_str().unwrap(),
+        );
+        assert_eq!(
+            gate,
+            format!(
+                "github.ref == 'refs/heads/main' && steps.{restore_id}.outputs.cache-hit != 'true'"
+            ),
+            "{id}"
+        );
+    }
+}
+
+/// The repository keeps one checksum for each package file of the image, and the install asks for a new
+/// package index only after an install with the image's own index failed.
+#[test]
+fn host_package_files_are_checked_against_the_repository_list() {
+    let sums = std::fs::read_to_string(super::root().join(".github/ci-apt-sums.txt")).unwrap();
+    let line = Regex::new(r"^[0-9a-f]{64}  [a-z0-9][a-z0-9.+-]*_[^/ ]+_amd64\.deb$").unwrap();
+    for name in ["bubblewrap_", "protobuf-compiler_", "libprotobuf-dev_"] {
+        assert!(sums.lines().any(|l| l.contains(name)), "{name}");
+    }
+    assert!(sums.lines().all(|l| line.is_match(l)), "{sums}");
+    let wf = workflow();
+    let step = step_named(&jobs(&wf)["rust-worker"], "Install protobuf compiler").unwrap();
+    let script = step["with"]["command"].as_str().unwrap();
+    assert!(script.contains(r#"if [ "$updated" = 0 ] && [ "$try" != 1 ]; then"#));
+    assert!(script.contains(r#"-o Dir::Cache::archives="$archives""#));
+}
+
+/// A cached file stays only when its sha256 is in the list; any other file is removed and named.
+#[cfg(unix)]
+#[test]
+fn a_cached_file_that_does_not_match_the_list_is_dropped() {
+    use sha2::{Digest, Sha256};
+    let wf = workflow();
+    let step = step_named(&jobs(&wf)["rust-worker"], "Install protobuf compiler").unwrap();
+    let script = step["with"]["command"].as_str().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let archives = home.path().join("apt-archives/protobuf");
+    std::fs::create_dir_all(home.path().join(".github")).unwrap();
+    std::fs::create_dir_all(&archives).unwrap();
+    let sum = format!("{:x}", Sha256::digest(b"good"));
+    let list = format!("{sum}  good_1_amd64.deb\n{sum}  forged_1_amd64.deb\n");
+    std::fs::write(home.path().join(".github/ci-apt-sums.txt"), list).unwrap();
+    for (name, body) in [
+        ("good_1_amd64.deb", "good"),
+        ("forged_1_amd64.deb", "other"),
+        ("extra_1_amd64.deb", "good"),
+    ] {
+        std::fs::write(archives.join(name), body).unwrap();
+    }
+    let stub = "command() { return 1; }\ntest() { return 1; }\nsudo() { :; }\n";
+    let output = Command::new("bash")
+        .args(["-euo", "pipefail", "-c", &format!("{stub}\n{script}")])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("CI_APT_TARGET", "protobuf")
+        .env("HOME", home.path())
+        .env("GITHUB_WORKSPACE", home.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let mut left: Vec<_> = std::fs::read_dir(&archives)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".deb"))
+        .collect();
+    left.sort();
+    assert_eq!(left, ["good_1_amd64.deb"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains(&format!("CI-APT-SUM {sum}  extra_1_amd64.deb")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("forged_1_amd64.deb"), "{stdout}");
+}
+
+/// Any other step of the kind is not let through: another path, action, key, condition or extra field.
+#[test]
+fn only_the_exact_apt_package_cache_steps_are_let_through_the_cache_guards() {
+    let wf = workflow();
+    let job_steps = steps(&jobs(&wf)["rust-worker"]);
+    let restore = job_steps
+        .iter()
+        .find(|s| s["name"] == "Restore apt package cache for protobuf")
+        .unwrap();
+    assert!(is_apt_package_cache(restore));
+    for (field, value) in [
+        ("uses", json!("actions/cache@v4")),
+        ("name", json!("Restore apt package cache for jq")),
+        ("if", json!("always()")),
+        ("continue-on-error", json!(true)),
+        ("timeout-minutes", json!(30)),
+        (
+            "with",
+            json!({"path": "~/apt-archives/protobuf", "key": "apt"}),
+        ),
+        (
+            "with",
+            json!({"path": "rust/target", "key": "apt-protobuf"}),
+        ),
+    ] {
+        let mut changed = (*restore).clone();
+        changed[field] = value;
+        assert!(!is_apt_package_cache(&changed), "{field}");
+    }
+    let mut extra = (*restore).clone();
+    extra["with"]["restore-keys"] = json!("apt-");
+    assert!(!is_apt_package_cache(&extra));
+    let save = job_steps
+        .iter()
+        .find(|s| s["name"] == "Save apt package cache for protobuf")
+        .unwrap();
+    assert!(is_apt_package_cache(save));
+    let mut ungated = (*save).clone();
+    ungated["if"] = json!("github.ref == 'refs/heads/main'");
+    assert!(!is_apt_package_cache(&ungated));
+    let build_cache = json!({"uses": "actions/cache@v4", "if": "env.CI_SELF_HOSTED_RUN != '1'",
+        "with": {"path": "rust/target", "key": "k"}});
+    assert!(!is_apt_package_cache(&build_cache));
 }

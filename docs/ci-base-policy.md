@@ -162,3 +162,13 @@ skips without it, because it changes no input of a cache. A push saves only the 
 missing until a push selects its suite. Self-hosted Linux runners save no `rust-deps`,
 `rust-worker-dev`, `rust-lint` or `rust-cross` cache, so their pushes keep running suites. The
 check does not cover the `rust-worker-guard`, pip, browser or apt caches.
+
+The protobuf compiler with its includes and bubblewrap come from the Actions cache. A push on `main`
+saves the package files once for each runner image and for each state of `.github/ci-apt-sums.txt`
+(the key holds the operating system, the architecture, the image environment and the hash of that
+file); every other run only restores them. Each cached file must match a sha256 of that list, and
+any other file is removed before the install and named on a `CI-APT-SUM` line of the step log, so a
+new package version is added to the list from that line. The install runs first with the index the
+image has; `apt-get update` asks the package server only after that install failed, and every apt call
+stays in the bounded three-try loop. Measure the step in the run's timing: the failed run that led to
+this spent its three 60-second index updates before the install.

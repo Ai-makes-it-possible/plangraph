@@ -1,0 +1,26 @@
+item = "plangraph:CI-HOST-APT-PACKAGES-FROM-CACHE-AND-INSTALL-BEFORE-UPDATE"
+
+[[point]]
+text = "The install steps of protoc and bubblewrap restore ~/apt-archives/<target> from actions/cache keyed by runner image, image version and the hash of .github/ci-apt-sums.txt; the main run saves it on a miss."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::host_package_steps_take_their_files_from_the_cache"
+
+[[point]]
+text = "Each cached .deb must match a sha256 in that file, else it is dropped."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::a_cached_file_that_does_not_match_the_list_is_dropped"
+
+[[point]]
+text = "apt-get install runs with the image index first, apt-get update only after it failed; every apt call stays in the bounded three-try loop; no new shell file or secret."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::host_package_installer_retries_and_skips_installed_packages"
+
+[[point]]
+text = "ci_workflow_rules tests fail on the old workflow."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::host_package_files_are_checked_against_the_repository_list"
+
+[[point]]
+text = "Live: seconds of the step before and after."
+state = "live"
+proof = "the seconds of the step Install protobuf compiler in the first main run after the merge, against the failed run 53112929297"

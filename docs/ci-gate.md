@@ -848,3 +848,5 @@ including hooks defined conditionally and reads delegated to module-level helper
 Use individually named skips with reasons for tests that need an exception.
 
 A build work mount whose top directory belongs to another account still counts as writable when its own `plangraph` folder on the same filesystem is writable for the build user; every other ownership and mount check is unchanged.
+
+The apt package cache steps of the install steps (`Restore apt package cache for <kind>` and `Save apt package cache for <kind>`) are the only cache steps the cache-step guards let through besides the build cache: each is matched by exact name, action, path, key, field set and condition (`is_apt_package_cache` in `apt_retries.rs`), and negative tests refuse any other.

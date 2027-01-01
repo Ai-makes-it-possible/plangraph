@@ -165,3 +165,5 @@ For this workflow's pool jobs only merge-group runs ask for the pool label, but 
 - Windows side: `.wslconfig`, distro import, `/etc/wsl.conf`, the supervisor and its logon start, and `--os windows`.
 - JIT config fetching and JIT trial dispatch on a branch.
 - The Settings panel in the app.
+
+The install steps of the protobuf compiler and bubblewrap restore their package files from the Actions cache (`~/apt-archives/<kind>`, key from the runner image and `.github/ci-apt-sums.txt`); a push to `main` saves them after a miss and the install asks for a new package index only after a failed install. The pool-run and hosted-cache guards let exactly those cache steps through.

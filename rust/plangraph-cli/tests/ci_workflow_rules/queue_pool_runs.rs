@@ -60,6 +60,7 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
             assert!(
                 uses.starts_with("actions/checkout@")
                     || uses == "./.github/actions/setup-rust"
+                    || crate::apt_retries::is_apt_package_cache(earlier)
                     || earlier["name"] == "Install protobuf compiler"
                     || earlier["name"] == "Hosted cargo build settings"
                     || earlier["name"] == "Self-hosted cargo build settings",
@@ -70,6 +71,7 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
             if step["uses"]
                 .as_str()
                 .is_some_and(|uses| uses.contains("cache"))
+                && !crate::apt_retries::is_apt_package_cache(step)
             {
                 assert_off_in_a_pool_run(step);
                 caches_of_jobs += 1;

@@ -1305,6 +1305,14 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+      - &apt-restore-bubblewrap
+        name: Restore apt package cache for bubblewrap
+        id: apt-bubblewrap
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: apt-bubblewrap-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('.github/ci-apt-sums.txt') }}
       - name: Install bubblewrap for the archive
         if: needs.postgres-fixtures-build.result == 'success'
         timeout-minutes: &host-apt-minutes 8
@@ -1320,25 +1328,48 @@ jobs:
                   exit 0
                 fi
                 packages=(protobuf-compiler libprotobuf-dev)
+                kind=protobuf
                 ;;
               archive|jail)
                 if command -v bwrap >/dev/null || { [ "$CI_APT_TARGET" = archive ] && [ "$CI_SELF_HOSTED_RUN" = 1 ]; }; then
                   exit 0
                 fi
                 packages=(bubblewrap)
+                kind=bubblewrap
                 ;;
               *) echo "Unknown apt target: $CI_APT_TARGET" >&2; exit 1 ;;
             esac
+            # The package files come from the cache step before this one. Only a file whose sha256 is
+            # kept in the repository stays; any other is removed, and a file the install downloaded
+            # that is not listed yet is named on one CI-APT-SUM line, ready to be added to the list.
+            archives="$HOME/apt-archives/$kind"
+            sums="$GITHUB_WORKSPACE/.github/ci-apt-sums.txt"
+            mkdir -p "$archives/partial"
+            check_archives() {
+              local deb name want
+              for deb in "$archives"/*.deb; do
+                [ -e "$deb" ] || continue
+                name=$(basename "$deb")
+                want=$(awk -v f="$name" '$2 == f { print $1 }' "$sums")
+                if [ -z "$want" ] || [ "$(sha256sum "$deb" | cut -d' ' -f1)" != "$want" ]; then
+                  echo "CI-APT-SUM $(sha256sum "$deb" | cut -d' ' -f1)  $name"
+                  rm -f "$deb"
+                fi
+              done
+            }
+            check_archives
             sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
             updated=0
-            # Reuse a successful update. With grace periods and repair, the three-try maximum is 470 seconds.
+            # The first try installs with the index the image has and asks the package server for a
+            # new index only after that failed. Reuse a successful update. With grace periods and
+            # repair, the three-try maximum is 470 seconds.
             for try in 1 2 3; do
               if [ "$try" != 1 ]; then
                 if ! sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 10 dpkg --configure -a; then
                   echo "dpkg repair before try $try failed"
                 fi
               fi
-              if [ "$updated" = 0 ]; then
+              if [ "$updated" = 0 ] && [ "$try" != 1 ]; then
                 if sudo timeout -k 5s 60 apt-get update "${sources[@]}" -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3; then
                   updated=1
                 else
@@ -1346,12 +1377,21 @@ jobs:
                   continue
                 fi
               fi
-              if sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 120 apt-get install -y "${sources[@]}" -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3 "${packages[@]}"; then
+              if sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 120 apt-get install -y "${sources[@]}" -o Dir::Cache::archives="$archives" -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3 "${packages[@]}"; then
+                check_archives
                 exit 0
               fi
               echo "Package install failed on try $try"
             done
             exit 1
+      - &apt-save-bubblewrap
+        name: Save apt package cache for bubblewrap
+        if: github.ref == 'refs/heads/main' && steps.apt-bubblewrap.outputs.cache-hit != 'true'
+        timeout-minutes: 3
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: apt-bubblewrap-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('.github/ci-apt-sums.txt') }}
       - name: Set up Rust archive namespace
         if: needs.postgres-fixtures-build.result == 'success'
         run: &rust-archive-namespace-script |
@@ -1478,11 +1518,13 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - uses: ./.github/actions/setup-nextest
+      - *apt-restore-bubblewrap
       - name: Install bubblewrap for the archive
         timeout-minutes: *host-apt-minutes
         env: *archive-apt-target
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - *apt-save-bubblewrap
       - name: Set up Rust archive namespace
         run: *rust-archive-namespace-script
       - name: Build PostgreSQL fixture test archive
@@ -1728,6 +1770,7 @@ jobs:
         # so the bubblewrap probe below fails with "setting up uid map: Permission denied".
         # Self-hosted runners keep their own policy.
         run: *rust-userns-script
+      - *apt-restore-bubblewrap
       - &rust-archive-apt
         name: Install bubblewrap for the archive
         if: needs.select.outputs.affected != 'true'
@@ -1735,6 +1778,7 @@ jobs:
         env: *archive-apt-target
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - *apt-save-bubblewrap
       - &rust-archive-namespace
         name: Set up Rust archive namespace
         if: needs.select.outputs.affected != 'true'
@@ -1931,7 +1975,9 @@ jobs:
             echo 'NEXTEST_TEST_THREADS=8' >> "$GITHUB_ENV"
           fi
       - *rust-userns-hosted
+      - *apt-restore-bubblewrap
       - *rust-archive-apt
+      - *apt-save-bubblewrap
       - *rust-archive-namespace
       - uses: actions/download-artifact@v4
         with:
@@ -2136,6 +2182,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: *rust-affected-checkout
+      - &apt-restore-protobuf
+        name: Restore apt package cache for protobuf
+        id: apt-protobuf
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-archives/protobuf
+          key: apt-protobuf-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('.github/ci-apt-sums.txt') }}
       - &install-protobuf
         name: Install protobuf compiler
         timeout-minutes: *host-apt-minutes
@@ -2143,6 +2197,14 @@ jobs:
           CI_APT_TARGET: protobuf
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - &apt-save-protobuf
+        name: Save apt package cache for protobuf
+        if: github.ref == 'refs/heads/main' && steps.apt-protobuf.outputs.cache-hit != 'true'
+        timeout-minutes: 3
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-archives/protobuf
+          key: apt-protobuf-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('.github/ci-apt-sums.txt') }}
       - uses: ./.github/actions/setup-rust
         with:
           components: rustfmt, clippy
@@ -2253,7 +2315,9 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/rust/worker/target
     steps:
       - uses: actions/checkout@v4
+      - *apt-restore-protobuf
       - *install-protobuf
+      - *apt-save-protobuf
       - uses: ./.github/actions/setup-rust
       - uses: actions/cache/restore@v4
         id: rust-cache
@@ -2293,7 +2357,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: *rust-affected-checkout
+      - *apt-restore-protobuf
       - *install-protobuf
+      - *apt-save-protobuf
       - uses: ./.github/actions/setup-rust
       - name: Hosted cargo build settings
         if: env.CI_SELF_HOSTED_RUN != '1'
@@ -2435,12 +2501,14 @@ jobs:
         with: {node-version: "22"}
       - *web-tools-download
       - *rust-userns-hosted
+      - *apt-restore-bubblewrap
       - name: Install bubblewrap for the jail
         timeout-minutes: *host-apt-minutes
         env:
           CI_APT_TARGET: jail
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - *apt-save-bubblewrap
       - name: Prepare the jail
         timeout-minutes: 5
         run: |
