@@ -24,6 +24,46 @@ struct Section {
     hints: Vec<String>,
     /// The target suffix named by the `Running` line, as `cargo_target` spells it.
     stem: Option<String>,
+    /// A `Doc-tests` section: its failed names are doc tests, bound by a `--doc` hint.
+    doc: bool,
+    doc_hints: Vec<String>,
+}
+
+/// The package of a Cargo `-p PKG --doc` rerun hint or failed-target entry.
+fn doc_package(line: &str) -> Option<String> {
+    let line = line.trim();
+    let line = line
+        .strip_prefix("error: test failed, to rerun pass ")
+        .unwrap_or(line)
+        .trim_start_matches("- ");
+    let mut words = line
+        .strip_prefix('`')?
+        .strip_suffix('`')?
+        .split_whitespace();
+    let (mut package, mut doc) = (None, false);
+    while let Some(word) = words.next() {
+        match word {
+            "-p" | "--package" => package = words.next(),
+            "--doc" => doc = true,
+            _ => {}
+        }
+    }
+    package.filter(|_| doc).map(str::to_owned)
+}
+
+/// A doc test name that goes to the command line as one plain argument.
+fn valid_doc(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('-')
+        && !name.chars().any(char::is_control)
+}
+
+fn unbound(name: &str) -> String {
+    format!(
+        "prior CI: failed test {} binds to no replay target: no rerun hint or failed-target entry names its test target",
+        logs::scrub(name)
+    )
 }
 
 /// `Running tests/x.rs (..)` names `/test/x`; the unit-test lines name `/lib` and `/bin/x`.
@@ -48,8 +88,15 @@ fn binary_id(target: &str) -> String {
         .unwrap_or_else(|| target.replace("/test/", "::").replace("/bin/", "::bin/"))
 }
 
-/// Collect exact nextest, libtest and pytest selectors from one job.
+/// The checks of a log, for the tests that expect none on a refusal.
+#[cfg(test)]
 pub(super) fn named(log: &str) -> BTreeSet<Check> {
+    checked(log).unwrap_or_default()
+}
+
+/// Collect exact nextest, libtest and pytest selectors from one job. Every failed test name of
+/// the log binds to a check; a name that binds to nothing refuses with its name.
+pub(super) fn checked(log: &str) -> Result<BTreeSet<Check>, String> {
     static ANSI: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
     let plain = ANSI.replace_all(log, "");
@@ -65,12 +112,13 @@ pub(super) fn named(log: &str) -> BTreeSet<Check> {
     // Cargo prints its rerun hint before or after the libtest summary of the same target, so a
     // hint binds to the failures of its own `Running` section, not to their order in the log.
     let mut sections = vec![Section::default()];
-    let mut listed = BTreeSet::new();
+    let (mut listed, mut listed_docs) = (BTreeSet::new(), BTreeSet::new());
     for line in normalized.lines() {
         let text = line.trim_start();
         if text.starts_with("Running ") || text.starts_with("Doc-tests ") {
             sections.push(Section {
                 stem: running_stem(text),
+                doc: text.starts_with("Doc-tests "),
                 ..Section::default()
             });
         }
@@ -81,6 +129,13 @@ pub(super) fn named(log: &str) -> BTreeSet<Check> {
         {
             section.names.insert(name.to_owned());
         }
+        if let Some(package) = doc_package(line) {
+            if text.starts_with('`') {
+                listed_docs.insert(package);
+            } else if text.starts_with("error: test failed") {
+                section.doc_hints.push(package);
+            }
+        }
         if let Some(binary) = cargo_target(line) {
             if text.starts_with('`') {
                 listed.insert(binary);
@@ -90,9 +145,24 @@ pub(super) fn named(log: &str) -> BTreeSet<Check> {
         }
     }
     let mut covered = BTreeSet::new();
-    let mut unbound = false;
+    let mut loose: Vec<String> = Vec::new();
     for section in sections {
         let names = section.names;
+        if section.doc {
+            let mut packages: BTreeSet<_> = section.doc_hints.into_iter().collect();
+            if packages.is_empty() {
+                packages = listed_docs.clone();
+            }
+            for name in names {
+                match packages.first().filter(|_| packages.len() == 1) {
+                    Some(package) if valid_doc(&name) => {
+                        checks.insert(Check::Doc(format!("{package} {name}")));
+                    }
+                    _ => return Err(unbound(&name)),
+                }
+            }
+            continue;
+        }
         // Without its own hint a target is named by its `Running` line and the final failed list.
         let mut found = section.hints;
         if let (true, Some(stem), false) = (found.is_empty(), &section.stem, names.is_empty()) {
@@ -107,7 +177,7 @@ pub(super) fn named(log: &str) -> BTreeSet<Check> {
             .into_iter()
             .filter(|binary| listed.is_empty() || listed.contains(binary))
             .collect();
-        unbound |= hints.is_empty() && !names.is_empty();
+        let mut yielded = false;
         let single = (hints.len() == 1).then(|| hints.first().unwrap());
         for binary in &hints {
             let id = binary_id(binary);
@@ -128,14 +198,30 @@ pub(super) fn named(log: &str) -> BTreeSet<Check> {
             if !exact && train_reds::rust_case(&format!("{id} _")).is_some() {
                 checks.insert(Check::Target(id));
             }
+            yielded |= exact || checks.contains(&Check::Target(binary_id(binary)));
+        }
+        if !yielded {
+            loose.extend(names);
         }
     }
     // Failures without a hint of their own belong to a listed target nothing else covers.
-    for binary in listed.iter().filter(|_| unbound) {
+    // A nextest `FAIL` line already binds the child record of its case.
+    loose.retain(|name| {
+        let tail = format!(" {name}");
+        !checks
+            .iter()
+            .any(|check| matches!(check, Check::Rust(case) if case.ends_with(&tail)))
+    });
+    let mut rescued = false;
+    for binary in listed.iter().filter(|_| !loose.is_empty()) {
         let id = binary_id(binary);
         if !covered.contains(binary) && train_reds::rust_case(&format!("{id} _")).is_some() {
+            rescued = true;
             checks.insert(Check::Target(id));
         }
     }
-    checks
+    match loose.first() {
+        Some(name) if !rescued => Err(unbound(name)),
+        _ => Ok(checks),
+    }
 }

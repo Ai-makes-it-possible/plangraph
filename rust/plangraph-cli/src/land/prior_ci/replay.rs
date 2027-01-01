@@ -11,7 +11,11 @@ const BUDGET: Duration = Duration::from_secs(900);
 
 #[path = "replay_named.rs"]
 mod named_failures;
+use named_failures::checked;
+#[cfg(test)]
 use named_failures::named;
+#[path = "replay_doc.rs"]
+mod doc;
 #[path = "replay_guard.rs"]
 mod guard_step;
 #[path = "replay_moved.rs"]
@@ -30,6 +34,8 @@ pub(super) enum Check {
     /// A whole test binary, replayed when its failed cases cannot be bound exactly.
     Target(String),
     Cargo(Vec<String>),
+    /// A failed doc test: package and test name, replayed by `cargo test --doc`.
+    Doc(String),
     /// A failed `repository-guards` step: step name, command line and the failed head.
     Guard(Vec<String>),
 }
@@ -129,7 +135,7 @@ pub(super) fn run_with(
         };
         let mut selected = BTreeSet::new();
         if one_failed_step(job) {
-            selected = named(&failed_log(gh, red, id));
+            selected = checked(&failed_log(gh, red, id))?;
             if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
                 let source = super::git::out(
                     checkout,
@@ -288,6 +294,11 @@ fn reported(check: &Check, stdout: &str, stderr: &str) -> bool {
         Check::Target(binary) => stderr
             .lines()
             .any(|line| line.contains("PASS") && line.contains(binary.as_str())),
+        Check::Doc(selector) => {
+            let name = selector.split_once(' ').map_or("", |(_, name)| name);
+            let pass = format!("test {name} ... ok");
+            stdout.lines().any(|line| line.trim_end() == pass)
+        }
         Check::Cargo(_) | Check::Guard(_) => true,
     }
 }
@@ -322,6 +333,7 @@ fn execute_with(
                 cmd
             }
             Check::Rust(_) | Check::Target(_) => rust::launch(checkout, &check, program)?,
+            Check::Doc(selector) => doc::launch(checkout, selector, program)?,
             Check::Cargo(args) if valid_cargo(args) => {
                 let mut cmd = Command::new(&args[0]);
                 cmd.args(&args[1..]);
@@ -339,7 +351,7 @@ fn execute_with(
         // A Rust replay builds into the host's shared Cargo target under its lease, never into
         // the disposable checkout.
         let _lease = match check {
-            Check::Rust(_) | Check::Target(_) => {
+            Check::Rust(_) | Check::Target(_) | Check::Doc(_) => {
                 pg_worker_core::writer_publish::policy_lease(checkout, &mut command)?
             }
             _ => None,
