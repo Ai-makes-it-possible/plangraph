@@ -119,7 +119,7 @@ Enable `CI_SELF_HOSTED=1` after the first refresh. Clear the stale `CI_LINUX_RUN
 
 ### Compile jobs per pool runner
 
-The pool's runners share one computer, so a pool job starts `nproc / CI_POOL_RUNNERS` Cargo jobs (at least one; `CI_POOL_RUNNERS` defaults to 3, the number of queue runners, and a runner's own environment file can set it). The runners together then start no more compile jobs than the computer has threads. Test threads stay at 8.
+The pool's runners share one computer, so a pool job starts `nproc / CI_POOL_RUNNERS` Cargo jobs (at least one; `CI_POOL_RUNNERS` defaults to 3, the number of queue runners, and a runner's own environment file can set it; a value that is not a positive whole number counts as 3). The runners together then start no more compile jobs than the computer has threads. Test threads stay at 8.
 
 ### Which jobs use the pool
 

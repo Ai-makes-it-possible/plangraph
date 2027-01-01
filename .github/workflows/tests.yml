@@ -674,7 +674,9 @@ jobs:
             target="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")/target"
           fi
           # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
-          jobs=$(( $(nproc) / ${CI_POOL_RUNNERS:-3} ))
+          runners=${CI_POOL_RUNNERS:-3}
+          case "$runners" in ''|*[!0-9]*|0) runners=3 ;; esac
+          jobs=$(( $(nproc) / runners ))
           echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
@@ -2183,7 +2185,9 @@ jobs:
             target=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")
           fi
           # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
-          jobs=$(( $(nproc) / ${CI_POOL_RUNNERS:-3} ))
+          runners=${CI_POOL_RUNNERS:-3}
+          case "$runners" in ''|*[!0-9]*|0) runners=3 ;; esac
+          jobs=$(( $(nproc) / runners ))
           echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           printf '%s\n' 'RUST_TEST_THREADS=8' 'NEXTEST_TEST_THREADS=8' >> "$GITHUB_ENV"
@@ -2327,7 +2331,9 @@ jobs:
             target=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")
           fi
           # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
-          jobs=$(( $(nproc) / ${CI_POOL_RUNNERS:-3} ))
+          runners=${CI_POOL_RUNNERS:-3}
+          case "$runners" in ''|*[!0-9]*|0) runners=3 ;; esac
+          jobs=$(( $(nproc) / runners ))
           echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
