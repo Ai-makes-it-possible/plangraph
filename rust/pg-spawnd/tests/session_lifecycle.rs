@@ -105,3 +105,6 @@ fn restart_prompt_command_uses_the_same_bytes_and_leaves_output_on_failure() {
         );
     }
 }
+
+#[path = "session_lifecycle/ready.rs"]
+mod ready;

@@ -1,0 +1,1 @@
+The fleet sampler also runs on the keeper host, where the registry lists every worker, so the feeder and the spawner there compare all workers; a peer that names itself by a registered alias is collected.

@@ -38,6 +38,9 @@ pub struct Attempt {
     /// Epoch seconds the attempt concluded (0 while it runs).
     #[serde(default)]
     pub concluded: i64,
+    /// Epoch seconds when a job or step in this attempt completed.
+    #[serde(default)]
+    pub completion_times: Vec<i64>,
     /// Runner tier the attempt ran on; selects the expected job matrix.
     pub tier: String,
     pub jobs: Vec<Job>,
@@ -191,8 +194,19 @@ fn complete_green(matrix: &Matrix, attempt: &Attempt) -> bool {
         && expected_ok(matrix, attempt)
 }
 
-fn stalled(attempt: &Attempt, now: i64, t: i64) -> bool {
-    attempt.status != "completed" && now - attempt.started >= t
+/// An unfinished attempt stalls once T has elapsed since its last valid completion or its start.
+pub(crate) fn stalled(attempt: &Attempt, now: i64, t: i64) -> bool {
+    if attempt.status == "completed" {
+        return false;
+    }
+    let last_progress = attempt
+        .completion_times
+        .iter()
+        .copied()
+        .filter(|at| (attempt.started..=now).contains(at))
+        .max()
+        .unwrap_or(attempt.started);
+    now.saturating_sub(last_progress) >= t
 }
 
 /// Suites of an attempt whose every job succeeded, or was skipped by the selection while the attempt's select and
@@ -403,11 +417,21 @@ pub fn evaluate_for(
     t: i64,
 ) -> State {
     if runs.iter().any(|r| r.event == "push" && r.fast) {
-        let blocking = scheduled_failures(branch, matrix, runs, now, t);
+        let mut scheduled = runs
+            .iter()
+            .filter(|run| run.event == "schedule" && run.on_ref(branch));
+        let blocking: Vec<_> = scheduled
+            .clone()
+            .filter_map(|run| main_blocking(matrix, run, now, t))
+            .collect();
         if !blocking.is_empty() {
             return State::Red { blocking };
         }
-        return evaluate_fast(matrix, runs, first_seen, now, t);
+        let state = evaluate_fast(matrix, runs, first_seen, now, t);
+        if state == State::Green && scheduled.any(|run| unfinished_attempt(run, now, t, false)) {
+            return State::Pending;
+        }
+        return state;
     }
     // A full tip: the runs of main itself count; a run of another ref on the same commit does not.
     let own: Vec<Run> = runs.iter().filter(|r| r.on_ref(branch)).cloned().collect();
@@ -429,12 +453,27 @@ pub fn evaluate_for(
     if !blocking.is_empty() {
         return State::Red { blocking };
     }
+    let unfinished = runs
+        .iter()
+        .any(|run| unfinished_attempt(run, now, t, run.event == "push"));
     let push_done = push.is_some_and(|r| r.attempts.iter().any(|a| done(a, now, t)));
-    if push_done {
+    if push_done && !unfinished {
         State::Green
     } else {
         State::Pending
     }
+}
+
+/// An unfinished attempt holds the tip at the original start-age bound, or earlier when required.
+fn unfinished_attempt(run: &Run, now: i64, t: i64, include_young_first: bool) -> bool {
+    run.attempts
+        .iter()
+        .max_by_key(|attempt| attempt.number)
+        .is_some_and(|latest| {
+            let reached_start_bound = now.saturating_sub(latest.started) >= t;
+            (include_young_first || latest.number > 1 || reached_start_bound)
+                && !done(latest, now, t)
+        })
 }
 
 /// Keep idle schedules, which ran only select and ci-gate, out of the main verdict.
@@ -448,20 +487,6 @@ fn main_blocking(matrix: &Matrix, run: &Run, now: i64, t: i64) -> Option<Blockin
         return None;
     }
     blocking_of(matrix, run, now, t)
-}
-
-/// A red scheduled baseline also blocks tips admitted through a tested fast-forward.
-fn scheduled_failures(
-    branch: &str,
-    matrix: &Matrix,
-    runs: &[Run],
-    now: i64,
-    t: i64,
-) -> Vec<Blocking> {
-    runs.iter()
-        .filter(|run| run.event == "schedule" && run.on_ref(branch))
-        .filter_map(|run| main_blocking(matrix, run, now, t))
-        .collect()
 }
 
 /// Every read of one observation pass. Errors are partial reads; the pass starts over.

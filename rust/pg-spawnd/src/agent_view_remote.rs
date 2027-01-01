@@ -54,6 +54,7 @@ pub(super) fn response_with_registry(
         unread["failed_sources"] = failed_sources(entry);
         unread["resources"] = resources;
         unread["disks"] = entry["disks"].clone();
+        super::agent_view_projection::session_wire::transfer(&mut unread, entry);
         keep_drive(&mut unread, entry);
         name_missing_disks(&mut unread, entry);
         set_loads(&mut unread, loads);
@@ -71,6 +72,7 @@ pub(super) fn response_with_registry(
         "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>(),
         "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
         "resources":resources,"disks":entry["disks"]});
+    super::agent_view_projection::session_wire::transfer(&mut read, entry);
     keep_drive(&mut read, entry);
     name_missing_disks(&mut read, entry);
     set_loads(&mut read, loads);
@@ -108,8 +110,7 @@ pub(super) fn dated(mut entry: Value) -> Value {
 }
 /// Ask one host for its local inventory over SSH, in the state directory configured for it. An
 /// ssh that ends with its failure at once is run a second time within what is left of the time
-/// limit. A remote shell that itself returns 255 is asked again as well. The inventory only
-/// reads; of a configured environment file the second try repeats what every try does: the
+/// limit. A remote shell that itself returns 255 is asked again as well. On every try, the
 /// shell of a POSIX host sources it, the step runner of a WSL guest parses it as assignments.
 /// Without a file there is nothing to repeat. The journal gets one line: the last failure, or
 /// the first one when the second try did not fail.

@@ -112,10 +112,10 @@ fn cached_remote_finding_retains_the_host_for_acknowledgement() {
     })
     .unwrap();
     std::fs::write(local.root.join("collect/overseer/broken.json"), "{").unwrap();
-    let target = super::collect::cached_target(&local, "overseer", id, &targets)
+    let target = super::inbox_ack::cached_target(&local, "overseer", id, &targets, |_| true)
         .unwrap()
         .unwrap();
-    assert_eq!(target.id, "fixture");
+    assert_eq!(target.target.id, "fixture");
 }
 
 /// A corrupt or unwritable per-host cache leaves the rest of the collection available.
@@ -136,7 +136,9 @@ fn one_cache_failure_does_not_abort_collection() {
     ];
     let cache = dir.path().join("collect/overseer");
     let remote = Store::new(&dir.path().join("remote"));
-    let body = serde_json::to_string(&fire(&remote, 1, Severity::Urgent)).unwrap();
+    let mut findings = fire(&remote, 1, Severity::Urgent);
+    findings[0].host = "broken-write".into();
+    let body = serde_json::to_string(&findings).unwrap();
     std::fs::create_dir_all(cache.join("broken-write.json")).unwrap();
     std::fs::write(cache.join("broken-read.json"), "{").unwrap();
     let rows = collect(&store, "overseer", 1000, &targets, |target, _| {
@@ -157,10 +159,11 @@ fn one_cache_failure_does_not_abort_collection() {
     );
     assert_eq!(rows[1].findings.len(), 1);
     assert_eq!(store.read().unwrap().list("overseer", 1000).len(), 1);
-    let found = super::collect::fresh_target(
+    let found = super::inbox_ack::fresh_target(
         &targets,
         "overseer",
         &rows[1].findings[0].id,
+        |_| true,
         |target, _| {
             if target.id == "broken-write" {
                 Ok(format!("RUNNER OK broken-write 0s\n{body}"))
@@ -171,7 +174,7 @@ fn one_cache_failure_does_not_abort_collection() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(found.id, "broken-write");
+    assert_eq!(found.target.id, "broken-write");
 }
 
 /// Collection and acknowledgement use the same guest command prefix.

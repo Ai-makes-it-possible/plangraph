@@ -284,3 +284,57 @@ fn an_empty_run_root_setting_is_unset_and_an_empty_place_in_the_list_is_skipped(
     assert_eq!(state("runs:"), json!({"state":"empty"}));
     assert_eq!(state("::runs"), json!({"state":"empty"}));
 }
+
+/// The normal collector records the private page and counts its malformed lines.
+#[test]
+fn collection_stores_private_harness_sessions_and_coverage() {
+    use pg_worker_core::resource_history::harness::{self, Coverage, Inbox, Page, Session, Tokens};
+    let queue = Queue::new();
+    let last = chrono::DateTime::parse_from_rfc3339(WINDOW[0])
+        .unwrap()
+        .timestamp();
+    let id = harness::session_tag("fixture writer");
+    let page = Page {
+        records: vec![Session {
+            id: id.clone(),
+            repository: harness::repository_tag("github.com", REPO),
+            last: Some(last),
+            ended: Some(last),
+            role: Some("implement".into()),
+            skipped_lines: 1,
+            tokens: Some(Tokens {
+                total: 8,
+                ..Tokens::default()
+            }),
+            ..Session::default()
+        }],
+        coverage: Coverage {
+            skipped_lines: 1,
+            ..Coverage::default()
+        },
+    };
+    Inbox::record(
+        &queue.path(harness::INBOX),
+        &[json!({
+            "host":"fixture-node","readable":true,(harness::SOURCE):page
+        })],
+        last,
+    )
+    .unwrap();
+    let output = collect(&queue, WINDOW, &[]);
+    assert_eq!(output["sources"][harness::SOURCE]["state"], "unreadable");
+    let db = queue.db();
+    let stored: String = db
+        .query_row(
+            "SELECT session_id FROM throughput_harness_session WHERE repo=?1",
+            [REPO],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, id);
+    assert_eq!(
+        sum(&queue, "SELECT skipped FROM throughput_harness_coverage"),
+        1
+    );
+    assert!(!output.to_string().contains(&id));
+}

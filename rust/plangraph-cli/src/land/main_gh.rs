@@ -137,11 +137,10 @@ impl<G: Github> GhSource<G> {
         Ok(super::ci_full::attempts(statuses, &tree, ci_publisher()))
     }
 
-    fn attempt(&mut self, run: u64, number: u32) -> Result<Attempt, String> {
-        let info = self
-            .gh
-            .value(&format!("actions/runs/{run}/attempts/{number}"))?;
-        let rows = self.gh.pages(
+    /// Read the workflow attempt and all pages of its own jobs, including step completion evidence.
+    pub(crate) fn attempt(gh: &mut G, run: u64, number: u32) -> Result<Attempt, String> {
+        let info = gh.value(&format!("actions/runs/{run}/attempts/{number}"))?;
+        let rows = gh.pages(
             &format!("actions/runs/{run}/attempts/{number}/jobs?per_page=100"),
             Some("jobs"),
         )?;
@@ -154,6 +153,15 @@ impl<G: Github> GhSource<G> {
                 tests: vec![],
             })
             .collect();
+        let completion_times = rows
+            .iter()
+            .flat_map(|job| {
+                std::iter::once(job).chain(job["steps"].as_array().into_iter().flatten())
+            })
+            .filter(|row| row["status"] == "completed")
+            .map(|row| epoch(row, "completed_at"))
+            .filter(|at| *at != 0)
+            .collect();
         Ok(Attempt {
             number,
             status: info["status"].as_str().unwrap_or("queued").to_owned(),
@@ -164,6 +172,7 @@ impl<G: Github> GhSource<G> {
             } else {
                 0
             },
+            completion_times,
             tier: tier_of(&jobs, &rows),
             jobs,
         })
@@ -213,7 +222,7 @@ impl<G: Github> Source for GhSource<G> {
             let latest = row["run_attempt"].as_u64().unwrap_or(1) as u32;
             let mut attempts = Vec::new();
             for n in 1..=latest {
-                attempts.push(self.attempt(id, n)?);
+                attempts.push(Self::attempt(&mut self.gh, id, n)?);
             }
             let looks_fast = attempts.last().is_some_and(|a| a.tier == "fast");
             if (is_pr || looks_fast) && cache.is_none() {

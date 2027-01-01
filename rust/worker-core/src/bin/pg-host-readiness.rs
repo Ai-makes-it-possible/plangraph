@@ -2,7 +2,7 @@ use pg_worker_core::{
     cargo_build_target,
     disk_runtime::{disk_space, DiskSpace},
     host_profile::HostProfile,
-    host_readiness::{self, Native, Record, Report, WRITER_SANDBOX},
+    host_readiness::{self, credential_probe, Native, Record, Report, WRITER_SANDBOX},
     hosts::HostRegistry,
 };
 
@@ -32,6 +32,11 @@ use std::{
 /// Prepare a standalone clone or report readiness for the selected host.
 fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::Result<bool> {
     let first = args.next();
+    match first.as_deref() {
+        Some("--credential-probe") => return credential_probe::run(args, out).map(|()| true),
+        Some(credential_probe::CHILD) => return credential_probe::child(args, out).map(|()| true),
+        _ => {}
+    }
     if first.as_deref() == Some("--child-start") {
         return Ok(true);
     }

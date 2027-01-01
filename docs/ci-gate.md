@@ -200,7 +200,11 @@ runs, reports the idle run and records no coverage. Code merge
 groups and scheduled baselines record `full` or `selected` in
 `ci-main-coverage`, bound to the workflow run and attempt. Proof requires both
 the trusted status and a successful matching attempt. Pushes can still skip
-suites using a successful queue attempt when the cache keys exist. A push that
+suites using a successful queue attempt when the cache keys exist. The keys hash
+`rust/Cargo.lock` and `rust/worker/Cargo.lock` at the start of a job and the jobs
+save at its end, so a lock file that an unlocked cargo call rewrites would save
+under another key and the push would never find its own; a test runs
+`cargo metadata --locked` on both manifests to keep them current. A push that
 reuses coverage publishes no full receipt or full-run timing artifacts.
 The scheduled changelog job skips its range check because the landing checks
 already covered the changed range.
@@ -520,6 +524,9 @@ caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error
 if its directory is absent. The record helper also bounds reads from regular
 files for [ended-run process cleanup](operations/worker-disks.md#ended-run-processes).
+For a ready handover, the spawner calls `private_temp_dir` for the frozen
+handoff and card and for the restart prompt backup. On Unix the helper
+creates each directory with mode `0700` even when the process umask is zero.
 A write with a time limit passes a check that runs before it starts and directly before the rename; past the limit nothing is published and no temporary file stays.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
@@ -838,3 +845,5 @@ They also check host apt calls for a deadline and a three-attempt retry loop.
 The policy check rejects new whole-file content reads by `pytest_ignore_collect`,
 including hooks defined conditionally and reads delegated to module-level helpers.
 Use individually named skips with reasons for tests that need an exception.
+
+A build work mount whose top directory belongs to another account still counts as writable when its own `plangraph` folder on the same filesystem is writable for the build user; every other ownership and mount check is unchanged.

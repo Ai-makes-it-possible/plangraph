@@ -71,6 +71,7 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
     assert_eq!(rows.len(), HISTORY_SAMPLES);
     assert_eq!(rows[0].ts, 120);
     let row = rows.last().unwrap();
+    assert_eq!(row.ts, now);
     fleet_collect::publish(
         state.path(),
         &registry,
@@ -79,7 +80,9 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
         ready,
     )
     .unwrap();
-    assert_eq!(fleet_series::read(&path).unwrap().last().unwrap().ts, now);
+    let retry_history = fleet_series::read(&path).unwrap();
+    assert_eq!(retry_history.len(), HISTORY_SAMPLES);
+    assert_eq!(retry_history.last().unwrap().ts, now);
     let request =
         admission::shadow::read(state.path(), "implement", now + 1, || Ok(registry.clone()))
             .unwrap()
@@ -128,6 +131,57 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
             );
         }
     }
+}
+
+/// A peer that names itself by an alias the registry lists is that peer, not another computer.
+#[test]
+fn a_peer_reading_under_a_registered_alias_is_collected() {
+    let state = tempfile::tempdir().unwrap();
+    let mut peer = writer_host(state.path(), "heather", "ssh");
+    peer["aliases"] = json!(["heath"]);
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"fern",
+        "hosts":[writer_host(state.path(), "fern", "local"),peer]})
+        .to_string(),
+    )
+    .unwrap();
+    fleet_collect::publish(
+        state.path(),
+        &registry,
+        || 1000,
+        |host| {
+            Ok(observed(
+                if host.id == "heather" {
+                    "heath"
+                } else {
+                    &host.id
+                },
+                1000,
+            ))
+        },
+        |_| Err("fixture has no readiness".into()),
+    )
+    .unwrap();
+    let rows = fleet_series::read(&state.path().join("fleet/heather.ndjson")).unwrap();
+    assert!(rows[0].reachable, "{rows:?}");
+    let other = |name: &str| {
+        fleet_collect::publish(
+            state.path(),
+            &registry,
+            || 1000,
+            |host| {
+                Ok(observed(
+                    if host.id == "heather" { name } else { &host.id },
+                    1000,
+                ))
+            },
+            |_| Err("fixture has no readiness".into()),
+        )
+        .unwrap();
+        fleet_series::read(&state.path().join("fleet/heather.ndjson")).unwrap()
+    };
+    // Another computer's name is still refused.
+    assert!(!other("fern").last().unwrap().reachable);
 }
 
 /// A corrupt history gets reported after the other histories and placement file are published.
@@ -191,11 +245,14 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     let mut wsl = host("heather", "ssh");
     wsl["wsl_distro"] = json!("Fixture");
     wsl["ssh_target"] = json!("heather");
-    wsl["env"] = json!({"PG_HOST_ROLES":"keeper"});
+    let peer_path = home.path().join("peer-state/fleet/local.json");
+    wsl["state_dir"] = json!(home.path().join("peer-state"));
+    wsl["aliases"] = json!(["return-alias"]);
     wsl["warmup"]["ramp_mb"]["implement"] = json!(8192);
     let mut local = host("fern", "local");
     local["aliases"] = json!(["fern-box"]);
     local["writer_places"] = json!(1);
+    local["env"] = json!({"PG_FLEET_READY_CONTROLLER":"RETURN-ALIAS"});
     fs::write(
         config.join("hosts.json"),
         json!({"version":1,"self":"fern",
@@ -205,10 +262,11 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     .unwrap();
     let ready_dir = home.path().join(".local/state/plangraph/host-ready");
     fs::create_dir_all(&ready_dir).unwrap();
-    let checked_at = chrono::DateTime::from_timestamp(at as i64 - 130, 0).unwrap();
+    let checked_at = chrono::DateTime::from_timestamp(at as i64 - 130, 123_000_000).unwrap();
     let report = |host, ok, failures| {
         json!({"host":host,"ok":ok,"checked_at":checked_at.to_rfc3339(),"reachable":true,
-            "failures":failures,"sandbox_ok":true,"tools_ok":true,"disk_free_gb":300,
+            "failures":failures,"sandbox_ok":true,"tools_ok":true,"tokens_ok":true,
+            "trust_ok":true,"keeper_ok":true,"run_root_ok":true,"disk_free_gb":300,
             "cargo_build":{"free_bytes":200_u64 << 30}})
     };
     fs::write(
@@ -221,8 +279,12 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
         report("juniper", true, json!([])).to_string(),
     )
     .unwrap();
+    let controller_report = home
+        .path()
+        .join("guest/.local/state/plangraph/host-ready/heather.json");
+    fs::create_dir_all(controller_report.parent().unwrap()).unwrap();
     fs::write(
-        home.path().join("keeper.json"),
+        &controller_report,
         report(
             "heather",
             false,
@@ -249,44 +311,21 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     let legacy_peer = serde_json::to_value(observed("heather", at)).unwrap();
     let mut peer_with_disk = legacy_peer.clone();
     peer_with_disk["state_disk_free_bytes"] = json!(125_u64 << 30);
-    let peer_path = home.path().join("peer.json");
+    fs::create_dir_all(peer_path.parent().unwrap()).unwrap();
     fs::write(&peer_path, peer_with_disk.to_string()).unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        bin.join("ssh"),
-        r#"#!/bin/sh
-case "$6" in
-    heather)
-        if [ "$7" = 'exec cat -- ~/.local/state/plangraph/host-ready/heather.json' ]; then
-            exec /bin/cat "$HOME/keeper.json"
-        fi
-        if [ "$7" = "cat -- '$HOME/state/fleet/local.json'" ]; then exec /bin/cat "$HOME/peer.json"; fi
-        case "${11}" in
-            sh)
-                [ "${12}" = "-c" ] || exit 9
-                [ "${13}" = '"exec cat -- ~/.local/state/plangraph/host-ready/heather.json"' ] || exit 9
-                exec /bin/cat "$HOME/keeper.json"
-                ;;
-        esac
-        [ "$7 $8 $9 ${10} ${11} ${12}" = "wsl.exe --distribution Fixture --exec cat --" ] || exit 9
-        [ "${13}" = "$HOME/state/fleet/local.json" ] || exit 9
-        exec /bin/cat "$HOME/peer.json"
-        ;;
-    juniper) exec /bin/sleep 30 ;;
-    *) exit 9 ;;
-esac
-"#,
-    );
-    let sample = || {
+    fixtures::fake_fleet_ssh(&bin);
+    let sample = |transport: &str| {
         Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
             .env_clear()
             .env("HOME", home.path())
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("PATH", &bin)
+            .env("FIXTURE_TRANSPORT", transport)
             .arg("sample")
             .output()
             .unwrap()
     };
-    let reply = sample();
+    let reply = sample("wsl");
     assert!(reply.status.success(), "{reply:?}");
     let output = String::from_utf8(reply.stdout).unwrap();
     let lines: Vec<serde_json::Value> = output
@@ -318,12 +357,14 @@ esac
     assert_eq!(request["demand"]["mem_mb"], 8192);
     assert_eq!(request["hosts"][0]["placement_open"], false);
     assert_eq!(request["hosts"][0]["running_writers"], 1);
+    assert_eq!(request["hosts"][1]["running_writers"], 1);
     assert_eq!(request["hosts"][0]["work_free_bytes"], 300_u64 << 30);
     assert_eq!(
         request["hosts"][1]["work_free_bytes"],
         serde_json::Value::Null
     );
     fixtures::assert_disk_observations(&state, &request, &local);
+    let peer_load = request["hosts"][1]["load1"].as_f64();
     let choice = admission::decide(&serde_json::from_value(request).unwrap()).unwrap();
     assert!(
         choice.refusals.iter().any(|r| r.host == "heather"
@@ -336,7 +377,9 @@ esac
         .pop()
         .unwrap();
     assert_eq!(row.ts, at);
+    assert_eq!(row.ts, lines[1]["reading_at"].as_u64().unwrap());
     assert_eq!(row.cpu_load, Some(2.0));
+    assert_eq!(row.cpu_load, peer_load);
     let down = fleet_series::read(&state.join("fleet/juniper.ndjson"))
         .unwrap()
         .pop()
@@ -346,25 +389,33 @@ esac
     let mut registry: serde_json::Value =
         serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();
     registry["hosts"].as_array_mut().unwrap().truncate(2);
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    fixtures::assert_controller_destination_timeout(&controller_report, &sample);
     registry["hosts"][1]
         .as_object_mut()
         .unwrap()
         .remove("wsl_distro");
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
-    let posix = sample();
+    fs::write(
+        &controller_report,
+        report("heather", false, json!(["doctor: failed"])).to_string(),
+    )
+    .unwrap();
+    let posix = sample("posix");
     assert!(posix.status.success(), "{posix:?}");
     let stdout = String::from_utf8(posix.stdout).unwrap();
     let peer: serde_json::Value = serde_json::from_str(stdout.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(peer["collected"], true, "{peer}");
     let refusal = peer["readiness_refusal"].as_str().unwrap();
     assert!(refusal.contains("doctor: failed"), "{refusal}");
 
     fs::write(
-        ready_dir.join("heather.json"),
+        &controller_report,
         report("heather", true, json!([])).to_string(),
     )
     .unwrap();
     let peer_reading = || {
-        let reply = sample();
+        let reply = sample("posix");
         assert!(reply.status.success(), "{reply:?}");
         let request: serde_json::Value = serde_json::from_slice(
             &fs::read(state.join("placement-shadow/implement.json")).unwrap(),
@@ -373,24 +424,23 @@ esac
         request["hosts"][1].clone()
     };
     let healthy = peer_reading();
-    assert_eq!(healthy["state_disk_free_bytes"], 125_u64 << 30);
-    assert_eq!(healthy["work_free_bytes"], 300_u64 << 30);
-    assert_eq!(healthy["cargo_free_bytes"], 200_u64 << 30);
-    assert_eq!(healthy["mem_available_mb"], 16000);
-    assert_eq!(healthy["load1"], 2.0);
-    assert_eq!(healthy["running_writers"], 1);
+    fixtures::assert_controller_projection(&healthy, checked_at);
+    fixtures::assert_chooser_selects_peer(&state);
     fs::write(&peer_path, legacy_peer.to_string()).unwrap();
     let legacy = peer_reading();
     assert!(legacy["state_disk_free_bytes"].is_null());
     assert_eq!(legacy["work_free_bytes"], healthy["work_free_bytes"]);
     assert_eq!(legacy["mem_available_mb"], healthy["mem_available_mb"]);
+    fixtures::assert_blocked_peer_snapshot(&peer_path, &sample);
+    fs::write(&peer_path, legacy_peer.to_string()).unwrap();
+    fixtures::assert_stale_snapshot(&peer_path, at, &peer_reading);
     fixtures::assert_peer_diagnostics(&peer_path, &legacy_peer, peer_reading);
     // A local publication failure still writes the outage and is visible to systemd.
     registry["hosts"].as_array_mut().unwrap().truncate(1);
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     fs::remove_file(state.join("fleet/local.json")).unwrap();
     fs::create_dir(state.join("fleet/local.json")).unwrap();
-    let failed = sample();
+    let failed = sample("posix");
     assert!(!failed.status.success(), "{failed:?}");
     let outage: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
     assert_eq!(outage["collected"], false);

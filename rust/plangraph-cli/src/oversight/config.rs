@@ -1,3 +1,4 @@
+use pg_worker_core::run::record::valid_item_key;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,6 +9,76 @@ pub(super) const BUILTIN: &str = concat!(
     include_str!("timers.toml")
 );
 pub(super) const RUNNER_PERIOD: i64 = 60;
+
+#[cfg(test)]
+pub(super) const OWNER: &str = r#"
+owner_role = "routing"
+owner_item = "fixture:FIX-CHECK"
+"#;
+
+/// Construct an isolated registry with one check.
+#[cfg(test)]
+pub(super) fn fixture_config(check: &str, period: i64, ownership: &str) -> Result<Config, String> {
+    Config::parse(&format!(
+        r#"
+[[check]]
+id = "{check}"
+signal = "fixture"
+algorithm = "threshold"
+period = {period}
+hosts = ["all"]
+dedup = "{check}:<host>:<subject>"
+to = ["overseer", "orchestrator"]
+limit = 2
+{ownership}
+"#
+    ))
+}
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RegistryOwner {
+    Unavailable,
+    Unassigned,
+    Assigned { role: String, item: String },
+}
+
+impl RegistryOwner {
+    /// Resolve the check mapping in one host's effective registry.
+    pub(super) fn resolve(config: Option<&Config>, check: &str) -> Self {
+        let Some(config) = config else {
+            return Self::Unavailable;
+        };
+        let Some(row) = config.check.iter().find(|row| row.id == check) else {
+            return Self::Unavailable;
+        };
+        row.ownership()
+            .map_or(Self::Unassigned, |(role, item)| Self::Assigned {
+                role: role.into(),
+                item: item.into(),
+            })
+    }
+
+    /// Decode additive ownership evidence from an emitting host.
+    pub(super) fn reported(value: &serde_json::Value) -> Self {
+        match serde_json::from_value(value.clone()) {
+            Ok(Self::Assigned { role, item }) if valid_id(&role) && valid_item_key(&item) => {
+                Self::Assigned { role, item }
+            }
+            Ok(Self::Unassigned) => Self::Unassigned,
+            _ => Self::Unavailable,
+        }
+    }
+
+    /// The text view distinguishes unavailable metadata from an empty mapping.
+    pub(super) fn fields(&self) -> (&str, &str) {
+        match self {
+            Self::Unavailable => ("unavailable", "unavailable"),
+            Self::Unassigned => ("unassigned", "unassigned"),
+            Self::Assigned { role, item } => (role, item),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +91,8 @@ pub(super) struct Check {
     pub hosts: Vec<String>,
     pub dedup: String,
     pub to: Vec<String>,
+    owner_role: Option<String>,
+    owner_item: Option<String>,
     #[serde(default = "clear_default")]
     pub clear_after: u32,
     #[serde(default)]
@@ -75,6 +148,11 @@ impl Config {
             {
                 return Err(format!("invalid or duplicate check row {}", row.id));
             }
+            match (row.owner_role.as_deref(), row.owner_item.as_deref()) {
+                (None, None) => (),
+                (Some(role), Some(item)) if valid_id(role) && valid_item_key(item) => (),
+                _ => return Err(format!("invalid ownership mapping for check {}", row.id)),
+            }
         }
         let mut units = BTreeSet::new();
         for timer in &config.timer {
@@ -112,6 +190,11 @@ pub(super) fn valid_id(name: &str) -> bool {
 }
 
 impl Check {
+    /// The role and item explicitly assigned to this check.
+    pub fn ownership(&self) -> Option<(&str, &str)> {
+        self.owner_role.as_deref().zip(self.owner_item.as_deref())
+    }
+
     pub fn applies(&self, roles: &BTreeSet<String>) -> bool {
         self.hosts
             .iter()
@@ -127,6 +210,8 @@ impl Check {
             hosts: vec!["all".into()],
             dedup: "oversight.blind:<check>:<host>".into(),
             to: vec!["overseer".into()],
+            owner_role: None,
+            owner_item: None,
             clear_after: clear_default(),
             limit: 0,
             urgent: 3,
@@ -143,6 +228,8 @@ impl Check {
             hosts: vec!["all".into()],
             dedup: id.into(),
             to: vec!["overseer".into()],
+            owner_role: None,
+            owner_item: None,
             clear_after: clear_default(),
             limit: 0,
             urgent: 0,
