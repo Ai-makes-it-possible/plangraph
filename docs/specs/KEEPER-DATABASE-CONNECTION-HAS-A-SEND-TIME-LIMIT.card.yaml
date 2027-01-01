@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-DATABASE-CONNECTION-HAS-A-SEND-TIME-LIMIT": {
+      "outcome": "Bound a dead Keeper PostgreSQL connection with unacknowledged data to a one-minute send timeout by default.",
+      "read_set": [
+        "src/plangraph/keeper/db_pg.py",
+        "src/plangraph/keeper/messages_poll.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/pg_send_timeout.rs",
+        "rust/plangraph-cli/tests/keeper_pg_send_timeout.rs",
+        "docs/keeper-operations.md",
+        "docs-map.d/b4175e89dc0a07f2c49ba877d24342c16c193f2b91af4ddca4d6cbee71e8efb3.map",
+        "changelog.d/KEEPER-DATABASE-CONNECTION-HAS-A-SEND-TIME-LIMIT.md"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "PLANGRAPH_REQUIRE_TEST_PG=1 cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_pg_send_timeout",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 20000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

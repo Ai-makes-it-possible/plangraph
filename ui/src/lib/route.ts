@@ -12,7 +12,18 @@ export type ProjectRoute = {
   item: string | null
   /** The items of the phase are shown as a graph, not as a list. */
   graph: boolean
+  wishes?: boolean
 }
+
+export type DecisionFilters = {
+  project?: string
+  by?: "human" | "agent" | "unknown"
+  from?: string
+  through?: string
+  search?: string
+}
+
+export type DecisionsRoute = { page: "decisions"; id: string | null; filters?: DecisionFilters }
 
 export type Route =
   | { page: "projects" }
@@ -20,6 +31,7 @@ export type Route =
   | { page: "pulls" }
   | { page: "settings" }
   | { page: "telemetry" }
+  | DecisionsRoute
   /** The list of what waits for the owner or of the past, or one of them by its key. */
   | { page: "questions"; key: string | null; history?: boolean }
   /** The old page's `#sel=<key>` address. */
@@ -68,6 +80,7 @@ function parseOld(text: string): Route {
   const key = oldValue(fields.get("sel"))
   if (key) return { page: "item", key }
   const tab = oldValue(fields.get("pg"))
+  if (tab === "decisions") return { page: "decisions", id: null }
   // Which boxes were open says something only about the graph and the table.
   const drawn = tab === "" || tab === "graph" || tab === "table"
   const only = (name: string) => {
@@ -80,6 +93,7 @@ function parseOld(text: string): Route {
   return { page: Object.hasOwn(OLD_TABS, tab) ? OLD_TABS[tab]! : "projects" }
 }
 
+/** Read durable page, selection and filter state from the hash. */
 export function parseHash(hash: string): Route {
   const text = hash.replace(/^#/, "")
   if (!text.startsWith("/")) return parseOld(text)
@@ -92,6 +106,18 @@ export function parseHash(hash: string): Route {
   const project = rest.join("/")
   // A key holds a colon, so no key reads "history".
   if (head === "questions") return project === "history" ? { page: "questions", key: null, history: true } : { page: "questions", key: project ? decode(project) : null }
+  if (head === "decisions") {
+    const params = new URLSearchParams(query)
+    const by = params.get("by")
+    const filters: DecisionFilters = {
+      project: params.get("project") || undefined,
+      by: by === "human" || by === "agent" || by === "unknown" ? by : undefined,
+      from: params.get("from") || undefined,
+      through: params.get("through") || undefined,
+      search: params.get("q") || undefined,
+    }
+    return { page: "decisions", id: project ? decode(project) : null, ...(Object.values(filters).some(Boolean) && { filters }) }
+  }
   if (head !== "project" || !project) return { page: "projects" }
   // Split before decoding, so that an encoded separator stays part of its value.
   const params = new Map(
@@ -118,9 +144,11 @@ export function parseHash(hash: string): Route {
     phase: params.has("phase") ? decode(params.get("phase")!) : null,
     item: value("item"),
     graph: params.get("view") === "graph",
+    ...(params.get("wishes") === "1" && { wishes: true }),
   }
 }
 
+/** Write a shareable address for a page and its current selection. */
 export function hrefOf(route: Route): string {
   if (route.page === "projects") return "#/"
   if (route.page === "now") return "#/now"
@@ -129,6 +157,15 @@ export function hrefOf(route: Route): string {
   if (route.page === "settings") return "#/settings"
   if (route.page === "item") return `#sel=${encodeURIComponent(route.key)}`
   const e = encodeURIComponent
+  if (route.page === "decisions") {
+    const { project, by, from, through, search } = route.filters ?? {}
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries({ project, by, from, through, q: search })) {
+      if (value) params.set(key, value)
+    }
+    const suffix = params.toString()
+    return `#/decisions${route.id ? `/${e(route.id)}` : ""}${suffix ? `?${suffix}` : ""}`
+  }
   // A colon is part of every key and needs no escape here.
   if (route.page === "questions") {
     if (route.key === null) return route.history ? "#/questions/history" : "#/questions"
@@ -140,6 +177,7 @@ export function hrefOf(route: Route): string {
     route.phase !== null ? `phase=${e(route.phase)}` : "",
     route.item !== null ? `item=${e(route.item)}` : "",
     route.graph ? "view=graph" : "",
+    route.wishes ? "wishes=1" : "",
   ].filter(Boolean)
   return `#/project/${e(route.project)}${query.length ? `?${query.join("&")}` : ""}`
 }
@@ -212,8 +250,11 @@ export function moveOldQuery() {
   dispatchEvent(new HashChangeEvent("hashchange"))
 }
 
+/** Read the current address without installing any navigation observers. */
+export const useHashValue = () => useSyncExternalStore(subscribe, () => location.hash)
+
 export function useHash(): string {
-  const hash = useSyncExternalStore(subscribe, () => location.hash)
+  const hash = useHashValue()
   useEffect(markSteps, [])
   useEffect(moveOldQuery, [])
   // Read anew: the step above may have changed the address since `hash` was read.

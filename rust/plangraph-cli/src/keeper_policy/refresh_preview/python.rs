@@ -1,15 +1,20 @@
 //! Bind the installed Keeper interpreter for the daemon and offline preview.
 //! The configured runtime must match the Python version already linked into the CLI.
 mod batch;
+mod batch_graph;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;
+mod claim_activity;
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 mod close_memory_test;
 mod commit_alias;
 mod daemon;
-mod decision_reads;
+pub use daemon::run_keeper_daemon;
+pub(super) mod decision_reads;
+pub(super) mod decision_rows;
 mod delivery;
+mod dep_audit;
 pub(super) mod deployment;
 mod deployment_graph;
 pub(super) mod feeder_backoff;
@@ -24,6 +29,7 @@ mod moved;
 pub(super) mod named_close;
 mod part_reconcile;
 pub(super) mod pr_list;
+mod project_access;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;
@@ -32,6 +38,7 @@ pub(super) mod request_rss;
 pub(super) mod review_return;
 pub(super) mod scheduled_close;
 pub(super) mod snapshot_cache;
+mod spawner_claims;
 mod spec_prerequisites;
 mod startup;
 mod trace;
@@ -364,4 +371,12 @@ pub(super) fn bind_embedded_snapshot_cache() -> Result<()> {
     let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
     py.bind_deployment()?;
     py.bind_snapshot_cache()
+}
+
+impl Object<'_> {
+    /// Borrow this interpreter's object while attached to the same runtime.
+    fn to_bound<'py>(&self, py: pyo3::Python<'py>) -> pyo3::Bound<'py, pyo3::PyAny> {
+        // Object owns the pointer, and from_borrowed_ptr takes a separate reference.
+        unsafe { pyo3::Bound::from_borrowed_ptr(py, self.value.cast()) }
+    }
 }

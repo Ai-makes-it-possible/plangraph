@@ -77,14 +77,10 @@ A legacy item already declaring only `[decision]` can close on a verified exact
 that declaration retain the kind/tier refusal. Current-epoch evidence, origin/main
 proof, claimant authorization and operator-task restrictions still apply.
 
-## 2. One agent, one task
+## 2. Ownership and write scopes
 
-- Every task item is owned by **exactly one agent** for its whole life. No second agent edits that
-  task's files; no agent works on two tasks at once. Exception: in the `batch` work mode
-  (unattended-orchestration Work modes, rule 3.41) one strong writer owns a brief of several
-  related tasks; each task still has that one owner and write sets stay disjoint between writers.
-- Planned file scopes are **disjoint** (enforced on cards as `write_set` overlap). If two tasks
-  would touch the same file, merge them into one task (consolidation, not locking).
+- Use [phase-batch orchestration](../phase-batch-orchestration/SKILL.md) for the chain, item fields, batch ownership and dispatch.
+- Assign each isolated piecewise task one writer. Keep concurrent write sets disjoint.
 - Implementers work in their own worktree/branch; the phase agent merges. No repo-wide git
   operations while agents run (`git reset --hard`, `clean`, `stash`, `gc`, `worktree prune`).
 - The spawner provides the toolchain in the brief: lint, test and format commands, the coding
@@ -94,8 +90,8 @@ proof, claimant authorization and operator-task restrictions still apply.
 
 L1 writes no code. An L2 orchestrator may write a fix itself only when it is **at most ~10 changed
 lines** and touches **no auth, access or secrets** code; anything larger or in those areas goes
-to an L3 writer. Such a fix still gets **2 seats plus the judge** like any other change, and the
-lane record names `Writer: L2` (commit trailer `Writer: L2`). Every L1 and L2 brief carries this
+to an L3 writer. Apply the configured [review policy](../batch-writer/SKILL.md#review-policy) and
+record `Writer: L2` (commit trailer `Writer: L2`). Every L1 and L2 brief carries this
 clause (`references/task-contract.md`, "Orchestrator briefs").
 
 ## 3. Task contract: a complete spec, no size cap
@@ -214,10 +210,10 @@ ops:
    Before bulk research, run `python -m plangraph.spawner.cli route --role research --card @card.json --json`.
    Read `agy_quota_states` for the shared Argon and Hydrogen pool and its booked reset before dispatch.
    These output limits do not replace the registry's staffing or routing policy.
-3. Merge into one plan with phases, tasks, edges and risks.
+3. Merge into one plan with phases, tasks, edges and risks, starting with the [chain](../phase-batch-orchestration/SKILL.md#chain-and-session).
    Briefs say why the work exists, what it unblocks and what the last attempt did.
    State retries as facts only; use the Wording guide in `references/task-contract.md`.
-4. Include one review seat under AGENTS.md. A round begun by a Claude writer needs one review seat of a non-Claude family different from the writer. Routing stays with the keeper.
+4. Route the plan's review through Keeper. A round begun by a Claude writer needs one review seat of a non-Claude family different from the writer.
 5. Refine; record what was accepted and rejected. Output: an approved plan in the plan graph,
    delivered ONLY as a plan-graph batch (`data/updates/<date>-<name>.yaml`, create/edit/priority
    ops, applied by the plangraph L1 after a router OK) carrying **tasks + cards** — every task
@@ -233,11 +229,8 @@ ops:
    `--role research` run of another family than the author, tagged points, one correction
    round, then the spec is final and open points go to the implementer. When no such leg
    serves, the launch waits and the orchestrator reports it; no other role or family stands in.
-4. Spawn implementers by card via plangraph-spawn (`python3 tools/plangraph-spawn.py spawn --card @card.json --role implement ...`): independent tasks in parallel, dependent ones in order.
-5. Spawn reviewers per task or batch by card via plangraph-spawn (`--role review --review-of RUN_ID`),
-   using the route table and the model order and family exclusions in AGENTS.md.
-6. Any failure creates a fix-task (section 8). The phase ends when every task is done and
-   reviewed; the phase agent sends a digest upward (section 9).
+4. Dispatch grouped work through [phase-batch orchestration](../phase-batch-orchestration/SKILL.md); use the original owning writer and review policy for its repairs.
+5. For explicitly piecewise work, use the implementer brief and section 8 on failure.
 
 **Project (Layer 1, medium effort).** Holds the intent, decides *when* a planning phase is needed
 (operator-driven), reads only digests, never raw agent output, and asks the operator through the
@@ -385,10 +378,8 @@ Each layer reads only the artifacts from the layer directly below it.
 
 ## 10. Model-family diversity
 
-Native Claude Code subagents are all Claude, so they give lens and tier diversity but not family
-diversity. Use the [plangraph spawner](../plangraph-spawn/SKILL.md) for cross-family
-research and review. Follow AGENTS.md for eligible reviewers and record any coverage shortfall.
-
+Use the [plangraph spawner](../plangraph-spawn/SKILL.md) for cross-family research and review.
+Apply the [review policy](../batch-writer/SKILL.md#review-policy) and record coverage shortfalls.
 ## 11. Checklist
 
 - [ ] Intent written at Layer 1; planning phase(s) scheduled by the operator
@@ -400,7 +391,7 @@ research and review. Follow AGENTS.md for eligible reviewers and record any cove
 - [ ] One design review and one correction round on the spec before its writer starts; open points are listed in the spec
 - [ ] Every task item has a card in the same batch; cards relative-pathed, risk tags explicit
 - [ ] One agent per task; implementers parallel only when independent
-- [ ] L1/L2 briefs carry the D-1272 small-fix clause; an L2 self-fix is <= ~10 lines, never auth/access/secrets, `Writer: L2`, 2 seats + judge
+- [ ] L1/L2 briefs carry the D-1272 small-fix clause; an L2 self-fix is <= ~10 lines, never auth/access/secrets, `Writer: L2`, configured review
 - [ ] Readiness and routing left to the keeper; refused cards answered from the planner queue
 - [ ] Reviewers cheap and cross-family; failures become fix-tasks (max 2) then escalate
 - [ ] Done reports, error records and the phase digest filed; plan-graph states updated

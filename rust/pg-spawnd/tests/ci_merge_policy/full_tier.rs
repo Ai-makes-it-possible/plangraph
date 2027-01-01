@@ -372,6 +372,9 @@ fn postgres_fixtures_run_only_integration_and_lifecycle_tests() {
     assert!(
         keeper.contains("kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))")
     );
+    assert!(keeper.contains(
+        "package(plangraph-cli) & kind(lib) & test(~keeper_rules::claim_activity_tests::spawner_claims::)"
+    ));
     assert!(spawner.contains("(package(pg-spawnd) & kind(test))"));
     assert!(targets.contains("--bin pg-spawnd"));
     assert!(spawner.contains(

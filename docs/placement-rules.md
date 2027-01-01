@@ -7,14 +7,24 @@ binary for CI and checks its origin and SHA-256; see [the prebuilt policy binary
 
 Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
-host's writer places.
+host's writer places. See [collected writer readings](feeder-decision-evidence.md#placement-report).
+
+The resource collector reports the numeric limits read from each computer's registry to [Settings](settings-page.md#registry-load-reports).
 
 Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued
 writer can hold its scope before it receives a writer place.
 
+Admission requires an item named in the launch card or brief. The spawning process's
+`PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a
+primary item, the first admitted key supplies it for run records.
+
+See [ordinary native receiver startup](spawner/PLACEMENT-RECEIVER-CAPACITY-GRANT-RETURN.md)
+for replay handling and corrected standalone build pins.
+
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
-host profile. It fixes local hardware at one writer place and supplies a
+host profile. The presence of `placement`, including an empty object, identifies a placement probe.
+It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
 builds, so disk refusal checks are independent of the runner's setup.
 
@@ -46,6 +56,10 @@ launch transports ([candidate projection](routing.md#rust-candidate-projection))
 
 ### Native writer places
 
+A hand-writer shell can use `plangraph rust-build env` to request the same
+admitted shared Cargo target as a native writer when it runs under a configured
+hand-writer root.
+
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
 [Settings](settings-page.md) reads the profile through the same `worker-core::hosts::trusted_checkout`.
@@ -75,10 +89,12 @@ A writer place does not raise a run's priority: a placed run starts below the
 host's own work ([priority of fleet work](operations/run-priority.md)).
 
 A spawn card may carry `writer_cap`; the feeder sets it to the limit it admitted
-against. Under the admission lock the spawner counts every run record of the
+against. A [trial pick](writer-feeder.md#trial-picks) seals that cap for inspection.
+Under the admission lock the spawner counts every run record of the
 computer that holds a writer place against that cap: native writers, hand runs,
-fleet sessions and controllers. Review, research, queued, parked and remote
-records do not count. A hand registration takes the same lock, so it lands before
+fleet sessions and controllers. The fleet sampler uses the same record rule.
+Review, research, queued, unknown, stopped, ended, released and remote records
+are excluded from the count. A hand registration takes the same lock, so it lands before
 the count or after the saved record. At the cap the start takes the full-place
 path (`no_writer_place`) and launches nothing. The cap stops the spawn that carries
 it; it does not refuse a hand start.
@@ -87,6 +103,9 @@ If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
+If a competing launch takes the final place, the queued writer returns to
+placement. A Linux batch that acquires its own epochs returns them when
+registration refuses the launch.
 
 Review seat admission refuses a saved route plan whose limit evidence is older than six hours
 (`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
@@ -126,8 +145,9 @@ snapshot and always serializes the field, including error plans. Without a
 snapshot, plans and route previews explicitly report
 `{host: null, reason: "placement_not_evaluated", free_mb: null}`; `route()` never
 performs readiness/health probing or reads local memory/swap for placement.
-Placement does not read the [host load counters](host-tools.md#host-load-counters); they only
-feed the `host.load` oversight check.
+The saved [host load counters](host-tools.md#host-load-counters) feed the `host.load`
+oversight check. The destination samples live [CPU headroom](#cpu-headroom-at-writer-admission)
+at writer admission.
 
 ### Linux workers reached through Windows SSH (D-6967)
 
@@ -419,6 +439,7 @@ After fetching origin/main, `behind_main` reports the number of commits in
 `HEAD..origin/main`; unreadable or unreachable means JSON `null`, never zero.
 SHA equality is checked separately, so divergent or ahead checkouts also fail.
 Memory, disk, doctor, keeper reach, session and capacity remain independent checks. Room for one more writer on the work and build drives is asked separately, in `writer_start.rs` ([writer feeder](writer-feeder.md)).
+Hosts can configure independent disk hygiene limits for their build output in the drive profile.
 
 For routerctl to grep (no private-repository change required), every failure is
 one stable line: `HOST-NOT-READY <host> <check> <reason>`. These lines go to stdout
@@ -470,6 +491,7 @@ use this native admission path. A fixture refusal uses the configured host
 label or the local machine name when available.
 
 The requirements lookup resolves checkout subdirectories to their Git root.
+Linux batch registration applies its remaining launch budget to each Git read in that lookup.
 An explicit fixture request with no assigned keys uses the same root to find
 the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
@@ -488,10 +510,27 @@ the last complete pass, unless the stop came while this pass was already writing
 
 ## Writer lane guard
 
-A writer launch passes, in order: live run records and unmerged remote branches of the
-launch repository (`pg-spawnd lane-admit`), the Keeper's open lanes and claim, then the
-start under the Keeper claim. Rules, overrides and deploy needs:
+A writer launch needs at least one item from the card or brief. `pg-spawnd lane-admit`
+checks live run records, unmerged remote branches and the Keeper's open lanes. The
+ordinary supervisor and the batch launcher take their claims before starting work. A concurrent batch claim without a run receipt names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
+Batch-step cards start on the calling computer. A foreign placement or pin
+returns a refusal that names where to start the card.
+
+### CPU headroom at writer admission
+
+On Linux, the destination takes one CPU sample just before a fresh writer start.
+CPU PSI `some avg60` at or above `cpu_pressure_avg60_threshold` (20 percent by
+default) produces `cpu_short` with the measured percentage and limit. When the
+pressure file is absent, one-minute load per online processor at or above
+`cpu_load_threshold` produces `cpu_load`. The trusted local host profile supplies
+both limits. An unreadable or malformed pressure file gives a `cpu_short`
+refusal with its read or parse error. Review and research keep their limits.
+
+The caller receives the typed code and measured reason immediately. Ordinary
+supervisors exit 3. Batch starts exit 2 and return any claim they acquired for
+the start. The feeder backs off on both CPU reason codes. A saved admission can
+resume under CPU pressure, including before the first batch step is saved.
 
 ## Home folders
 

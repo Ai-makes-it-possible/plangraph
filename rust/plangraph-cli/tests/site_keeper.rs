@@ -194,6 +194,104 @@ fn a_profile_sets_url_token_file_pythonpath_and_timeout() {
         .contains(&("PG_URL".into(), "http://other.invalid:2".into())));
 }
 
+/// The profile reaches both native text adapters even without the compatibility script.
+#[cfg(unix)]
+#[test]
+fn profile_routes_scope_and_batch_heartbeat_to_native_text_adapters() {
+    let (dir, cfg) = world(true);
+    let home = dir.path();
+    fs::remove_file(home.join("checkout/src/plangraph/keeper/cli.py")).unwrap();
+    for args in [
+        vec!["whoami"],
+        vec!["heartbeat-batch", "--claim", "demo:ITEM", "4"],
+    ] {
+        let invocation = plan(home, &cfg, "plan-order", &strings(&args), home).unwrap();
+        assert_eq!(
+            invocation.program,
+            std::env::current_exe().unwrap().to_string_lossy()
+        );
+        assert_eq!(
+            &invocation.args[..5],
+            ["keeper-policy", "client", "--python", "python3", "--"]
+        );
+        assert_eq!(invocation.args[5..], args);
+    }
+}
+
+/// The role-scoped planner selects the native lease client when a run ID is present.
+#[cfg(unix)]
+#[test]
+fn profile_routes_explicit_run_bound_lease_verbs_to_native_client() {
+    const CHILD: &str = "PG_TEST_RUN_BOUND_PROFILE";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "profile_routes_explicit_run_bound_lease_verbs_to_native_client",
+            ])
+            .env(CHILD, "1")
+            .env("PG_CLAIM_RUN_ID", "run-fixture")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+
+    let (dir, cfg) = world(true);
+    let home = dir.path();
+    for verb in ["claim", "claim-batch", "heartbeat", "release"] {
+        let options = strings(&["--json", verb]);
+        let invocation = plan(home, &cfg, "plan-order", &options, home).unwrap();
+        assert!(
+            invocation.args.starts_with(&strings(&[
+                "keeper-policy",
+                "client",
+                "--python",
+                "python3",
+                "--"
+            ])),
+            "{verb}: {invocation:?}"
+        );
+        assert_eq!(invocation.args[5..], options, "{verb}");
+    }
+}
+
+/// A run ID in the environment only requires native Python for lease writes.
+#[cfg(unix)]
+#[test]
+fn keeper_client_preserves_compatibility_reads_with_a_run_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let python = dir.path().join("fixture-python");
+    pg_worker_core::executable_test_support::write_executable(
+        &python,
+        "#!/bin/sh\n[ \"$2\" = plangraph.keeper.cli ] || exit 3\nprintf '%s\\n' \"$@\"\n",
+    );
+    for (verb, run, falls_back) in [
+        ("show", Some("run-fixture"), true),
+        ("heartbeat-batch", None, true),
+        ("heartbeat-batch", Some("run-fixture"), false),
+    ] {
+        let mut client = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        client.args(["keeper-policy", "client", "--python"]);
+        client.arg(&python).args(["--", "--json", verb]);
+        client.env_remove("PG_CLAIM_RUN_ID");
+        if let Some(run) = run {
+            client.env("PG_CLAIM_RUN_ID", run);
+        }
+        let output = client.output().unwrap();
+        if falls_back {
+            assert!(output.status.success(), "{verb}: {output:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                format!("-m\nplangraph.keeper.cli\n--json\n{verb}\n")
+            );
+        } else {
+            assert!(!output.status.success(), "{verb}: {output:?}");
+            assert!(output.stdout.is_empty(), "{verb}: {output:?}");
+        }
+    }
+}
+
 /// Role-scoped previews resolve caller-relative files and run the native client with profile credentials.
 #[test]
 fn role_scoped_preview_routes_abbreviations_and_global_options() {

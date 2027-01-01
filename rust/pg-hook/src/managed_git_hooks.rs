@@ -290,6 +290,10 @@ pub(super) fn push() -> Result<i32> {
         .env(MANAGED_REMOTE, remote);
     if let Some(preparation) = &prepared {
         legacy.env(MANAGED_POLICY, preparation.record());
+        // The preflight otherwise builds this CLI cold inside the hook's clock.
+        if let Some(cli) = preparation.ci_cli() {
+            legacy.env("PLANGRAPH_CI_BIN", cli);
+        }
     }
     replay(&mut legacy, &input)
 }

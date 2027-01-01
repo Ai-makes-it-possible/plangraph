@@ -7,10 +7,18 @@ use super::tick_forge::{Forge, LandingForge};
 use super::train::{Manifest, PartIn};
 use super::{chain, finish_cli, git, go_collect_cli, go_statement};
 use crate::ci_watch::github::{self, Gh, Github};
+use crate::decision_ledger::transfer::data_origin;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
+
+const DATA_GIT_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[path = "go_publish_snapshot.rs"]
+mod snapshot;
+use snapshot::{decision_snapshot, decision_tip};
 
 /// Collect actual READY, replay, CI and item evidence and publish through the existing data PR path.
 pub(super) fn run(
@@ -22,8 +30,13 @@ pub(super) fn run(
     review_run: Option<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<String, String> {
+    use crate::decision_ledger::{self, Source};
+    let env = crate::env::configured_process()?;
+    let source = decision_ledger::source(home, &env)?;
     let data = flags.get("data-repo").ok_or("missing --data-repo")?;
-    decision_snapshot(Path::new(data))?;
+    if source == Source::Log {
+        decision_snapshot(Path::new(data))?;
+    }
     let collect = || {
         go_collect_cli::collect_live(
             home,
@@ -60,8 +73,7 @@ pub(super) fn run(
     if apply {
         finish_args.push("--apply".into());
     }
-    let f = finish_cli::parse(&finish_args, &|key| std::env::var(key).ok())?;
-    let data_slug = github::repository(&git::out(&f.data_repo, &["remote", "get-url", "origin"])?)?;
+    let f = finish_cli::parse(&finish_args, &|key| env.get(key).cloned())?;
     let accept = AcceptGate::configured(
         PathBuf::from(flags.get("accept-dir").ok_or("missing --accept-dir")?),
         flags.get("single-seat").map(String::as_str),
@@ -106,6 +118,31 @@ pub(super) fn run(
         return Ok(cell);
     }
 
+    if source == Source::Keeper {
+        let decision = stale_rows::publish_keeper(
+            project,
+            &cell,
+            &evidence,
+            || decision_ledger::read_document(home, &env),
+            || {
+                let fresh = collect()?;
+                if fresh.observed != evidence.observed
+                    || fresh.ci != evidence.ci
+                    || fresh.replay != evidence.replay
+                {
+                    return Err("GO evidence changed while publishing".into());
+                }
+                gate(&mut host, &fresh)
+            },
+            || Ok(finish::data::record_go(home, &env, project, &f.by, &cell)?.id),
+        )?;
+        return Ok(format!(
+            "GO-PUBLISHED D-{decision} #{} {}",
+            evidence.pr, evidence.head
+        ));
+    }
+
+    let data_slug = github::repository(&git::out(&f.data_repo, &["remote", "get-url", "origin"])?)?;
     let common = git::out(
         &f.data_repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -169,11 +206,11 @@ pub(super) fn run(
 
 /// Format the exact authorization identity with the canonical GO key block.
 fn cell(e: &Evidence, keys: &[String]) -> String {
-    let migration = if e.keeper_schema.head > e.keeper_schema.base {
-        format!("; MIGRATION {};", e.keeper_schema.head)
-    } else {
-        String::new()
-    };
+    let migration = e
+        .keeper_schema
+        .migration()
+        .map(|version| format!("; MIGRATION {version};"))
+        .unwrap_or_default();
     format!(
         "GO #{} GO-HEAD {} GO-REPOSITORY {} GO-BASE {} GO-TREE {} GO-MANIFEST {} CI-RUN {} CI-ATTEMPT {}{migration} GO-KEYS [{}]",
         e.pr, e.head, e.repo, e.replay.main_in.as_deref().unwrap_or(&e.base), e.tree, e.manifest,
@@ -262,69 +299,6 @@ fn check_keys(
     Ok(())
 }
 
-/// Read the live protected branch without treating a local tracking ref as authority.
-fn decision_tip(repo: &Path) -> Result<String, String> {
-    let refname = "refs/heads/main";
-    let listing = git::out(repo, &["ls-remote", "--exit-code", "origin", refname])?;
-    listing
-        .split_once('\t')
-        .filter(|(sha, name)| chain::full_sha(sha) && *name == refname)
-        .map(|(sha, _)| sha.to_owned())
-        .ok_or("go-publish: decisions main has no exact tip".into())
-}
-
-/// Fetch decisions main and return its content only while it names the fetched commit.
-fn decision_snapshot(repo: &Path) -> Result<(String, String), String> {
-    git::out(
-        repo,
-        &[
-            "fetch",
-            "--quiet",
-            "origin",
-            "refs/heads/main:refs/remotes/origin/main",
-        ],
-    )?;
-    let tip = git::out(repo, &["rev-parse", "refs/remotes/origin/main"])?;
-    if decision_tip(repo)? != tip {
-        return Err("go-publish: decisions main moved during read".into());
-    }
-    let bytes = git::bytes(repo, &["show", &format!("{tip}:{DECISIONS_LOG}")])?;
-    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    Ok((tip, text))
-}
-
-/// Require a single matching row and its canonical PR and head binding on the protected branch.
-fn readback(text: &str, project: &str, cell: &str, e: &Evidence) -> Result<Option<u64>, String> {
-    let mut found = None;
-    for line in text.lines() {
-        let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
-        let ["", id, scope, decision, ..] = columns.as_slice() else {
-            continue;
-        };
-        if *scope != project || *decision != cell {
-            continue;
-        }
-        let number = id
-            .strip_prefix("D-")
-            .and_then(|id| id.parse().ok())
-            .filter(|id| *id > 0)
-            .ok_or("go-publish: invalid decision ID")?;
-        if found.replace(number).is_some()
-            || text
-                .lines()
-                .filter(|line| line.starts_with(&format!("| {id} |")))
-                .count()
-                != 1
-            || !go_statement::statement(decision)
-                .and_then(|s| go_statement::binding(s, &e.repo))
-                .is_some_and(|(pr, head)| pr == e.pr && head == e.head)
-        {
-            return Err("go-publish: protected GO is ambiguous or has the wrong binding".into());
-        }
-    }
-    Ok(found)
-}
-
 /// Bind the publication branch to the snapshot and exact row it introduces.
 fn row_branch(decision: u64, pr: u64, tip: &str, row: &str) -> String {
     let digest = format!("{:x}", Sha256::digest(format!("{tip}\n{row}")));
@@ -348,9 +322,17 @@ fn publish_row(
     revalidate: &mut dyn FnMut(&mut dyn Host) -> Result<(), String>,
 ) -> Result<u64, String> {
     let reference = format!("refs/heads/{branch}");
-    let listing = git::out(&f.data_repo, &["ls-remote", "origin", &reference])?;
+    let listing = data_origin(
+        &f.data_repo,
+        &["ls-remote", "origin", &reference],
+        DATA_GIT_TIMEOUT,
+    )?;
     if let Some((head, _)) = listing.split_once('\t') {
-        git::out(&f.data_repo, &["fetch", "--quiet", "origin", head])?;
+        data_origin(
+            &f.data_repo,
+            &["fetch", "--quiet", "origin", head],
+            DATA_GIT_TIMEOUT,
+        )?;
         let range = format!("{tip}..{head}");
         let paths = git::out(&f.data_repo, &["diff", "--name-only", &range])?;
         let raw = git::bytes(&f.data_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
@@ -382,3 +364,5 @@ fn publish_row(
 #[cfg(test)]
 #[path = "go_publish_tests.rs"]
 mod tests;
+
+use stale_rows::readback;

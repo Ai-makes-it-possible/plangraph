@@ -35,7 +35,7 @@ candidate order, holds and expiry. No route or launch calls the projector yet.
 
 ## Writer and review ordering
 
-Follow [AGENTS.md](../AGENTS.md#branches-and-landing) for current writer and reviewer order.
+Follow the [batch writer](../skills/batch-writer/SKILL.md) for batch effort and independent review order.
 The route tables and prior decisions below explain existing route output and receipts.
 The review route policy also carries the [train single-seat rules](spawner-reliability.md#train-part-single-seat-rules).
 The landing backlog check and its queued recheck use these rules when judging
@@ -111,6 +111,20 @@ tests of upstream admission, not real-registry coverage. Real-registry assertion
 pin their absence and missing roles (plus permanent disables for declarations).
 
 ## Route shadow comparison
+
+For a terminal run, the spawner uses the last launched attempt with an
+outcome, then the saved `chosen_leg`. It matches `launching_leg` to the plan
+only when the run also records a job ID and a positive child PID. A routed
+run without a recorded leg reports `unwitnessed`. The requested model comes
+from the leg's `model`, then the run's `requested_model`, then its `model`.
+Names longer than 512 characters are omitted so Keeper can accept the row.
+
+For native Codex runs, a stop counts as `cancelled` and exit 11 means
+`usage_limit`. Exit 3 means `check_fail` unless admission was refused
+(`contract_defect`). Exit 4 means `outage` outside a batch. For a failed
+batch step, the saved reason can identify a busy check, a failed check or
+a rejected push. A blocked diff counts as `needs_input` and a deferred or
+failed push as `merge_refused`.
 
 Run `plangraph route-shadow --since YYYY-MM-DD` for a tab-separated report, or
 add `--json` for the same rows and coverage counts in JSON. The date starts at
@@ -321,7 +335,7 @@ from the default catalog and that catalog has a loaded seed digest.
 D-6310 retires `gpt-6.1-sol` and retires `gemini-4-argon` from implementation, lists `opencode` as a provider,
 removes the `deepseek` and `glm` family bans, and leaves no `opencode-go` leg disabled.
 The Codex newest-only policy names `gpt-6.2-sol`, the Sol leg declared in the shipped OpenCode provider.
-Follow AGENTS.md for current implementation order. The catalog's explicit Sol effort variants
+Follow the [batch writer](../skills/batch-writer/SKILL.md) for batch implementation effort. The catalog's explicit Sol effort variants
 remain registered. D-7190 / D-3828 retired `opencode-go-glm-5.3-flash` from all routes and catalog rows.
 OmniRoute's `class-256k` and `class-1m` use OpenCode Go Muse Ember and keep their strict context
 floors. The retired GLM combo is listed as omitted so the OmniRoute apply step prunes it.
@@ -330,7 +344,7 @@ combo and can still appear in that client's model list.
 D-6550 (rule 3.66) uses native Codex for GPT legs. GPT falls back to the OpenCode
 gateway model when the Codex client is missing on the selected host.
 D-6667 retires the GPT-6.1 family from leg selection and explicit model launches.
-Use the writer model and effort in AGENTS.md for direct launches.
+Use the [batch writer](../skills/batch-writer/SKILL.md) for direct batch launches.
 For native Codex, routing and launch admission check quota and availability independently
 of the OpenCode model listing.
 A Codex writer leg can set `minimum_client_version` as a `major.minor.patch`
@@ -340,7 +354,7 @@ and cannot satisfy the quota fallback.
 D-6952 pools the Antigravity Argon and Hydrogen quota across effort variants.
 Neon, Antigravity Sonnet, and Antigravity Opus each have a separate quota pool.
 D-7209 added Claude fallbacks. A booked Codex quota can appear as `codex_limited` in legacy plans.
-Follow AGENTS.md for writer starts and reviewer eligibility. `opencode-go-subq-savant`
+Follow the [batch writer](../skills/batch-writer/SKILL.md#review-policy) for independent reviewer eligibility. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
 estimate exceeds the `1m` window class prefer it first while smaller cards do not.
@@ -383,7 +397,7 @@ checkout and records the served model as Anthropic.
 `plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
 `FILES READ` line naming files, and the keeper reads a required-seat record without
 `FILES READ` as no seat.
-Use the writer effort in AGENTS.md. The native GPT review seat uses medium effort. On gateway legs, elevated
+Use the [batch writer](../skills/batch-writer/SKILL.md) for batch effort. The native GPT review seat uses medium effort. On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
 of the form `D-<number>`. Native Codex writer sessions pass
 `model_reasoning_effort=high` by default in the legacy D-7223 path.
@@ -396,7 +410,7 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-Use AGENTS.md for standard review order. Repository tools seats receive checkout reads and scoped test commands.
+Use the [review policy](../skills/batch-writer/SKILL.md#review-policy) for review order. Repository tools seats receive checkout reads and scoped test commands.
 A missing verdict or a diff-only acceptance cannot complete a repository review.
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`
@@ -468,7 +482,7 @@ the leg cap.
 
 ### Required review seat chain
 
-Use AGENTS.md for review order and family eligibility. Split review fills each uncovered scope,
+Use the [review policy](../skills/batch-writer/SKILL.md#review-policy) for family eligibility. Split review fills each uncovered scope,
 including integration, with two distinct eligible families. Candidate admission enforces writer-family
 and host fences. `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` explains the legacy
 D-7340 dispatch order in existing receipts.

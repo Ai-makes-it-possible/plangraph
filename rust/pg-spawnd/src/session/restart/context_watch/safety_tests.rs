@@ -3,10 +3,11 @@
 
 use super::{
     decide::{decide, Action},
-    machine::{check_daemon_roster, session_rows},
+    machine::check_daemon_roster,
     pass,
     tests::{row, Fleet, Site, NEW, OLD},
 };
+use crate::session::restart::lifecycle::session_rows;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},

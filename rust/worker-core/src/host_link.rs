@@ -18,6 +18,8 @@ pub use worker_alerts::{lock_worker_alerts, worker_alert_filename};
 pub const WORKER_ALERT_REFUSED_EXIT: i32 = 3;
 pub const DISK_HYGIENE_ZERO_PROGRESS: &str = "disk-hygiene-zero-progress";
 pub const DISK_HYGIENE_BELOW_ALARM: &str = "disk-hygiene-below-alarm-floor";
+/// A configured outer volume had no final free-space reading.
+pub const DISK_HYGIENE_OUTER_PROBE_FAILED: &str = "disk-hygiene-outer-probe-failed";
 pub const TRAIN_DEPLOY_FAILED: &str = "train-deploy-failed";
 pub const SITE_COMMAND_FAILED: &str = "site-command-failed";
 
@@ -95,7 +97,7 @@ pub(crate) fn enqueue_disk_hygiene(
 }
 
 #[cfg(target_os = "linux")]
-/// Queue an independently acknowledged disk alert for a specific inbox.
+/// Queue an independently acknowledged disk alert for a specific inbox and outer mount.
 pub(crate) fn enqueue_disk_hygiene_to(
     root: &Path,
     started: Duration,
@@ -108,10 +110,21 @@ pub(crate) fn enqueue_disk_hygiene_to(
         .ok_or_else(|| io::Error::other("disk hygiene rule unavailable"))?;
     let device = event["device"]
         .as_u64()
+        .map(|device| device.to_string())
+        .or_else(|| {
+            (rule == DISK_HYGIENE_OUTER_PROBE_FAILED && event["outer_drive"] == true)
+                .then(|| "unknown".to_owned())
+        })
         .ok_or_else(|| io::Error::other("disk hygiene device unavailable"))?;
     let nanos = started.as_nanos();
     let since = started.as_secs();
     let mut identity = format!("disk-hygiene:{rule}:{nanos}:{device}:{host}");
+    if event["outer_drive"] == true {
+        let mount = event["mount"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("disk hygiene outer mount unavailable"))?;
+        identity.push_str(&format!(":outer:{mount:?}"));
+    }
     if recipient != "routing" {
         identity.push(':');
         identity.push_str(recipient);

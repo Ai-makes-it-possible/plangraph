@@ -451,3 +451,30 @@ fn placement_cpu_threshold_tries_each_source_for_a_valid_cutoff() {
     std::fs::write(path, "host = \"fixture\"\ncpu_load_threshold = 0.7\n").unwrap();
     assert_eq!(cutoff(Some(0.6)), 0.7);
 }
+
+/// Hygiene drive limits are optional and must be ordered when both are set.
+#[test]
+fn hygiene_drive_limits_validate_before_use() {
+    let parse = |limits| {
+        HostProfile::parse(&format!(
+            "host = 'fixture'\n[[drives]]\npath = '/mnt/example'\nroles = ['build']\norder = 1\n{limits}"
+        ))
+    };
+    for limits in [
+        "",
+        "alarm_free_gb = 17",
+        "cleanup_free_gb = 23",
+        "alarm_free_gb = 17\ncleanup_free_gb = 23",
+    ] {
+        assert!(parse(limits).is_ok(), "{limits}");
+    }
+    for limits in [
+        "alarm_free_gb = 23\ncleanup_free_gb = 23",
+        "alarm_free_gb = 24\ncleanup_free_gb = 23",
+    ] {
+        assert!(
+            parse(limits).unwrap_err().contains("must exceed"),
+            "{limits}"
+        );
+    }
+}

@@ -15,10 +15,12 @@ static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
 /// The files outside ui/ that run the interface's checks: what its job is made of, and what its
 /// tests read. A test searches ui/ for paths that lead out of it.
-pub(super) const UI_FILES: [&str; 6] = [
+pub(super) const UI_FILES: [&str; 8] = [
     ".github/workflows/tests.yml",
     "rust/plangraph-cli/src/live_page/web_jail.rs",
     "rust/plangraph-cli/src/live_page/web_ui_check.rs",
+    "rust/plangraph-cli/src/live_page/web_ui_fit.rs",
+    "rust/plangraph-cli/src/live_page/web_ui_kept.rs",
     "rust/plangraph-cli/tests/owner_web/replies.json",
     "src/plangraph/web/agents_schema.json",
     "tools/new_code_allowlist.txt",
@@ -26,7 +28,33 @@ pub(super) const UI_FILES: [&str; 6] = [
 
 /// Whether a change of this path runs the interface's checks.
 fn reaches_ui(path: &str) -> bool {
-    path.starts_with("ui/") || UI_FILES.contains(&path)
+    [
+        "ui/",
+        "rust/pg-page-check/",
+        "rust/plangraph-cli/src/owner_web/",
+        "rust/plangraph-cli/tests/owner_web/",
+        "rust/worker-core/src/test_postgres",
+        "src/plangraph/keeper/",
+        "src/plangraph/fleet_bus/",
+        "src/plangraph/inbox/",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || UI_FILES.contains(&path)
+        || matches!(
+            path,
+            "rust/plangraph-cli/Cargo.toml"
+                | "rust/plangraph-cli/tests/owner_web.rs"
+                | "rust/test_support/keeper_postgres.rs"
+                | "rust/test_support/python.rs"
+                | "rust/test_support/cargo_manifest.rs"
+                | "deploy/keeper-proxy/nginx.conf"
+                | "src/plangraph/__init__.py"
+                | "src/plangraph/_loaded_identity.py"
+                | "src/plangraph/views.py"
+                | "src/plangraph/views_graph.py"
+                | "tools/pgtest.py"
+        )
 }
 
 /// Whether the path is a source of the planner page, a browser test or pytest's configuration.
@@ -36,6 +64,7 @@ fn page_source(path: &str) -> bool {
         "tests/browser/",
         "vendor/",
         "rust/plangraph-cli/src/live_page",
+        "rust/pg-page-check/",
     ]
     .iter()
     .any(|prefix| path.starts_with(prefix))
@@ -76,6 +105,41 @@ pub(super) fn example_input(path: &str) -> bool {
         || matches!(
             path,
             "tools/split/build_examples.py" | "configuration/opencode/providers.json"
+        )
+}
+
+/// Whether a change affects the Keeper batch graph or lease lifecycle on PostgreSQL.
+fn keeper_batch_input(path: &str) -> bool {
+    [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph/",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims/",
+        "rust/plangraph-cli/tests/keeper_batch_graph/",
+        "rust/plangraph-cli/tests/keeper_storage_schema/",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || matches!(
+            path,
+            "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity/bindings.rs"
+                | "rust/pg-spawnd/src/batch_launch_claim.rs"
+                | "rust/pg-spawnd/src/batch_launch_claim_postgres_tests.rs"
+                | "rust/pg-spawnd/src/batch_claim_watch.rs"
+                | "rust/pg-spawnd/src/batch_claim_services.rs"
+                | "rust/pg-spawnd/src/lane_keeper.rs"
+                | "rust/pg-spawnd/src/native_batch_services.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests/spawner_claims.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests/spawner_claims_dispatch.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests/spawner_claims_regressions.rs"
+                | "rust/plangraph-cli/src/site/keeper_as.rs"
+                | "rust/plangraph-cli/tests/keeper_storage_schema.rs"
+                | "rust/worker-core/src/run/chain_record.rs"
         )
 }
 
@@ -200,7 +264,9 @@ pub(super) fn pr_suites(paths: Option<&[String]>, selected: [bool; 8]) -> [bool;
     let mut selected = budget(paths, selected);
     selected[6] = ui;
     let paths = paths.unwrap_or_default();
-    selected[1] = paths.iter().any(|path| example_input(path));
+    selected[1] = paths
+        .iter()
+        .any(|path| example_input(path) || keeper_batch_input(path));
     selected[5] = paths.iter().any(|path| page_input(path));
     selected
 }

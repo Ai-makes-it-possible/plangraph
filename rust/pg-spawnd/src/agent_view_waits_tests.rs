@@ -152,3 +152,55 @@ fn a_parent_once_seen_is_kept_while_its_agent_runs() {
     assert_eq!(data["hosts"][0]["agents"][1]["parent"], Value::Null);
     assert_eq!(data["hosts"][1]["agents"][0]["parent"], Value::Null);
 }
+
+/// Two distinct workers with one session cannot identify a detached child's parent.
+#[test]
+fn a_detached_parent_requires_one_row_for_the_session() {
+    let computer = Computer::new();
+    for pid in [51, 52] {
+        computer.put(
+            &format!("home/.claude/jobs/job-{pid}/state.json"),
+            json!({"name":format!("job-{pid}"),"state":"working","sessionId":"shared",
+                "pid":pid,"procStart":"10000"}),
+        );
+        computer.process(pid, 1, 100, &["claude"], TREE);
+        if pid == 51 {
+            session(&computer, pid, json!({"sessionId":"shared"}));
+        }
+    }
+    computer.process(53, 1, 100, &["codex"], TREE);
+    computer.put("proc/53/environ", "CLAUDE_CODE_SESSION_ID=shared\0");
+    computer.process(54, 51, 100, &["codex"], TREE);
+    computer.put("proc/54/environ", "CLAUDE_CODE_SESSION_ID=shared\0");
+    let rows = computer.rows();
+    assert_eq!(row(&rows, "codex-53")["parent"], Value::Null);
+    assert_eq!(row(&rows, "codex-53")["parent_id"], Value::Null);
+    assert_eq!(row(&rows, "codex-54")["parent"], "job-51");
+}
+
+/// Without an exact job match, a second process of a run can explain its wait and parent.
+#[test]
+fn an_unreserved_run_can_take_relationships_from_a_secondary_process() {
+    let computer = Computer::new();
+    computer.put(
+        "state/runs/run-a/record.json",
+        json!({"run_id":"run-a","session_id":"shared"}),
+    );
+    computer.put(
+        "home/.claude/jobs/retired/state.json",
+        json!({"state":"done","run_id":"retired","role":"review"}),
+    );
+    computer.process(51, 1, 100, &["claude"], "home/trees/worker");
+    computer.process(52, 54, 100, &["claude"], "home/trees/secondary");
+    computer.process(53, 52, 100, &["pg-spawnd", "wait", "retired"], TREE);
+    computer.process(54, 1, 100, &["codex"], TREE);
+    for pid in [51, 52] {
+        session(&computer, pid, json!({"sessionId":"shared"}));
+    }
+    let rows = computer.rows();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let run = row(&rows, "run-a");
+    assert_eq!(run["folder"], "worker");
+    assert_eq!(run["wait"], "run");
+    assert_eq!(run["parent"], "codex-54");
+}

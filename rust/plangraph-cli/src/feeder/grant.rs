@@ -46,12 +46,37 @@ fn read_row(_: &Env, _: &str, _: &str) -> Value {
 
 /// Print what the row of `id` decides; the parent command reads this one line.
 pub(super) fn print_row(env: &Env, id: &str) -> i32 {
-    let row = match set(env, LOG) {
-        None => json!({"held":"decision_log_unconfigured"}),
-        Some(log) => read_row(env, log, id),
-    };
-    println!("{row}");
+    println!("{}", configured_row(env, id));
     0
+}
+
+/// Read the selected authority, using the file setting only for the log source.
+fn configured_row(env: &Env, id: &str) -> Value {
+    use crate::decision_ledger::{self, Source};
+    let home = decision_ledger::home(env);
+    let result = decision_ledger::source(&home, env).and_then(|source| match source {
+        Source::Log => Ok(None),
+        Source::Keeper => decision_ledger::read_document(&home, env).map(Some),
+    });
+    match result {
+        Ok(None) => match set(env, LOG) {
+            Some(log) => read_row(env, log, id),
+            None => json!({"held":"decision_log_unconfigured"}),
+        },
+        #[cfg(unix)]
+        Ok(Some(text)) => {
+            let python = set(env, "PLANGRAPH_PYTHON")
+                .or_else(|| set(env, "PG_KEEPER_PYTHON"))
+                .map(PathBuf::from);
+            crate::keeper_policy::refresh_preview::decision_row::read_text(python, &text, id)
+        }
+        #[cfg(not(unix))]
+        Ok(Some(_)) => json!({"held":"decision_unreadable"}),
+        Err(reason) => {
+            eprintln!("feeder grant: {}", pg_worker_core::redact::redact(&reason));
+            json!({"held":"decision_unreadable"})
+        }
+    }
 }
 
 /// Read the decision cell in a child, optionally using the feeder's trusted checkout modules.
@@ -129,9 +154,6 @@ pub(super) fn check(
     computer: &str,
     names: &Policy,
 ) -> Result<(), String> {
-    if set(env, LOG).is_none() {
-        return Err("decision_log_unconfigured".into());
-    }
     let cell = cell(env, id, module_path(env, repo))?;
     let (host, commit) = token(&cell)?;
     if canonical_host(host, names) != computer {

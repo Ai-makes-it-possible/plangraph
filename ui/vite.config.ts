@@ -7,16 +7,22 @@ import { defineConfig } from "vite"
 
 function commit() {
   try {
-    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim()
+    return execFileSync("git", ["rev-parse", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim().slice(0, 10)
   } catch {
     return "unknown"
   }
 }
 
+const build = process.env.PLANGRAPH_BUILD_SHA || commit()
+
 export default defineConfig({
   base: "./",
-  plugins: [react(), tailwindcss()],
-  define: { __BUILD__: JSON.stringify(process.env.PLANGRAPH_BUILD_SHA || commit()) },
+  plugins: [react(), tailwindcss(), {
+    name: "plangraph-build-stamp",
+    /** Expose the same build revision to anonymous HTTP checks and the rendered shell. */
+    transformIndexHtml: () => [{ tag: "meta", attrs: { name: "plangraph-build", content: build } }],
+  }],
+  define: { __BUILD__: JSON.stringify(build) },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

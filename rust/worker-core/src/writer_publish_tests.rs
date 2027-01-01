@@ -110,6 +110,7 @@ fn writer_provenance_push_runs_exact_candidate_checks() {
         base: base.clone(),
         digest: digest(&executable).unwrap(),
         executable,
+        ci_cli: None,
     };
     let saved = checkout.path().join(".git/writer-policy.json");
     record_io::atomic_write_private(&saved, &serde_json::to_vec(&record).unwrap()).unwrap();
@@ -245,9 +246,17 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     let root = fixture.join("source");
     fs::create_dir(&root).unwrap();
     git(&root, &["init", "-b", "main"]);
-    for name in [MANIFEST, TRAILERS, EXEMPT, NEW_CODE, SCRUB, LEGACY_HOOK]
-        .into_iter()
-        .chain(SCRUB_RULES)
+    for name in [
+        MANIFEST,
+        CI_MANIFEST,
+        TRAILERS,
+        EXEMPT,
+        NEW_CODE,
+        SCRUB,
+        LEGACY_HOOK,
+    ]
+    .into_iter()
+    .chain(SCRUB_RULES)
     {
         let file = root.join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -270,41 +279,108 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         &root,
         &["remote", "add", "origin", &format!("../{upstream_name}")],
     );
-    let artifact = fixture.join("compiled-policy");
+    let target = fixture.join("target");
+    fs::create_dir(&target).unwrap();
+    let artifact = target.join("compiled-policy");
     fs::write(&artifact, b"protected policy artifact").unwrap();
-    let cargo_json = serde_json::json!({
-        "reason": "compiler-artifact",
-        "target": {"name": "pg-policy", "kind": ["bin"]},
-        "executable": artifact
-    });
-    let mut cargo = Command::new("git");
-    cargo
-        .args([
-            "-c",
-            concat!(
-                "alias.build=!f() { ",
-                "test \"$CARGO_TARGET_DIR\" = \"$FIXTURE_EXPECTED\" && ",
-                "test \"$CARGO_BUILD_BUILD_DIR\" = \"$FIXTURE_EXPECTED\" && ",
-                "printf '%s\\n' \"$FIXTURE_ARTIFACT\"; }; f"
-            ),
-        ])
-        .env("CARGO_TARGET_DIR", "caller-target")
-        .env("CARGO_BUILD_BUILD_DIR", "caller-target")
-        .env(
-            "FIXTURE_EXPECTED",
-            if cfg!(target_os = "linux") {
-                fixture.join("target").into_os_string()
-            } else {
-                "caller-target".into()
-            },
-        )
-        .env("FIXTURE_ARTIFACT", cargo_json.to_string());
-    let staged = prepare_publication(&root, &base, cargo).unwrap();
+    let ci_artifact = fixture.join("compiled-ci-cli");
+    fs::write(&ci_artifact, b"protected ci cli artifact").unwrap();
+    let artifact_row = |name: &str, executable: &Path| {
+        serde_json::json!({
+            "reason": "compiler-artifact",
+            "target": {"name": name, "kind": ["bin"]},
+            "executable": executable
+        })
+        .to_string()
+    };
+    let cargo_json = format!(
+        "{}\n{}",
+        artifact_row("pg-policy", &artifact),
+        artifact_row("plangraph", &ci_artifact)
+    );
+    let cargo = || {
+        let mut command = Command::new("git");
+        command
+            .args([
+                "-c",
+                concat!(
+                    "alias.build=!f() { ",
+                    "test \"$CARGO_TARGET_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                    "test \"$CARGO_BUILD_BUILD_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                    // The build runs under the target's lease: the exclusive one is refused.
+                    "{ test -z \"$FIXTURE_LOCK\" || ! flock -n -x \"$FIXTURE_LOCK\" true; } && ",
+                    "pwd -P >> \"$FIXTURE_BUILD_DIRS\" && ",
+                    "printf '%s\\n' \"$FIXTURE_ARTIFACT\"; }; f"
+                ),
+            ])
+            .env("CARGO_TARGET_DIR", "caller-target")
+            .env("CARGO_BUILD_BUILD_DIR", "caller-target")
+            .env(
+                "FIXTURE_EXPECTED",
+                if cfg!(target_os = "linux") {
+                    target.clone().into_os_string()
+                } else {
+                    "caller-target".into()
+                },
+            )
+            .env(
+                "FIXTURE_LOCK",
+                if cfg!(target_os = "linux") {
+                    fixture.join("target.plangraph-lock").into_os_string()
+                } else {
+                    "".into()
+                },
+            )
+            .env("FIXTURE_ARTIFACT", &cargo_json)
+            .env("FIXTURE_BUILD_DIRS", fixture.join("build-dirs"));
+        command
+    };
+    let staged = prepare_publication(&root, &base, cargo()).unwrap();
     let record: Record = serde_json::from_slice(&fs::read(staged.record()).unwrap()).unwrap();
-    assert_eq!(staged._lease.is_some(), cfg!(target_os = "linux"));
+    // The staged policy is a private copy: the build lease ends with the build, so the legacy
+    // hook it starts next can take the exclusive lease of the same target.
+    #[cfg(target_os = "linux")]
+    assert!(
+        crate::cargo_cache::try_exclusive_lease(&target)
+            .unwrap()
+            .is_some(),
+        "the policy build lease is still held by the preparation: {}",
+        crate::disk_runtime::lease_holder(&target)
+    );
+    fs::remove_file(&artifact).unwrap();
     assert_eq!(
-        fs::read(record.executable).unwrap(),
+        fs::read(&record.executable).unwrap(),
         b"protected policy artifact"
+    );
+    // Policy and CI CLI are both built from the protected base checkout, never the pushed head.
+    let built_in: Vec<_> = fs::read_to_string(fixture.join("build-dirs"))
+        .unwrap()
+        .lines()
+        .map(PathBuf::from)
+        .collect();
+    assert_eq!(built_in.len(), 2);
+    for dir in &built_in {
+        assert_eq!(dir, &record.checkout.canonicalize().unwrap());
+    }
+    assert_eq!(git(&record.checkout, &["rev-parse", "HEAD"]), base);
+    // The legacy preflight gets the CI CLI built here instead of building it cold.
+    assert_eq!(
+        fs::read(staged.ci_cli().unwrap()).unwrap(),
+        b"protected ci cli artifact"
+    );
+    let failure = prepare_publication(&root, &base, cargo()).err().unwrap();
+    assert!(failure.contains("stage pg-policy"), "{failure}");
+    #[cfg(target_os = "linux")]
+    assert!(crate::cargo_cache::try_exclusive_lease(&target)
+        .unwrap()
+        .is_some());
+    assert!(verify_preparation(&root, &base, staged.record()).is_ok());
+    fs::write(&record.executable, b"tampered policy artifact").unwrap();
+    assert_eq!(
+        verify_preparation(&root, &base, staged.record())
+            .err()
+            .as_deref(),
+        Some("missing or stale protected policy; retry with the managed pre-push hook")
     );
     assert_eq!(
         Path::new(&git(&record.checkout, &["remote", "get-url", "origin"]))
@@ -344,4 +420,45 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     assert!(python_interpreter(&root, None)
         .unwrap_err()
         .contains("named user has no home directory"));
+    drop(staged);
+    assert!(!record.executable.exists());
+    assert!(!record.checkout.exists());
+}
+
+/// A protected checkout's index holds file times, so the first bounded status does not read every file.
+#[test]
+fn writer_provenance_checkout_index_carries_file_times() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    git(root, &["init", "-b", "main"]);
+    fs::write(root.join("one.txt"), "one\n").unwrap();
+    fs::write(root.join("two.txt"), "two\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    let base = git(root, &["rev-parse", "HEAD"]);
+    let checkout = detached(root, &base).unwrap();
+    let entries = git(checkout.path(), &["ls-files", "--debug"]);
+    assert!(entries.contains("size: 4"), "{entries}");
+    assert!(!entries.contains("ctime: 0:0"), "{entries}");
+}
+
+/// A status scan that ran out of time asks for a repeat; a changed checkout is still refused as stale.
+#[test]
+fn writer_provenance_status_timeout_is_not_a_stale_refusal() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    git(root, &["init", "-b", "main"]);
+    fs::write(root.join("one.txt"), "one\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    let base = git(root, &["rev-parse", "HEAD"]);
+    let checkout = detached(root, &base).unwrap();
+    assert!(checkout_unchanged(checkout.path(), Duration::from_secs(20)).unwrap());
+    let late = checkout_unchanged(checkout.path(), Duration::ZERO).unwrap_err();
+    assert!(
+        late.contains("timed out") && !late.contains("stale"),
+        "{late}"
+    );
+    fs::write(checkout.path().join("one.txt"), "changed\n").unwrap();
+    assert!(!checkout_unchanged(checkout.path(), Duration::from_secs(20)).unwrap());
 }

@@ -113,6 +113,9 @@ rust-toolchain.toml
 # Maintained documentation is checked against the live CLI and workflow.
 README.md
 docs/ci-gate.md
+# The connected-page audit embeds these inventories.
+docs/ui/CONNECTED.md
+docs/ui/VIEWS.md
 # pg-train-model pins the protocol write set.
 docs/specs/TRAIN-SELECTION-MODEL.tree.tsv
 # host_sync_rollout/review_units.rs pins the HOST-UNITS-ON-CURRENT card's check commands.

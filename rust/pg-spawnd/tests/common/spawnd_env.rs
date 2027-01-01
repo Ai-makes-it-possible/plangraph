@@ -9,6 +9,14 @@ pub fn spawnd_binary() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_pg-spawnd")))
 }
 
+/// Resolve the dispatcher in the current Cargo or nextest test layout.
+#[allow(dead_code)] // Only dispatcher tests launch this binary.
+pub fn spawn_binary() -> PathBuf {
+    std::env::var_os("NEXTEST_BIN_EXE_plangraph-spawn")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_plangraph-spawn")))
+}
+
 /// Production resolves the installed pg-spawnd beside pg-jail; `build_target_binary`
 /// honours the same pairing when `CARGO_MANIFEST_DIR` and `PG_JAIL_BIN` are set.
 #[allow(dead_code)] // Some harnesses only need the binary path.

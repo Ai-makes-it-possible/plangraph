@@ -2,9 +2,11 @@
 //! own preamble and `session-lifecycle restart-prompt` all render through it.
 
 use crate::session::paths::shell_quote;
-use pg_worker_core::run::record_io::atomic_write_private;
+use pg_worker_core::run::record_io::{atomic_write_private, private_temp_dir};
 use std::{
-    fs, io,
+    fs::{self, File},
+    io::{self, Write},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -99,6 +101,73 @@ pub(super) fn render(
 /// Publish a rendered prompt; a failed write leaves the earlier file.
 pub(super) fn publish(output: &Path, prompt: &str) -> io::Result<()> {
     atomic_write_private(output, prompt.as_bytes())
+}
+
+pub(super) fn restart_path(state: &Path, role: &str) -> PathBuf {
+    state.join("launch").join(format!("{role}.restart.md"))
+}
+
+/// Stage a ready prompt in the destination directory for atomic publication.
+pub(super) fn stage(output: &Path, prompt: &str) -> io::Result<tempfile::NamedTempFile> {
+    let parent = output.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(prompt.as_bytes())?;
+    Ok(staged)
+}
+
+/// Hold the previous prompt by inode until the attempted spawn has a definite result.
+pub(super) struct Previous {
+    path: PathBuf,
+    saved: Option<tempfile::TempDir>,
+}
+
+impl Previous {
+    pub(super) fn save(path: PathBuf) -> io::Result<Self> {
+        let saved = match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
+                let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+                let dir = private_temp_dir(parent, ".tmp", "")?;
+                fs::hard_link(&path, dir.path().join("previous"))?;
+                Some(dir)
+            }
+            Ok(_) => return Err(io::Error::other("restart prompt is not a file")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Self { path, saved })
+    }
+
+    pub(super) fn publish(self, staged: tempfile::NamedTempFile) -> io::Result<Published> {
+        let file = staged.persist(&self.path).map_err(|error| error.error)?;
+        Ok(Published {
+            previous: self,
+            file,
+        })
+    }
+}
+
+pub(in crate::session) struct Published {
+    previous: Previous,
+    file: File,
+}
+
+impl Published {
+    /// Roll back only our publication, preserving the original inode and mode.
+    pub(in crate::session) fn restore(self) -> io::Result<()> {
+        let path = &self.previous.path;
+        let current = fs::symlink_metadata(path)?;
+        let published = self.file.metadata()?;
+        if (current.dev(), current.ino()) != (published.dev(), published.ino()) {
+            return Err(io::Error::other(
+                "published restart prompt changed before rollback",
+            ));
+        }
+        if let Some(saved) = &self.previous.saved {
+            fs::rename(saved.path().join("previous"), path)
+        } else {
+            fs::remove_file(path)
+        }
+    }
 }
 
 /// `session-lifecycle restart-prompt`: the call an external watchdog makes instead of composing.

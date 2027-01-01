@@ -1,6 +1,7 @@
 //! Deliver host-link outbox events to the keeper message bus.
 use pg_worker_core::host_link::{
-    DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS, SITE_COMMAND_FAILED, TRAIN_DEPLOY_FAILED,
+    DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_OUTER_PROBE_FAILED, DISK_HYGIENE_ZERO_PROGRESS,
+    SITE_COMMAND_FAILED, TRAIN_DEPLOY_FAILED,
 };
 use serde_json::{json, Value};
 use std::{
@@ -89,6 +90,29 @@ fn disk_pressure_text(event: &Value, rule: &str, host: &str) -> Option<String> {
     Some(summary)
 }
 
+/// Describe an unreadable mount and the time of any retained measurement.
+fn outer_probe_failure_text(event: &Value, host: &str) -> Option<String> {
+    let outcome = if event["timed_out"].as_bool()? {
+        "timed out"
+    } else {
+        "failed"
+    };
+    let mount = display_disk_path(event["mount"].as_str()?);
+    let host = display_disk_path(host);
+    let mut summary = format!("Outer drive probe {outcome} on {host} (mount {mount}).");
+    if let (Some(free), Some(at)) = (
+        event["last_free_bytes"].as_u64(),
+        event["observed_at"].as_u64(),
+    ) {
+        write!(
+            summary,
+            " Last reading was {free} bytes free at Unix time {at}."
+        )
+        .unwrap();
+    }
+    Some(summary)
+}
+
 /// Format a routed alert and verify the Keeper delivery receipt.
 fn deliver(
     event: &Value,
@@ -112,6 +136,9 @@ fn deliver(
         DISK_HYGIENE_ZERO_PROGRESS | DISK_HYGIENE_BELOW_ALARM => {
             disk_pressure_text(event, rule, host).ok_or("invalid disk hygiene event")?
         }
+        DISK_HYGIENE_OUTER_PROBE_FAILED => {
+            outer_probe_failure_text(event, host).ok_or("invalid outer drive probe event")?
+        }
         pg_worker_core::disk_pressure::RULE => {
             let status = text("status")?;
             let device = event["device"].as_u64().ok_or("invalid pressure device")?;
@@ -119,6 +146,9 @@ fn deliver(
                 .as_u64()
                 .ok_or("invalid pressure free bytes")?;
             format!("Disk build {status} on {host}, device {device}, {free} bytes free")
+        }
+        pg_worker_core::disk_pressure::STOPPED_BUILD_RULE => {
+            format!("Builds stopped for more than 10 minutes on {host}")
         }
         "host-link-down" => format!(
             "Host link from {host} to {} unreachable since {since}",
@@ -260,7 +290,9 @@ fn route(
                 | "worker-host-daemon-recovered"
                 | DISK_HYGIENE_ZERO_PROGRESS
                 | DISK_HYGIENE_BELOW_ALARM
+                | DISK_HYGIENE_OUTER_PROBE_FAILED
                 | pg_worker_core::disk_pressure::RULE
+                | pg_worker_core::disk_pressure::STOPPED_BUILD_RULE
                 | SITE_COMMAND_FAILED
                 | TRAIN_DEPLOY_FAILED),
             ),
@@ -313,6 +345,25 @@ mod tests {
     use super::{refusal_exit, route};
     use pg_worker_core::host_link::WORKER_ALERT_REFUSED_EXIT;
     use serde_json::json;
+
+    /// Route a failed probe with historical free space and no current device reading.
+    #[test]
+    fn outer_probe_timeout_reaches_keeper_with_reading_age() {
+        let event = json!({"kind": "alert", "rule": "disk-hygiene-outer-probe-failed",
+            "host": "worker", "recipient": "routing", "item_key": "plangraph:FIXTURE",
+            "event_id": "event-1", "down_since": 200, "mount": "/fixture/drive",
+            "timed_out": true, "last_free_bytes": 7, "observed_at": 123});
+        route(
+            event.to_string().as_bytes(),
+            &|key| (key == "PG_HOST_LINK_SENDER").then(|| "watchdog".to_owned()),
+            |message| {
+                assert_eq!(message["body"]["text"],
+                    "Outer drive probe timed out on worker (mount /fixture/drive). Last reading was 7 bytes free at Unix time 123.");
+                Ok(json!({"row": {"msg_id": message["msg_id"]}}))
+            },
+        )
+        .unwrap();
+    }
 
     #[test]
     fn spawnd_ready_alert_reaches_keeper_without_ssh_host_status() {

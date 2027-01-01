@@ -10,6 +10,7 @@ use crate::keeper_policy::refresh_preview::deployment::{Classification, HostScop
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
+mod faults;
 mod read;
 mod record;
 mod retry;
@@ -27,6 +28,9 @@ static SNAPSHOT: super::MethodDef = keywords(c"native_deployment_snapshot", read
 impl Python {
     pub(in super::super) fn deployment_client(&self, args: &[String]) -> Result<i32> {
         read::install_text(self)?;
+        super::project_access::install_text(self)?;
+        super::claim_activity::install_text(self)?;
+        super::spawner_claims::install_client(self)?;
         super::deployment_graph::install_client(self, args)?;
         let cli = self.module("plangraph.keeper.cli")?;
         match cli
@@ -165,11 +169,11 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let selected = store.attr_or_none(POLICY)?;
         let item = args.tuple_at(2)?;
-        match scheduled_close::rules(py, &store, &selected, &item)? {
+        let proof = match scheduled_close::rules(py, &store, &selected, &item)? {
             Rules::Ordinary => return original.forward_preserving_error(&args, || Ok(())),
             Rules::Refuse(code, reason) => return refused(py, code, &reason),
-            Rules::MergeOnly => {}
-        }
+            Rules::MergeOnly(proof) => proof,
+        };
         let fields = store.attr("__dict__")?;
         let none = py.module("builtins")?.attr("None")?;
         let classification = classify(py, &store, &item)
@@ -181,6 +185,7 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             &store,
             &store.attr("_land_merged")?,
             &py.json(&classification)?,
+            &py.json(&proof)?,
         ])?;
         let replacements = [
             ("_auto_deploy_scan", py.scoped_callable(&SCAN, &store)?),
@@ -218,6 +223,9 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
                 fields.remove("retry");
             }
             put(py, row, "deployment", &py.json(&deployment)?)?;
+            if let Some(proof) = proof {
+                put(py, row, "install_proof", &py.json(&proof)?)?;
+            }
             put(py, row, "pinned_main", &pin)?;
             scheduled_close::closed(py, &selected, &item)?;
         }

@@ -16,10 +16,10 @@ path so an older editable installation cannot silently change adapter contracts;
 additional caller module paths are preserved.
 
 `--dry-run` prints one JSON decision without claiming work, spawning writers,
-writing prompts or appending live events. `--record-shadow` persists the
-shadow decision. Live ticks append one JSON line to
-`~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter
-errors. Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
+writing prompts or appending live events. `--record-shadow` persists the shadow decision.
+A sample with `pick_state_error` reports a pick-store fault alongside its ordinary placement evidence.
+Live ticks append one JSON line to `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter errors.
+Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that
 starts a writer and then hits a capacity limit reports the final refusal list.
 Routine admission refusals exit 0 so the timer stays healthy; adapter/envelope/
@@ -39,8 +39,49 @@ to adopt a unique admission that names the status file reserved for that attempt
 empty, unavailable or ambiguous, the result is unknown and the claims are kept; see
 [one decision](#one-decision-and-what-is-read-before-each-start). A later refusal preserves the
 successful decision and its earlier launches.
+The [Pick receipt fixture](spawner/PICK-RECEIPT-A2.md) shows how a sealed roster binds to the revisions granted at admission.
 Set `PLANGRAPH_PYTHON` to choose the adapter interpreter. The default is `python3`.
 There is no LLM in scheduling. Claims never update priority.
+
+## Trial picks
+
+On Linux, a valid local `~/.config/plangraph/feeder-live.toml` with `live = false`
+enables pick recording during `plangraph feed --once --dry-run --record-shadow --live-facts`.
+The feeder takes the first item of the ordinary native proposal after checking
+its Keeper revision, prerequisites, registered wish, card risk tags and canonical
+landed spec packet. It seals the item key, epoch and revision, a digest of the three packet files, and the
+`origin/main` commit that supplies the packet and writer instructions. The record
+also seals the repository, effective fetch and push addresses, CI and landing
+commands, complete writer card and brief, writer cap, run kind and one-hour
+validity window.
+
+The landed-packet check reports `waits_for_owner` for unanswered questions,
+open card approvals, and a write scope that overlaps `.github/workflows`,
+including a parent directory. It reads raw lines with one closed rule. Every
+line that reads as a question heading holds the pick: ATX or setext, any
+number of `#`, behind any indent, quote or list marker. Two cases pass. The
+heading stands in a closed fence that opens at column zero directly after a
+blank line, with no other fence mark before it. Or its section, up to the next
+heading of the same or a higher level, is exactly one line that says `none`.
+Anything unclear holds.
+The existing card risk and sensitive filename checks still apply. Ordinary
+high-tier admission runs its own question scan before proposing work.
+
+Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
+to absolute executable paths for the scheduled process. An unavailable command
+reports `pick_batch_provider_unavailable`. Login data in any effective origin
+address reports `touches_secrets`. The origin must meet the native batch runner's
+repository rules. The store checks the stop file and trial setting at replacement
+and accepts observations in the order their reads began. Ticks using supplied
+facts leave the shared pick store alone.
+
+Run `plangraph feed --once --readback --live-facts` to see `waiting_pick` with
+the verified ID, item, wish and validity window. The private record lives at
+`~/.local/state/plangraph/feeder/waiting-pick`. The trial records a pick for
+inspection and makes no launch or claim from that record. A torn, unreadable or
+modified record appears as `pick_state_error` alongside the ordinary proposal.
+A tick without a selection withdraws the waiting pick and exposes its
+`trial_reason` on the tick and on readback.
 
 ## Activity boundaries
 
@@ -117,7 +158,9 @@ unreachable-host diagnostics do not prove a writer exists.
 Fleet-launch writers also consume a slot on their host and hold every plangraph
 item key on their card. The feeder matches launcher records to spawner rows by
 run ID and counts each run once. A recent working job record, an active Claude
-roster entry or a live PID establishes liveness for sessions absent from ps.
+roster entry or a live PID establishes liveness for sessions absent from ps. On
+Linux, the kernel can confirm a PID even when the feeder's procfs hides its entry.
+The feeder also recognizes its own PID as live.
 Whole item-key tokens in fleet-session rows carry the same scope before the
 launcher's session record appears.
 An item-level claim refusal records its key/reason in `skipped` and tries the next
@@ -145,6 +188,12 @@ a continuation or another computer's listing names. An absent or damaged index o
 record is read. A tick that records nothing (`--dry-run` without `--record-shadow`) does not write
 the index, so the first tick after an install reads every record once.
 
+The native supervisor samples CPU under the drive reservation lock before choosing drives or
+publishing the start. A CPU refusal leaves the drive cursors and checkout directories in place.
+It carries the launch's status path so a feeder tick can settle a queue continuation as capacity
+and return the start budget.
+Native writers also check [backing space](operations/writer-work-drive-backing.md) before choosing a configured work drive.
+
 Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
 for each record that says `running` and has no end, as the listing did: a run whose supervisor has
 exited ends there. The program is `PLANGRAPH_LIFECYCLE_PUBLISHER`, else `pg-spawnd` on `PATH`, else
@@ -152,7 +201,8 @@ exited ends there. The program is `PLANGRAPH_LIFECYCLE_PUBLISHER`, else `pg-spaw
 
 Two readers of a tick still read every record: the landing backlog (`plangraph land-train waiting`,
 used when `landing_backlog_max` is set), and the listing that adopts a start whose receipt is
-unreadable.
+unreadable. The `writers_unreadable` refusal names the failed writer record or listing program in
+`unreadable_source`, alongside the read error or subprocess status.
 
 ## Configuration and facts
 
@@ -176,9 +226,9 @@ from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
 Policy lookup tries that full name, then the computer's id, then the first DNS
 label ([computer names](#one-name-per-computer)). Keep private full-name overrides
-in a local policy file. Counting uses the same case-insensitive DNS/alias identity
-as admission. Registry IDs/aliases from `~/.config/plangraph/hosts.json` and optional
-policy `[host_aliases]` mappings resolve host names; explicit policy aliases win.
+in a local policy file. Feeder writer counts and fleet occupancy share a case-insensitive
+resolver for registry names, former host names and DNS names. The feeder reads registry aliases
+from `~/.config/plangraph/hosts.json` and gives explicit policy `[host_aliases]` precedence.
 A facts host inconsistent with registry `self` or `PLANGRAPH_HOST_NAME` refuses;
 active writers with no host refuse instead of silently counting zero.
 
@@ -190,16 +240,18 @@ comes from `PLANGRAPH_HOST_NAME` or the host registry.
 On WSL, Windows free physical memory above its floor caps `MemAvailable`. The
 15-second probe prefers PowerShell in `PATH` and falls back to the stock
 executable under `/mnt/c/Windows/System32`. Either executable uses the newest
-listening socket in `/run/WSL` when `WSL_INTEROP` is absent. A failed probe emits `windows_ram_live_probe` and uses
-WSL memory above its normal floor. Fresh cached Windows RAM stays visible in readback.
+listening socket in `/run/WSL` when `WSL_INTEROP` is absent. A failed probe emits
+`windows_ram_live_probe` and uses WSL memory above its normal floor. Fresh cached Windows RAM
+stays visible in readback. When `.exe` fails with an exec format error, check
+[`wsl-interop`](setup-components.md#wsl-executable-interop) on that computer.
 
 Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `ram_per_run_bytes` to measure `slots_by_ram`. The host profile's
 `writer_places` or `max_writers` caps the resulting writer limit, with the
 feeder's configured limit as the fallback. Low work disk or a build queue with
 at least one waiting writer per pool slot pauses new writers. Active builds
-consume pool slots. Parked writers count toward the queue while their run
-is still active and their writer place has been released for the build lease.
+consume pool slots. Live selection and the final start check use the smaller of
+the local and policy caps. Parked writers count toward both the ceiling and the queue.
 The native writer supervisor publishes the affected build host and the start
 of the wait during backoff, then clears the wait before retrying.
 The decision records the queue depth and limit, writer ceiling and the
@@ -247,6 +299,7 @@ checking it stops admission and preserves pending receipts and their claim epoch
 While the marker is present, a tick that fails to gather its required facts still
 refuses with `kill_switch` and exits 0, with the error in `detail`. Capacity uses active writers on
 the facts host. Overlap and duplicate detection use all runs.
+Duplicate preflight compares the keys named in the requested card against those runs.
 
 Quota prefers the existing read-only
 `plangraph.routing_support.quota_snapshots.fetch_snapshot_rows` reader, including
@@ -275,12 +328,12 @@ limits its own account or leg; an older booking is unknown, whatever reset it na
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
-harness alias bookings in that scope. An unreadable booking store adds
+harness alias bookings in that scope. The feeder reads the [routing ledger](spawner-leg-state.md). An unreadable booking store adds
 `quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
-cards in priority order. Each proposed batch contains five to twenty related items. The command
+cards in priority order. The [chain batching policy](../skills/phase-batch-orchestration/SKILL.md#form-the-batch) governs the planned roster. The current selector
 loads `deploy/feeder/policy.toml` from the selected checkout by default and uses the configured
 token estimate and batch limit, with the limit bounded to five through twenty.
 The command uses the spec write set when present and otherwise uses the Keeper item's file metadata.
@@ -293,10 +346,11 @@ one to four items can carry `batch_reason: "fix-round: <reason>"` for an earlier
 checks Keeper directly using the batch members' key areas and write sets.
 Cards with more than twenty items are refused.
 
-Policy `batch_max_items` defaults to 6 in both the shipped policy loaded by the feeder service
-and the built-in policy. The range is 1..=20. Set it to 1 for single-item runs. A value outside
-the range refuses the tick as `invalid_policy`. A batch holds the
-first eligible item in launch order plus later eligible items of its family or sharing its
+Policy `batch_max_items` defaults to 6 when the source leaves it unset. The feeder loads its
+configured batch size and per-computer caps from the deployed policy. The batch size range is 1..=20.
+Set it to 1 for single-item runs. A value outside
+the range refuses the tick as `invalid_policy`. The tick reports `limits.batch_max_items` for settings readback.
+A batch holds the first eligible item in launch order plus later eligible items of its family or sharing its
 files, in launch order. Every item is claimed on its own, then checked against the claimed
 items of every host (the keeper snapshot, queued runs included): a claim whose files overlap
 another live claim outside the batch is released by its own epoch and skipped as
@@ -348,6 +402,7 @@ After installing the units and before enabling the timer, run
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
 RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for prerequisite holds, placement and start budgets. The [attended inbox](operations/oversight-inbox.md#feeder-shadow) shows shadow coverage.
+The feeder checks [readiness expiry](feeder-placement-readiness-expiry.md) when it ranks hosts.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer
@@ -373,7 +428,17 @@ for every known window leaves strictly more than the floor. An incomplete
 account cannot supply headroom. A fresh observation after a reset can
 restore the first model to the top of the order.
 
-The shipped order contains only the native Sol writer. Its existing account
+The shipped order contains only the native Sol writer. A policy can name
+a second model, for example `claude-sonnet-5-6` with the `claude` quota
+provider, a floor of 10 percent for every window and an optional
+`weekly_floor_percent` for the weekly window alone (never below the ordinary
+floor): the model then writes only while one account holds both its lowest
+window and its week above their floors. A missing or old Claude reading skips
+it as `unknown` or `stale`, so the pick stays closed. When every model stands
+at a fresh ceiling, `limits.provider_limit_until` is the earliest second at
+which one of them is above its floor again, taken from the reset times of
+accounts whose windows are all fresh; a booked limit keeps its own end, and
+an account without a dated reset is left out. Sol's existing account
 and booking checks still apply. An additional model can use its center-published
 pool alongside local Codex readings. Additional models use the spawner's
 implementation route. Use the model spelling returned by that route. Before selecting a model,
@@ -391,10 +456,21 @@ proposal behavior until they declare `writer_models`.
 
 ## Operations
 
+With `PLANGRAPH_BASE_DECISIONS_FILE` unset or empty, the live grant uses the
+site's `keeper.decision_source`. The `log` source holds with
+`decision_log_unconfigured`. The `keeper` source reads `/v1/decision_document`
+and requires a complete document from the Keeper ledger. Configuration or read
+failures, including withheld rows, hold with `decision_unreadable`. The row
+check holds with `decision_missing`, `decision_ambiguous`, or
+`decision_withdrawn` for an absent, duplicate, or retired grant.
+A later withdrawal can retire several grants in one decision. The feeder checks
+every D-id in the list with either source.
+
 See [writer feeder operation](writer-feeder-operation.md) for
 <a id="one-name-per-computer"></a>[host identity](writer-feeder-operation.md#one-name-per-computer),
 <a id="free-disk-for-a-new-start"></a>[disk admission](writer-feeder-operation.md#free-disk-for-a-new-start),
 <a id="batch-roster-admission"></a>[batch admission](writer-feeder-operation.md#batch-roster-admission),
+[owner-named incidents](writer-feeder-operation.md#owner-named-p10-incidents),
 <a id="writer-model-and-effort"></a>[writer model and effort](writer-feeder-operation.md#writer-model-and-effort),
 <a id="batch-brief-rendering"></a>[batch briefs](writer-feeder-operation.md#batch-brief-rendering),
 <a id="codex-pool-pace"></a>[pool pace](writer-feeder-operation.md#codex-pool-pace),
@@ -407,6 +483,8 @@ See [writer feeder operation](writer-feeder-operation.md) for
 <a id="windows-task-samples"></a>[Windows samples](writer-feeder-operation.md#windows-task-samples),
 <a id="independent-admission-limits"></a>[admission limits](writer-feeder-operation.md#independent-admission-limits)
 and <a id="postgresql-test-fixture-admission"></a>[PostgreSQL fixtures](writer-feeder-operation.md#postgresql-test-fixture-admission).
+On the placed host, recording an owner incident uses the remaining writer
+admission time.
 See <a id="native-codex-quota-observations"></a>[native quota observations](writer-feeder-quota.md#native-codex-quota-observations)
 and <a id="publishing-the-quota-snapshot"></a>[snapshot publishing](writer-feeder-quota.md#publishing-the-quota-snapshot)
 for the quota producers.

@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/warming.rs	write	yes	E1	implementation (changed)
+docs/keeper/merged-close.md	write	yes	E1	implementation (changed)
+changelog.d/CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING.md	write	yes	E1	change record (new)
+capabilities.d/CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING.toml	write	yes	E1	capability and documentation (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/cache.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/moved.rs	read	yes	E1	base contract
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs	read	yes	E1	base contract

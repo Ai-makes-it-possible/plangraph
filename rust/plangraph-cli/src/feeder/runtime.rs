@@ -27,6 +27,8 @@ pub(super) struct Options {
     pub(super) dry: bool,
     pub(super) readback: bool,
     pub(super) record_shadow: bool,
+    trial_pick: bool,
+    pick_observed: chrono::DateTime<chrono::Utc>,
     started: Option<Instant>,
     live: bool,
     pub(super) policy: PathBuf,
@@ -52,19 +54,7 @@ pub(super) struct Options {
 }
 /// Load the configured feeder policy for both launches and manual proposals.
 pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
-    let policy: Policy =
-        toml::from_str(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
-            .map_err(|_| "invalid policy")?;
-    let mut models = std::collections::BTreeSet::new();
-    if !policy.writer_models.iter().all(|entry| {
-        !entry.model.trim().is_empty()
-            && !entry.quota_provider.trim().is_empty()
-            && (0.0..100.0).contains(&entry.remaining_floor_percent)
-            && models.insert(&entry.model)
-    }) {
-        return Err("invalid writer model order".into());
-    }
-    Ok(policy)
+    Policy::parse(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
 }
 
 /// Everything after the keeper and run reads. `--live-facts` derives the writer limit from the
@@ -172,19 +162,12 @@ fn decide(
                 if budget.model == writer_order::native_model() {
                     native_quota
                 } else {
-                    let accounts =
-                        observed
-                            .writer_quota_rows
-                            .as_ref()
-                            .map_or_else(BTreeMap::new, |rows| {
-                                quota::account_quota(
-                                    rows,
-                                    &budget.quota_provider,
-                                    now,
-                                    policy.quota_max_age_seconds,
-                                )
-                            });
-                    writer_order::headroom(accounts.values())
+                    writer_order::budget_quota(
+                        budget,
+                        observed.writer_quota_rows.as_ref(),
+                        now,
+                        policy.quota_max_age_seconds,
+                    )
                 }
             },
             |family| (o.writer_route)(env, &o.repo, &candidate, policy.estimate_tokens, family),
@@ -198,6 +181,15 @@ fn decide(
         selected
     });
     let writer_report = selection.as_ref().map(writer_order::Selection::report);
+    // A booked limit names its own end; otherwise the order's earliest real reset.
+    let limit_until = booked_until.or_else(|| {
+        selection.as_ref()?.reset_until(
+            &policy.writer_models,
+            observed.writer_quota_rows.as_ref(),
+            now,
+            policy.quota_max_age_seconds,
+        )
+    });
     // A tick decides once, so it starts one batch; a dry one proposes what a real one starts.
     policy.one_start = o.setting.is_some();
     // A dry decision proposes no more than a real one may still start this hour.
@@ -269,11 +261,12 @@ fn decide(
         row["notice_kinds"] = json!(notices.keys().collect::<Vec<_>>());
         row["limits"] = json!({
             "configured_writer_cap": configured_cap,
+            "batch_max_items": policy.batch_max_items,
             "live_host": policy.live_host,
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
             "provider_quota_best_fresh_account_percent": best_fresh,
-            "provider_limit_until": booked_until,
+            "provider_limit_until": limit_until,
             "landing_backlog": backlog,
             "token_budget_per_hour": policy.token_budget_per_hour,
             "tokens_last_hour": facts.fleet.tokens_last_hour,

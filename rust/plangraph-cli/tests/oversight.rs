@@ -6,6 +6,9 @@ mod feeder_shadow;
 mod feeder_shadow_gaps;
 #[path = "support/oversight_cli.rs"]
 mod fixture;
+#[cfg(unix)]
+#[path = "oversight/identity.rs"]
+mod identity;
 #[path = "oversight/roles.rs"]
 mod roles;
 use fixture::{bus_client, oversight, oversight_command};
@@ -23,7 +26,7 @@ fn ci_variables_records_every_missing_name_in_the_inbox() {
     );
     write_private_executable(
         home.path().join("gh"),
-        "#!/bin/sh\n[ \"$#:$*\" = '6:variable list --repo team/repo --json name' ] || exit 1\necho '[]'",
+        "#!/bin/sh\n[ \"$#:$*\" = '6:variable list --repo team/repo --json name,value' ] || exit 1\necho '[]'",
     );
     let run = oversight_command(home.path())
         .env("PATH", home.path())
@@ -226,17 +229,22 @@ fn friction_handoff_refuses_an_unacknowledged_signature() {
         "evidence": {}, "suggest": ""
     });
     fs::write(inbox.join(format!("{id}.json")), row.to_string()).unwrap();
-    let command = || {
+    let command = |args: &[&str]| {
         oversight_command(home.path())
-            .args(["handoff-check"])
+            .env("PLANGRAPH_HOST_NAME", "fixture")
+            .args(args)
             .output()
             .unwrap()
     };
-    let refused = command();
+    let refused = command(&["handoff-check"]);
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stdout).contains(id));
-    oversight(home.path(), &["ack", id, "--item", "plangraph:FIX-A"]);
-    let accepted = command();
+    let ack = command(&["ack", id, "--item", "plangraph:FIX-A"]);
+    assert!(ack.status.success(), "{ack:?}");
+    assert!(String::from_utf8_lossy(&ack.stdout)
+        .lines()
+        .any(|line| line == format!("ACK {id}")));
+    let accepted = command(&["handoff-check"]);
     assert!(accepted.status.success(), "{accepted:?}");
 }
 

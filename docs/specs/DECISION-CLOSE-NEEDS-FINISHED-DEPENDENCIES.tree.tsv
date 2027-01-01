@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads.rs	write	yes	E1	Register the close-only transaction guard (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads/close_dependencies.rs	write	yes	E1	New close scope and dependency guard (new, at most 400 lines)
+docs-map.d/5705797da57217a7a1f6b635699a4bd3e9feede05284a7fa85f51c0007b3a684.map	write	yes	E1	New source mapping (new, one fragment)
+rust/plangraph-cli/tests/keeper_decision_reads.rs	write	yes	E1	Exercise direct and batched decision close (changed)
+docs/keeper/keeper-decision-close.md	write	yes	E1	Document the caller contract (changed)
+capabilities.d/DECISION-CLOSE-NEEDS-FINISHED-DEPENDENCIES.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/DECISION-CLOSE-NEEDS-FINISHED-DEPENDENCIES.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+rust/plangraph-cli/tests/keeper_decision_reads/world.rs	write	yes	E1	Extend the scoped production or fixture boundary (changed)
+src/plangraph/keeper/store_close.py	read	yes	E1	Base entry point or shared contract
+src/plangraph/keeper/store_decision_close.py	read	yes	E1	Base entry point or shared contract
+src/plangraph/keeper/store_review.py	read	yes	E1	Base entry point or shared contract
+src/plangraph/keeper/store_worker_helpers.py	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/tests/landing_settlement.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs	read	yes	E1	Base entry point or shared contract
+src/plangraph/keeper/store_ops.py	read	yes	E1	Base and fetched-main caller or contract
+src/plangraph/keeper/store_answer.py	read	yes	E1	Base and fetched-main caller or contract
+src/plangraph/keeper/store_waiver.py	read	yes	E1	Base and fetched-main caller or contract

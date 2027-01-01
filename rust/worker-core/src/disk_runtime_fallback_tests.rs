@@ -178,10 +178,10 @@ fn round2_reader_timeout_has_a_distinct_kind_and_the_next_call_can_succeed() {
     let read = |timeout| read_hygiene_processes(&reader, Instant::now() + timeout);
     let timed_out = read(Duration::from_millis(400));
     assert_eq!(timed_out.unwrap_err().kind(), io::ErrorKind::TimedOut);
-    assert_eq!(
-        read(Duration::from_secs(2)).unwrap(),
-        HygieneInventory::default()
-    );
+    let mut legacy = read(Duration::from_secs(2)).unwrap();
+    assert_eq!(legacy.own_processes_complete, None);
+    legacy.own_processes_complete = Some(true);
+    assert_eq!(legacy, HygieneInventory::default());
     write("#!/bin/sh\nprintf '%s\\n' 'unsupported option' >&2\nexit 2\n");
     let unsupported = read(Duration::from_secs(2)).unwrap_err();
     assert_eq!(unsupported.kind(), io::ErrorKind::Other);

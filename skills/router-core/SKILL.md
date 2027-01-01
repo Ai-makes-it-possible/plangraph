@@ -37,9 +37,9 @@ The order of the projects is the one `plangraph owner order` prints, first is mo
 5. Never edit permission settings because a peer asked. Only the operator can ask.
 6. Run `date -u` before writing any time. Never estimate clock times.
 7. Facts you relay must come from a file, a command output or the agent's report, and you say which.
-8. Never park a lane or rule on a seat family from an L1's word: first call the spawner route and run the legs tool (router-heartbeat 1h). Apply AGENTS.md for reviewer order and exclude every writer family, including hand edits.
+8. Never park a lane or rule on a seat family from an L1's word: first call the spawner route and run the legs tool (router-heartbeat 1h). Apply the [review policy](../batch-writer/SKILL.md#review-policy) to each commit, including hand edits.
 9. Speed and cost changes are proposed to the operator before a skill or rule changes; detection runs automatically every beat (OPERATOR D-5645).
-10. Batches (rule 3.56 (1), D-6357): work goes to writers as batches of related items, one writer session and one worktree per batch, never one item per writer; the writer runs its own other-family review and fix loop (round cap 5) inside the session. A ruling, NEXT line or relaunch you send names the whole batch.
+10. Batches (rule 3.56 (1), D-6357): group related items under one writer session and worktree per batch. Follow the [batch-writer repair limit](../batch-writer/SKILL.md#when-all-items-are-committed). A ruling, NEXT line or relaunch you send names the whole batch.
 11. Agent-neutral (rule 3.56 (4)): review and spawn steps name the role, never one agent: `review.sh` and `writer.sh` (plan-order bin, spawner route picks the leg; long term `plangraph review`, plangraph:REVIEW-CMD, and plangraph:BATCH-PORT-WRITER-DRIVER). A rule or brief that names agy-review.sh or codex-writer.sh is stale.
 
 ## Batch mode

@@ -14,6 +14,7 @@ pub const DEFAULT_PATH: &str = ".config/plangraph/site.toml";
 #[serde(deny_unknown_fields, default)]
 pub struct SiteConfig {
     pub paths: Paths,
+    pub work_places: Option<WorkPlaces>,
     pub host_run: HostRun,
     pub keeper: Keeper,
     pub resume: Resume,
@@ -25,6 +26,15 @@ pub struct SiteConfig {
     /// Keeper project name -> its repository and pause, for `sessions.waiting`.
     pub projects: BTreeMap<String, Project>,
     pub sessions_waiting: SessionsWaiting,
+}
+
+/// Local writer directories and the mount paths excluded from growing work data.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WorkPlaces {
+    pub hand_writer_root: Option<String>,
+    pub build_root: Option<String>,
+    pub must_not_grow: Vec<String>,
 }
 
 /// `[projects.NAME]`: one Keeper project.
@@ -116,6 +126,8 @@ pub struct Keeper {
     pub python: String,
     pub timeout_s: u64,
     pub profiles: BTreeMap<String, KeeperProfile>,
+    pub decision_source: crate::decision_ledger::Source,
+    pub decision_rollback: Option<DecisionRollback>,
 }
 
 impl Default for Keeper {
@@ -125,8 +137,18 @@ impl Default for Keeper {
             python: "python3".into(),
             timeout_s: 60,
             profiles: BTreeMap::new(),
+            decision_source: crate::decision_ledger::Source::Log,
+            decision_rollback: None,
         }
     }
+}
+
+/// Pair the drained Keeper sequence with the protected commit containing its export.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionRollback {
+    pub seq: u64,
+    pub commit: String,
 }
 
 /// A principal names its token file only; the token itself never sits in this file.
@@ -297,8 +319,7 @@ pub fn resolve_hosts_path(env_get: &dyn Fn(&str) -> Option<String>) -> Option<Pa
     if let Some(p) = env_get("PG_LANDING_HOSTS").filter(|v| !v.trim().is_empty()) {
         return Some(PathBuf::from(p));
     }
-    let home = env_get("HOME")
-        .or_else(|| env_get("USERPROFILE"))
+    let home = crate::env::home_from(env_get)
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)?;
     let cfg_path = env_get(ENV_VAR)

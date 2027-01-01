@@ -61,6 +61,117 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
 }
 
 #[test]
+/// A turn starts with an empty hook receipt and can end successfully after a last refusal.
+fn commit_refusal_belongs_to_the_turn_that_wrote_it() {
+    if std::env::var_os("PLANGRAPH_STAND_IN_SESSION").is_some() {
+        let refusal = PathBuf::from(
+            std::env::var_os(pg_worker_core::writer_publish::COMMIT_REFUSAL).unwrap(),
+        );
+        assert!(!refusal.exists(), "the previous turn's refusal survived");
+        fs::write(refusal, r#""refused staged gate""#).unwrap();
+        println!("SESSION: same-session");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = fixture_host(&dir);
+    fs::create_dir(host.record_path.parent().unwrap()).unwrap();
+    let refusal = host.record_path.with_file_name("commit-refusal.json");
+    fs::write(&refusal, r#""earlier turn or foreign fixture""#).unwrap();
+    let _turn = super::test_seam::install(
+        Some(vec![
+            std::env::current_exe().unwrap().to_str().unwrap().into(),
+            "--exact".into(),
+            std::thread::current().name().unwrap().into(),
+            "--nocapture".into(),
+        ]),
+        None,
+    );
+    assert_eq!(
+        Driver::execute(&mut host, None, "fixture").unwrap(),
+        "same-session"
+    );
+    assert_eq!(
+        host.commit_refusal().unwrap().as_deref(),
+        Some("refused staged gate")
+    );
+    assert_eq!(
+        Driver::execute(&mut host, Some("same-session"), "commit your work").unwrap(),
+        "same-session"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+/// The run launches a helper with a loader dependency from the selected Python's LIBDIR.
+fn native_host_adds_only_a_shared_python_library_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = fixture_host(&dir);
+    let tools = dir.path().join("tools");
+    let lib = dir.path().join("lib");
+    fs::create_dir(&tools).unwrap();
+    fs::create_dir(&lib).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        tools.join("python3"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    host.tool_path = std::env::join_paths(
+        [tools.clone()]
+            .into_iter()
+            .chain(std::env::split_paths(&host.tool_path)),
+    )
+    .unwrap()
+    .into_string()
+    .unwrap();
+    let compiler = |args: &[&str]| {
+        let out = Command::new("cc")
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    fs::write(
+        dir.path().join("library.c"),
+        "int fixture(void) { return 0; }",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("main.c"),
+        "int fixture(void); int main(void) { return fixture(); }",
+    )
+    .unwrap();
+    compiler(&[
+        "-fPIC",
+        "-shared",
+        "library.c",
+        "-o",
+        "lib/libpython-fixture.so",
+    ]);
+    compiler(&["main.c", "-Llib", "-lpython-fixture", "-o", "embedded"]);
+    let helper = dir.path().join("embedded");
+    let mut without_shared = host.command(&helper);
+    assert!(!without_shared
+        .get_envs()
+        .any(|(key, _)| key == "LD_LIBRARY_PATH"));
+    assert_eq!(without_shared.status().unwrap().code(), Some(127));
+    let shared_tools = dir.path().join("shared-tools");
+    fs::create_dir(&shared_tools).unwrap();
+    host.tool_path = std::env::join_paths(
+        [shared_tools.clone()]
+            .into_iter()
+            .chain(std::env::split_paths(&host.tool_path)),
+    )
+    .unwrap()
+    .into_string()
+    .unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        shared_tools.join("python3"),
+        format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", lib.display()),
+    );
+    assert!(host.command(helper).status().unwrap().success());
+}
+
+#[test]
 /// Fresh and resumed turns carry the model sent to Codex and the owner run ID.
 fn writer_provenance_native_launch_binds_run_identity() {
     use pg_worker_core::writer_publish::{WRITER_MODEL as MODEL_ENV, WRITER_RUN_ID as RUN_ENV};

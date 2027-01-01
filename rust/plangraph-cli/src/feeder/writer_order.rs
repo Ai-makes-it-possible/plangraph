@@ -10,7 +10,11 @@ use std::path::Path;
 pub struct WriterBudget {
     pub model: String,
     pub quota_provider: String,
+    /// Every window of the account must stay above this floor.
     pub remaining_floor_percent: f64,
+    /// A stricter floor for the weekly window alone; that window must then be fresh.
+    #[serde(default)]
+    pub weekly_floor_percent: Option<f64>,
 }
 
 /// The model of the native writer leg, from the one catalog function.
@@ -90,13 +94,57 @@ pub(super) fn headroom<'a>(accounts: impl Iterator<Item = &'a quota::AccountQuot
     let fresh = accounts
         .filter_map(|account| {
             stale |= account.stale;
-            account.fresh.filter(|_| !account.incomplete)
+            account.usable()
         })
         .reduce(f64::max);
     match fresh {
         Some(percent) => Quota::Fresh(percent),
         None if stale => Quota::Stale,
         None => Quota::Unknown,
+    }
+}
+
+/// The quota of a non-native budget. All windows count against `remaining_floor_percent`; a
+/// weekly floor also needs a fresh weekly reading, and a week at or below it is a ceiling.
+pub(super) fn budget_quota(
+    budget: &WriterBudget,
+    rows: Option<&Value>,
+    now: i64,
+    max_age: i64,
+) -> Quota {
+    let Some(rows) = rows else {
+        return Quota::Unknown;
+    };
+    let accounts = quota::account_quota(rows, &budget.quota_provider, now, max_age);
+    let all = headroom(accounts.values());
+    let Some(weekly_floor) = budget.weekly_floor_percent else {
+        return all;
+    };
+    let weekly_rows = quota::weekly_rows(rows);
+    let weeks = quota::account_quota(&weekly_rows, &budget.quota_provider, now, max_age);
+    let weekly = headroom(weeks.values());
+    // One account must meet both floors: its lowest window and its own fresh week.
+    let fresh = |account: Option<&quota::AccountQuota>| account.and_then(|a| a.usable());
+    let mut best: Option<f64> = None;
+    let mut ceiling = false;
+    for (name, account) in &accounts {
+        let (Some(left), Some(week)) = (fresh(Some(account)), fresh(weeks.get(name))) else {
+            continue;
+        };
+        if week <= weekly_floor {
+            ceiling = true;
+        } else {
+            best = Some(best.map_or(left, |b| b.max(left)));
+        }
+    }
+    let stale = accounts.values().chain(weeks.values()).any(|a| a.stale);
+    match (best, ceiling, all, weekly) {
+        (Some(percent), ..) => Quota::Fresh(percent),
+        (None, true, ..) => Quota::Ceiling,
+        (None, false, Quota::Fresh(_), Quota::Fresh(_)) if stale => Quota::Stale,
+        (None, false, Quota::Fresh(_), Quota::Fresh(_)) => Quota::Unknown,
+        (None, false, Quota::Fresh(_), other) => other,
+        (None, false, other, _) => other,
     }
 }
 
@@ -107,6 +155,38 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    /// The second at which a model can be above its floor again, only when every model of the
+    /// order stood at a fresh ceiling; the earliest dated reset of any of them.
+    pub(super) fn reset_until(
+        &self,
+        order: &[WriterBudget],
+        rows: Option<&Value>,
+        now: i64,
+        max_age: i64,
+    ) -> Option<f64> {
+        if self.writer.is_some()
+            || self.skipped.len() != order.len()
+            || self.skipped.iter().any(|skip| skip["reason"] != "ceiling")
+        {
+            return None;
+        }
+        let rows = rows?;
+        order
+            .iter()
+            .filter_map(|budget| {
+                quota::reset_after(
+                    rows,
+                    &budget.quota_provider,
+                    budget.remaining_floor_percent,
+                    budget.weekly_floor_percent,
+                    now,
+                    max_age,
+                )
+            })
+            .min()
+            .map(|at| at as f64)
+    }
+
     /// Record model identity and every preceding skip, including when no model was chosen.
     pub(super) fn report(&self) -> Value {
         json!({

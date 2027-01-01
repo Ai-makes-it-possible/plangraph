@@ -1,4 +1,11 @@
 use super::*;
+use std::cell::Cell;
+
+mod expiry;
+
+thread_local! {
+    pub(super) static CLOCK: Cell<Option<DateTime<Utc>>> = const { Cell::new(None) };
+}
 
 fn host(name: &str, load: f64, free: u64) -> Value {
     json!({"host":name,"ts":1000,"reachable":true,"placement_open":true,
@@ -7,6 +14,50 @@ fn host(name: &str, load: f64, free: u64) -> Value {
         "work_free_bytes":200_u64<<30,"cargo_free_bytes":190_u64<<30,
         "capabilities":{"checked_at":1000,"sandbox_ok":true,"tools_ok":true,
             "tokens_ok":true,"trust_ok":true,"keeper_ok":true,"run_root_ok":true}})
+}
+
+/// A current minute sample loses disk headroom at the independent readiness boundary.
+#[test]
+fn feeder_reader_expires_disk_headroom_with_readiness() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    let state = home.path().join(".local/state/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    let registry = json!({"version":1,"self":"fern","hosts":[{
+        "id":"fern","aliases":[],"transport":"local","os":"linux","roles":["implement"],
+        "state_dir":state,"caps":{"max_runs":4,"max_writers":4,"max_seats":0,
+        "max_sessions":1,"mem_floor_mb":1024},"warmup":{"warmup_s":1,"ramp_mb":{}},
+        "session_mb":1,"repos":{}
+    }]});
+    std::fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let mut sample = host("fern", 0.5, 32768);
+    sample["ts"] = json!(1599);
+    sample["state_disk_free_bytes"] = json!(77_u64 << 30);
+    admission::shadow::write_writer(
+        &state,
+        1599,
+        admission::Demand {
+            mem_mb: 4096,
+            cores: 1.0,
+        },
+        &[serde_json::from_value(sample).unwrap()],
+    )
+    .unwrap();
+    let read_at = |now| {
+        CLOCK.set(Some(DateTime::from_timestamp(now, 0).unwrap()));
+        read(home.path(), &Env::new(), now, None, &Policy::default())
+    };
+    let fresh = read_at(1600);
+    let row = &fresh["candidates"]["fern"];
+    assert_eq!(row["state_disk_free_bytes"], 77_u64 << 30, "{fresh}");
+    assert_eq!(row["build_free_bytes"], 190_u64 << 30, "{fresh}");
+    assert!(row["refusal"].is_null(), "{fresh}");
+    let expired = read_at(1601);
+    let row = &expired["candidates"]["fern"];
+    assert_eq!(row["refusal"], "unknown: readiness 601 s old", "{expired}");
+    assert!(row["state_disk_free_bytes"].is_null(), "{expired}");
+    assert!(row["build_free_bytes"].is_null(), "{expired}");
+    assert_eq!(row["free_memory_mb"], 32768, "{expired}");
 }
 
 #[test]
@@ -114,7 +165,7 @@ fn readings_stored_under_a_former_name_are_read_for_the_computer() {
         let at = chrono::DateTime::from_timestamp(at, 0)
             .unwrap()
             .to_rfc3339();
-        let row = json!({"host":name,"checked_at":at,"mem_available_mb":memory,
+        let row = json!({"host":name,"checked_at":at,"ok":true,"mem_available_mb":memory,
             "cargo_build":{"free_bytes":77}});
         write(
             &format!(".local/state/plangraph/host-ready/{name}.json"),
@@ -128,6 +179,7 @@ fn readings_stored_under_a_former_name_are_read_for_the_computer() {
         format!("{sample}\n"),
     );
     let policy = super::super::Policy::default();
+    CLOCK.set(Some(DateTime::from_timestamp(now, 0).unwrap()));
     let record = read(home.path(), &Env::new(), now, None, &policy);
     let row = &record["candidates"][id];
     assert_eq!(row["free_memory_mb"], 4321, "{record}");

@@ -38,6 +38,7 @@ pub(super) mod unit_owner;
 #[path = "rollout_unit_retry.rs"]
 mod unit_retry;
 pub(in crate::host_sync) use cli::run;
+pub(super) use unit_retry::{boot_id, invocation};
 
 #[path = "rollout_config.rs"]
 mod config;

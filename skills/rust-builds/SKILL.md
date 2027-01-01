@@ -23,6 +23,9 @@ only what it changed; your own settings throw that away.
 5. Do not edit a build path to set cargo settings. `rust/worker-core/src/rust_build.rs` is the
    one builder; a test (`no_build_path_hard_codes_cargo_settings`) fails on a second one.
 
+For a build over SSH, use `plangraph host-run` or apply the environment printed by
+`plangraph rust-build env` in the remote checkout before running Cargo.
+
 ## What the configuration does
 
 `configuration/rust_build.toml` sets, for every host: incremental compilation on (an edit of

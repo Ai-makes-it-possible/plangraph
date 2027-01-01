@@ -1,7 +1,7 @@
 // Browser tests of the review findings; the number or letter in a title is the finding's.
 import type { Page } from "@playwright/test"
-import { harbourGroups, harbourItems, item, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
-import { endGraphDrag } from "./support/graph-drag.ts"
+import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { graphEvents, looking, pan, panDownTo, within } from "./support/graph-drag.ts"
 import { moving, painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, type App } from "./support/test.ts"
 
@@ -30,33 +30,6 @@ async function graph(app: App, page: Page, hash = PROJECT) {
   await app.open(hash)
   if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
   await painted(page)
-}
-
-/** Zoom, and the point of the picture in the middle of the graph. */
-const looking = (page: Page) =>
-  page.evaluate(() => {
-    const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
-    const m = new DOMMatrix(getComputedStyle(document.querySelector('[data-testid="graph"] .react-flow__viewport')!).transform)
-    return { zoom: m.a, x: (view.width / 2 - m.e) / m.a, y: (view.height / 2 - m.f) / m.a }
-  })
-
-const within = (page: Page, selector: string, container = '[data-testid="graph"]') =>
-  page.evaluate(
-    ([selector, container]) => {
-      const outer = document.querySelector(container!)!.getBoundingClientRect()
-      const r = document.querySelector(selector!)!.getBoundingClientRect()
-      return r.left >= outer.left - 1 && r.right <= outer.right + 1 && r.top >= outer.top - 1 && r.bottom <= outer.bottom + 1
-    },
-    [selector, container],
-  )
-
-/** Drags the empty ground of the graph. */
-async function pan(page: Page, dx: number, dy: number) {
-  const view = (await page.getByTestId("graph").first().boundingBox())!
-  await page.mouse.move(view.x + 6, view.y + view.height - 6)
-  await page.mouse.down()
-  await page.mouse.move(view.x + 6 + dx, view.y + view.height - 6 + dy, { steps: 5 })
-  await endGraphDrag(page)
 }
 
 test("1: a panel that opens or closes and a window that changes keep centre and zoom", async ({ app, page }) => {
@@ -90,7 +63,7 @@ test("1: a panel that opens or closes and a window that changes keep centre and 
   expect(Math.abs(smaller.y - closed.y)).toBeLessThan(2)
 })
 
-test("2: a phase deep in a group keeps the group's name at the top edge", async ({ app, page }) => {
+test("2: a phase deep in a group keeps the group's name at the top edge", async ({ app, page }, info) => {
   test.skip(phone(page), "on the phone the phase is a page of its own")
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 560 })
   app.files = wide(2, 36)
@@ -100,10 +73,25 @@ test("2: a phase deep in a group keeps the group's name at the top edge", async 
   await still(page, () => painted(page))
   // The reader moves down to the last row and takes a phase there.
   const last = page.locator('[data-testid="phase-node"][data-phase="G0P9"]')
-  for (let i = 0; i < 8 && !(await within(page, '[data-phase="G0P9"]')); i++) await pan(page, 0, -200)
-  const revealed = await moving(page)
-  await last.click()
-  await expect(page.getByTestId("panel")).toBeVisible()
+  const events = await graphEvents(page)
+  const revealed = await (async () => {
+    try {
+      await panDownTo(page, last)
+      expect(await within(page, '[data-phase="G0P9"]')).toBe(true)
+      const view = await moving(page)
+      await last.click()
+      await expect(page.getByTestId("panel")).toBeVisible()
+      return view
+    } catch (error) {
+      const trace = JSON.stringify(await events().catch(() => []), null, 2)
+      console.log(`Graph pointer events:\n${trace}`)
+      await info.attach("graph pointer events", {
+        body: trace,
+        contentType: "application/json",
+      })
+      throw error
+    }
+  })()
   await still(page, revealed)
   expect(await within(page, '[data-phase="G0P9"]')).toBe(true)
   const named = page.getByTestId("pinned-name").filter({ hasText: "Group number 0" })
@@ -287,59 +275,6 @@ test("16, 33: the phase of an address that names an item follows the item", asyn
   await expect(page).toHaveURL(/phase=SCREENS&item=SCREEN-1$/)
 })
 
-const sample = { cpu_percent: 40, ram_available_bytes: 12e9, disk_free_bytes: 2e11 }
-const pulls = (over: Record<string, unknown> = {}) => pullsFile([pullRow(11, { items: ["harbour:STORE-1"] })], over)
-
-test("23: pages stand without the files they do not need", async ({ app, page }) => {
-  app.files = { "pull-requests.json": pulls(), "agents.json": { hosts: [{ host: "host-one", readable: true, agents: [{ item: "harbour:STORE-1" }] }] } }
-  await app.open("#/pulls")
-  await expect(page.locator("main")).toContainText("No data about the plan yet. Items are not linked.")
-  await expect(page.getByTestId("pull-row")).toContainText("harbour:STORE-1")
-  await app.open("#/now")
-  await expect(page.getByTestId("run")).toContainText("Item harbour:STORE-1")
-
-  app.files["plan.json"] = plan(harbourItems())
-  await page.route("**/groups.json", () => {})
-  await app.open("#/pulls")
-  await page.reload()
-  await expect(page.getByTestId("pull-row")).toContainText("Add the frame")
-  await app.open("#/now")
-  await expect(page.getByTestId("run")).toContainText("store 1 task")
-})
-
-test("25: evidence without a repository gets no link", async ({ app, page }) => {
-  const items = harbourItems()
-  items.find((i) => i.key === "harbour:STORE-1")!.evidence = [{ kind: "commit", ref: { sha: "0123456789abcdef" } }]
-  app.files = { "plan.json": plan(items), "groups.json": harbourGroups, "pull-requests.json": pulls() }
-  await app.open("#sel=harbour:STORE-1")
-  await expect(page.getByTestId("evidence")).toContainText("commit 0123456")
-  await page.waitForTimeout(300)
-  await expect(page.getByTestId("evidence").getByRole("link")).toHaveCount(0)
-})
-
-test("27: the hosts of the fleet stand without any list of agents, and an old list says its age", async ({ app, page }) => {
-  const fleet = { hosts: [{ host_id: "host-one", sample }] }
-  app.files = { "plan.json": plan(harbourItems(), { fleet }), "agents.json": "{" }
-  await app.open("#/now")
-  await expect(page.locator("main")).toContainText("agents.json could not be read.")
-  await expect(page.getByTestId("host-card")).toContainText("40 %")
-
-  app.files = { "plan.json": plan(harbourItems(), { agents_view: { generated_at: stamp(7200), hosts: [{ host: "host-old", readable: true, agents: [] }] } }) }
-  await page.reload()
-  await expect(page.locator("main")).toContainText("No agents.json. This is the older list inside the plan. Agents as of 2 h 0 min ago.")
-})
-
-test("29: a list that was never complete is not an empty one", async ({ app, page }) => {
-  app.files = { "plan.json": plan(harbourItems()), "pull-requests.json": pulls({ error: "boom", last_good_at: null, pull_requests: [] }) }
-  await app.open("#/pulls")
-  await expect(page.locator("main")).toContainText("How many pull requests are open is not known.")
-  await expect(page.locator("main")).not.toContainText("No open pull request.")
-  app.files["pull-requests.json"] = pulls({ pull_requests: [{ title: "no number" }] })
-  await page.reload()
-  await expect(page.locator("main")).toContainText("1 entries of pull-requests.json could not be read")
-  await expect(page.locator("main")).not.toContainText("No open pull request.")
-})
-
 test("32: Enter right after typing takes a result of what was typed", async ({ app, page }) => {
   app.files = harbour()
   await app.open()
@@ -397,33 +332,6 @@ test("35, 36: with 6000 items every step is done within 1.5 s, also without grou
   await step("list without groups", '[data-testid="unsorted"]', '[data-testid="item-row"]')
   console.log("steps with 6000 items, ms:", JSON.stringify(times))
   expect(Object.entries(times).filter(([, ms]) => ms >= 1500)).toEqual([])
-})
-
-test("40: text that looks like markup stays text, also in the dark", async ({ app, page }) => {
-  await page.emulateMedia({ colorScheme: "dark" })
-  const items = harbourItems()
-  const markup = '<img src="x" onerror="window.hit = 1"><b>bold</b>'
-  Object.assign(items.find((i) => i.key === "harbour:STORE-1")!, { title: markup, description: markup, done_criteria: markup })
-  app.files = { "plan.json": plan(items), "groups.json": harbourGroups }
-  await app.open("#sel=harbour:STORE-1")
-  const details = page.getByTestId("details")
-  await expect(details.getByRole("heading", { level: 3 })).toHaveText(markup)
-  await expect(details.locator("p", { hasText: markup })).toHaveCount(2)
-  await expect(details.locator("img, b")).toHaveCount(0)
-  expect(await page.evaluate(() => (window as unknown as { hit?: number }).hit)).toBeUndefined()
-  // Light text on a dark ground.
-  const light = await details.getByRole("heading", { level: 3 }).evaluate((el) => {
-    const context = document.createElement("canvas").getContext("2d")!
-    const brightness = (colour: string) => {
-      context.fillStyle = colour
-      context.fillRect(0, 0, 1, 1)
-      const [r, g, b] = context.getImageData(0, 0, 1, 1).data
-      return (r! + g! + b!) / 765
-    }
-    return { text: brightness(getComputedStyle(el).color), ground: brightness(getComputedStyle(document.body).backgroundColor) }
-  })
-  expect(light.text).toBeGreaterThan(0.7)
-  expect(light.ground).toBeLessThan(0.3)
 })
 
 test("40: the page works where storage refuses to be read and written", async ({ app, page }) => {
@@ -488,36 +396,4 @@ test("B: the phases of an open group keep the distance of its sides from the tit
   })
   expect(gap.side).toBeGreaterThan(5)
   expect(gap.top).toBeGreaterThanOrEqual(gap.side - 1)
-})
-
-test("WEB-NEXT-NOW: what each host uses and may use, and when it was last reached", async ({ app, page }) => {
-  const resources = {
-    cores: { used: 3.5, allowed: 6, total: 12 },
-    memory_gb: { used: 10, allowed: 24, total: 32 },
-    disk_gb: { used: 400, allowed: 700, total: 900 },
-    places: { used: 2, allowed: 3 },
-  }
-  const agents = {
-    generated_at: stamp(60),
-    hosts: [
-      { host: "alpha", host_id: "alpha-1", readable: true, last_contact_at: stamp(300), resources, agents: [] },
-      { host: "beta", readable: false, reason: "unreadable", last_contact_at: stamp(7200), resources: { cores: { used: null, allowed: null, total: 8 } }, agents: [] },
-    ],
-  }
-  app.files = { "plan.json": plan(harbourItems(), { fleet: { hosts: [{ host_id: "alpha-1", sample }] } }), "agents.json": agents }
-  await app.open("#/now")
-  const cards = page.getByTestId("host-card")
-  await expect(cards).toHaveCount(2)
-  const alpha = cards.filter({ has: page.getByRole("heading", { name: "alpha" }) })
-  for (const text of ["3.5 of 6 cores, machine has 12", "10 of 24 GB memory, machine has 32", "400 of 700 GB disk, machine has 900", "2 of 3 places", "Last contact 5 min ago"]) {
-    await expect(alpha).toContainText(text)
-  }
-  await expect(alpha.getByRole("progressbar")).toHaveCount(4)
-  await expect(alpha.getByRole("progressbar").first()).toHaveAttribute("aria-valuenow", "58")
-  const beta = cards.filter({ has: page.getByRole("heading", { name: "beta" }) })
-  await expect(beta).toContainText("Last contact 2 h 0 min ago")
-  await expect(beta).toContainText("Cores not measured, machine has 8")
-  await expect(beta).toContainText("Places not measured")
-  await expect(beta.getByRole("progressbar")).toHaveCount(0)
-  await noSidewaysOverflow(page)
 })

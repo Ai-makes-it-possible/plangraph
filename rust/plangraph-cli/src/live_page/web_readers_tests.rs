@@ -92,6 +92,42 @@ fn a_reader_has_data_files_of_the_given_projects_only() {
     );
 }
 
+/// The shared shell has neither project and only granted findings enter a reader's files.
+#[test]
+fn a_release_keeps_other_projects_out_of_a_readers_now_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("readers.toml");
+    std::fs::write(&path, "[readers]\nguest = [\"demo\"]\n").unwrap();
+    let mut files = release();
+    let shell = br#"<html><body><div id="root"></div></body></html>"#;
+    files.insert("index.html".into(), shell.to_vec());
+    let report = json!({"findings": [
+        {"project": "demo", "since": 100, "cause": "No writer session"},
+        {"project": "kiln", "since": 987654, "cause": "Writer model budgets are used up"}
+    ], "unread": [{"project": "kiln", "source": "Git commits"}]});
+    files.insert(
+        "project-progress.json".into(),
+        report.to_string().into_bytes(),
+    );
+    assert_eq!(add(&path, &mut files), None);
+    assert_eq!(files["index.html"], shell);
+    let owner: Value = serde_json::from_slice(&files["project-progress.json"]).unwrap();
+    assert_eq!(owner["findings"].as_array().unwrap().len(), 2);
+    assert_eq!(owner, report);
+    let guest: Value =
+        serde_json::from_slice(&files["readers/guest/project-progress.json"]).unwrap();
+    assert_eq!(guest["findings"], json!([owner["findings"][0].clone()]));
+    assert_eq!(guest["unread"], json!([]));
+    for (name, bytes) in &files {
+        if name.starts_with("readers/guest/") {
+            let text = std::str::from_utf8(bytes).unwrap();
+            for hidden in ["kiln", "SECRET", "987654", "budgets"] {
+                assert!(!text.contains(hidden), "{name}: {text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_file_of_readers_that_cannot_be_used_adds_nothing_and_says_so() {
     for settings in [

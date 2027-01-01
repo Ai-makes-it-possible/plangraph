@@ -1,6 +1,9 @@
 #[cfg(test)]
 #[path = "../../test_support/build_host.rs"]
 mod build_host;
+#[cfg(all(test, unix))]
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
@@ -8,6 +11,7 @@ mod test_python;
 mod adapter;
 mod agent_view;
 mod agent_view_disks;
+mod agent_view_harness;
 mod agent_view_journal;
 mod agent_view_liveness;
 mod agent_view_measure;
@@ -44,6 +48,9 @@ mod health_report_rows;
 mod host_tools;
 mod install_check;
 mod jobs;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/common/keeper_cli.rs"]
+mod keeper_cli_fixture;
 mod lab;
 mod land_go;
 mod land_go_shell;
@@ -53,7 +60,13 @@ mod landing_journal_cli;
 mod lane_admit;
 mod late_review;
 mod launch;
+#[cfg(unix)]
+mod leg_probe_ages;
+#[cfg(unix)]
+mod leg_recovery;
 mod leg_ref;
+#[cfg(unix)]
+mod leg_state;
 mod lifecycle_cli;
 mod manage_key_alert;
 mod memory_legs;
@@ -63,6 +76,7 @@ mod native_batch_admission;
 mod native_review_verdict;
 mod native_steer;
 mod native_writer;
+mod native_writer_cpu;
 mod native_writer_host;
 mod native_writer_policy;
 #[cfg(unix)]
@@ -172,7 +186,19 @@ fn main() {
             std::env::set_var("PLANGRAPH_LIFECYCLE_PUBLISHER", path);
         }
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        if let Some(result) = run_query_cli::installed(&args, &mut std::io::stdout()) {
+        #[cfg(unix)]
+        let result = if run_query_cli::command(&args) == Some("probe")
+            && args.iter().any(|arg| arg == "--despite-limit")
+        {
+            Some(leg_recovery::run(&args, &mut std::io::stdout()))
+        } else if leg_probe_ages::requested(&args) {
+            Some(leg_probe_ages::route(&args, &mut std::io::stdout()))
+        } else {
+            run_query_cli::installed(&args, &mut std::io::stdout())
+        };
+        #[cfg(not(unix))]
+        let result = run_query_cli::installed(&args, &mut std::io::stdout());
+        if let Some(result) = result {
             std::process::exit(match result {
                 Ok(code) => code,
                 Err(error) => {

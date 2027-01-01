@@ -1,13 +1,15 @@
 # Batch files (`tools/apply_batch.py`)
 
-A **batch** is an ordered list of ops the router replays against the keeper
+A Keeper **batch file** is an ordered list of ops the router replays against the keeper
 HTTP API as the token's principal. The applier verifies the batch's
 `source_sha256` against its `source` file *before any call* (live and
 `--dry-run` alike). The sha256 pins the exact content of the source file
 (its bytes); any change to the source file invalidates the batch. The batch
 applies the ops as ONE atomic `apply_ops` call by default (all or nothing;
 see "Atomic mode"); `--per-op` replays them one verb at a time and stops at
-the first refusal.
+the first refusal. For implementation work, use [phase-batch orchestration](../skills/phase-batch-orchestration/SKILL.md).
+
+The batch graph's database tests select the [Keeper PostgreSQL fixture](TESTING.md#rust-keeper-fixtures-on-postgresql) when the test runs.
 
 ## Format (YAML)
 
@@ -112,6 +114,16 @@ with `--from`), `nothing applied (the whole batch was rolled back)`, exit 1; no
 the batch's hashed `source` as its `batch_ref`. Exit codes are unchanged.
 `--per-op` keeps the old behaviour: one call per op, partial progress, resume
 hint.
+
+### Change a single dependency
+
+Use `plangraph keeper --as router add-dep KEY DEP --decision D-ID` to add
+an edge, or `remove-dep` with the same arguments to remove it. Each sends one
+`apply_ops` operation with the decision ID as `batch_ref`. The CLI also accepts
+`--decision=D-ID` and a trailing `--json`. Keeper checks graph
+validity and permissions in the same transaction as the edit. A changed edge
+records the router actor and `decision_id` in its `item_defined` event. File
+batches keep their original source reference.
 
 A refusal that no single op owns (the final whole-graph validation found a new
 problem on an item no op of the batch touched, e.g. an edit that leaves another

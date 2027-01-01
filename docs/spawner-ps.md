@@ -58,19 +58,55 @@ metadata. Process and host measurements come from the owning observation.
 
 ## Owner projection
 
-The dispatcher stores the latest owner metadata and the last contiguous cursor
-for each host in `run-lifecycle/owner-projection.json`. A successful read can
-advance this cursor only with a complete page. A failed or discontinuous page
-keeps its last bookmark, and a later read tries again. Remote origin receipts
-remain visible as `unknown` with `owner_freshness: quarantined` until the owner
-answers for the run. A verified terminal owner row removes the active entry.
-The same refresh supplies installed `wait`, `status` and metadata `result`, as
-well as MCP status and bounded spawn waits. Concurrent readers retry the short
-publication lock within the query budget. A live observation from the same
-generation leaves a settled dispatcher receipt intact. For legacy receipts,
-an owner start after the recorded end can establish a resumed round. A
-dispatcher cancellation remains visible during an owner outage. Wait and
-active PS recognize ended runs with legacy terminal status names.
+A replay receipt can point to a native run that only its target has recorded. A wait binds that continuation to the parent receipt’s target and uses the same owner projection.
+When the final launch reply is lost, `ps` shows the relay's send time until the
+origin receives the target's run record. Owner projection accepts the target's
+start time even if its clock is behind the relay's. A failed clock probe leaves
+the dispatcher free to try the next host or settle the request locally.
+
+The serving daemon advances each host's cursor in
+`run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
+rows. The daemon skips those rows and alarms with their sequence numbers.
+Imported batch admissions retain the run binding on claims acquired by the launcher.
+A discontinuous page keeps its previous cursor. A final page, including an
+empty one, records the host's current watermark. Top-level adapter failures
+carry their reported reason in PS and the daemon log.
+Installed queries and MCP read this projection while the daemon owns it.
+An immediate result can show `unknown` until the daemon publishes a valid page.
+A standalone query uses its own cursor within a 15-second ceiling. The daemon
+waits for the polling lock, then leaves 5 seconds between rounds with an open
+run and 25 seconds when its records and projection are idle. An in-process
+wait for an unsettled run wakes the daemon poller immediately.
+Origin receipts remain quarantined while awaiting valid owner evidence.
+For native writers and explicitly bound overflow receipts, the result reader
+and daemon fetch the full receipt before saving its end, including review
+output, served family and fetch instructions. Older dispatcher rows with
+only an overflow flag use terminal metadata from the validated owner page.
+Saved ends survive outages and a later round can replace one with a newer
+owner start.
+Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
+The journal records a supervisor ownership transfer and advances its watermark before the supervisor confirms a detached start. An explicit start rechecks its monotonic cutoff after publication.
+The daemon also imports chain files from the bound writer host and retains
+locally written queue and outcome files. A failed import keeps the daemon at the
+same page for the next poll. A changed chain receipt advances the owner journal
+even if the run status is unchanged.
+The controller reads compact votes with a roster digest and original votes with
+an explicit roster. The 4 KiB compact wire limit excludes imported provenance.
+
+Keeper checks origin-owned runs in the configured repository during apply.
+Under the chain lock, `chain/install.json` checks the full selected local queue
+receipt and the install receipt's run, batch, repository and item revisions.
+Proof requires a merged selection. Changed selections and imported install
+receipts refuse publication. A changed receipt advances the attempt by one.
+Each write is atomic and leaves its lifecycle notification pending.
+
+The lifecycle transport currently carries install receipts under writer
+ownership. Keeper keeps [installation watches](keeper/merged-close.md#installation-watches)
+pending until it has authoritative landing and controller-owned transport.
+
+A sealed [feeder trial pick](writer-feeder.md#trial-picks) is a local selection
+record. The feeder shows it through `feed --once --readback`.
+The sealed pick record has a test-only fixture that pins the order of the preclaims and the revisions granted at admission, as described in [Pick receipt](spawner/PICK-RECEIPT-A2.md); it adds nothing to the PS output.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

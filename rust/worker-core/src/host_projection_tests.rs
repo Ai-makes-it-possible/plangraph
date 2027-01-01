@@ -203,6 +203,11 @@ fn check_and_write_share_projection_and_refuse_invalid_fields_before_writing() {
     );
     assert!(sync(&registry, directory.path(), false).unwrap().is_empty());
     let ps = directory.path().join(PS);
+    let listing: Value = serde_json::from_slice(&fs::read(&ps).unwrap()).unwrap();
+    let overflow: Value =
+        serde_json::from_slice(&fs::read(directory.path().join(OVERFLOW)).unwrap()).unwrap();
+    assert_eq!(listing["hosts"][0]["state_dir"], "/srv/state");
+    assert_eq!(overflow["hosts"]["worker"]["state_dir"], "/srv/state");
     fs::write(
         &ps,
         r#"{"hosts":[{"name":"worker","win_src":"C:/old/src"}]}"#,

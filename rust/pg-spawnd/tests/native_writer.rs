@@ -3,6 +3,9 @@
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
+use test_python::cargo_manifest;
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 #[path = "common/binary.rs"]
 mod binary;
@@ -23,13 +26,24 @@ use std::{fs, path::Path, process::Command};
 /// Exercise mounted admission with the fixture mount list and its own drive settings.
 #[test]
 fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
+    assert_native_build_pin_retry("native-request.json");
+}
+
+/// The documented standalone request filename takes the same guarded retry.
+#[test]
+fn native_build_target_retries_a_standalone_request() {
+    assert_native_build_pin_retry("request.json");
+}
+
+/// Exercise refusal, a rejected brief edit, and a corrected build pin.
+fn assert_native_build_pin_retry(file_name: &str) {
     use pg_worker_core::host_profile::{BUILD_POLICY, WORKTREE_POLICY};
 
     let temp = tempfile::tempdir().unwrap();
     let run = temp.path().join("state/runs/run-buildtarget");
     let mount = temp.path().join("offline");
     fs::create_dir_all(&run).unwrap();
-    let request = run.join("native-request.json");
+    let request = run.join(file_name);
     let record = run.join("record.json");
     let admitted = temp.path().join("admitted");
     fs::create_dir(&admitted).unwrap();
@@ -45,14 +59,8 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let pin: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    for carry in [false, true] {
-        let mut input = serde_json::json!({"record_path":record, "prompt":"brief",
-            "record":{"repo":temp.path(), "run_id":"run-buildtarget", "tool_path":"/missing"}});
-        if carry {
-            input["cargo_build"] = serde_json::json!(pin);
-        }
-        fs::write(&request, input.to_string()).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+    let launch = |carry| {
+        writer_proc::idle(&mut Command::new(env!("CARGO_BIN_EXE_pg-spawnd")))
             .arg("native-writer")
             .arg(&request)
             .env("HOME", temp.path())
@@ -71,7 +79,25 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
             )
             .env("PG_TEST_BUILD_MOUNT", &admitted)
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    for carry in [false, true] {
+        let mut input = serde_json::json!({"record_path":record, "prompt":"brief",
+            "record":{"repo":temp.path(), "run_id":"run-buildtarget", "tool_path":"/missing"}});
+        if carry {
+            input["cargo_build"] = serde_json::json!(pin);
+            let saved = fs::read(&record).unwrap();
+            input["prompt"] = serde_json::json!("changed brief");
+            fs::write(&request, input.to_string()).unwrap();
+            let altered = launch(true);
+            assert!(!altered.status.success(), "{altered:?}");
+            assert!(String::from_utf8_lossy(&altered.stderr)
+                .contains("native request changed after receiver startup was bound"));
+            assert_eq!(fs::read(&record).unwrap(), saved);
+            input["prompt"] = serde_json::json!("brief");
+        }
+        fs::write(&request, input.to_string()).unwrap();
+        let output = launch(carry);
         assert!(output.status.success(), "{output:?}");
         let row: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
         if carry {
@@ -79,6 +105,8 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
         } else {
             assert_eq!(row["status"], "refused");
             assert_eq!(row["exit_code"], 8);
+            assert!(row["receiver_capacity_refused"].is_null());
+            assert!(row["cargo_build"].is_null() && row["pid"].is_null());
             assert_eq!(
                 row["reason"],
                 format!(
@@ -276,18 +304,20 @@ for tool in ('cargo', 'git', 'codex'):
         let node = node_bin.join("node");
         pg_worker_core::executable_test_support::write_executable(
             &node,
-            "#!/bin/sh\nexec /usr/bin/env python3 \"$@\"\n",
+            "#!/bin/sh\nexec /bin/bash \"$@\"\n",
         );
         let codex = node_bin.join("codex");
-        let (_, script) = codex_fixture::CODEX.split_once('\n').unwrap();
         pg_worker_core::executable_test_support::write_executable(
             &codex,
-            format!("#!/usr/bin/env node\n{script}"),
+            codex_fixture::script("/usr/bin/env node"),
         );
         codex
     } else {
         let codex = bin.join("codex");
-        pg_worker_core::executable_test_support::write_executable(&codex, codex_fixture::CODEX);
+        pg_worker_core::executable_test_support::write_executable(
+            &codex,
+            codex_fixture::script("/bin/bash"),
+        );
         codex
     };
     let spawnd = if systemd_path {
@@ -443,7 +473,7 @@ printf '{{"index_identity":"fixture-index","index_commit":"%s","index":"fixture-
     } else {
         std::env::var("PATH").unwrap()
     };
-    let out = python.current_dir(&root).env("PYTHONPATH", root.join("src"))
+    let out = writer_proc::idle(&mut python).current_dir(&root).env("PYTHONPATH", root.join("src"))
         .env("HOME", &home).env("XDG_CONFIG_HOME", home.join(".config"))
         .env("XDG_STATE_HOME", home.join(".local/state")).env("XDG_DATA_HOME", home.join(".local/share"))
         .env("XDG_CACHE_HOME", home.join(".cache")).env("XDG_RUNTIME_DIR", &runtime)
@@ -479,7 +509,7 @@ assert pathlib.Path.home() == pathlib.Path(os.environ['FIXTURE_HOME']), pathlib.
 for name in ('HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR'):
     assert os.path.realpath(os.environ[name]).startswith(os.path.realpath(root) + os.sep), (name, os.environ[name])
 # Keys the fixture sets itself (isolation paths and, in the hostile-policy variant, host policy).
-FIXTURE_KEYS = {'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'PLANGRAPH_DISK_FLOOR_GB', 'PLANGRAPH_HOST_NAME', 'PLANGRAPH_OVERFLOW_HOSTS', 'PLANGRAPH_NATIVE_REVIEW_CLI'}
+FIXTURE_KEYS = {'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'PLANGRAPH_DISK_FLOOR_GB', 'PLANGRAPH_HOST_NAME', 'PLANGRAPH_OVERFLOW_HOSTS', 'PLANGRAPH_NATIVE_REVIEW_CLI', 'PLANGRAPH_PROC_ROOT'}
 assert not [k for k in os.environ if k.startswith(('AUTOOS_', 'PLANGRAPH_', 'XDG_', 'GIT_CONFIG')) and k not in FIXTURE_KEYS], sorted(os.environ)
 
 def verify_slice_retry(record, cli):

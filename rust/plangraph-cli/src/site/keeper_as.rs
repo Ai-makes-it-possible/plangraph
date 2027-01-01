@@ -9,10 +9,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+mod deps;
 mod router_write;
+pub(super) use deps::dependency;
 pub(super) use router_write::{evidence, lift};
 
 pub const TIMEOUT_EXIT: i32 = 124;
+pub(crate) const CLAIM_RUN_ENV: &str = "PG_CLAIM_RUN_ID";
 
 #[derive(Debug, PartialEq)]
 pub struct Invocation {
@@ -132,7 +135,11 @@ fn preview_args(args: &[String]) -> Option<Vec<String>> {
 }
 
 /// Resolve the private credential path and time budget for either Keeper client.
-fn profile_env(home: &Path, cfg: &SiteConfig, role: &str) -> Result<(Env, Duration), String> {
+pub(crate) fn profile_env(
+    home: &Path,
+    cfg: &SiteConfig,
+    role: &str,
+) -> Result<(Env, Duration), String> {
     let profile =
         cfg.keeper.profiles.get(role).ok_or_else(|| {
             format!("site config has no keeper.profiles.{role} (needs token_file)")
@@ -198,17 +205,27 @@ pub fn plan(
     })
 }
 
-/// Recognize verbs that use native deployment adapters when their interpreter supports it.
+/// Use the native adapters for deployment and explicit run-bound lease writes.
 fn deployment_verb(args: &[String]) -> bool {
-    deployment_read_verb(args)
-        || matches!(client_verb(args).0, [admin, verb, ..]
+    let (args, _) = client_verb(args);
+    compatibility_client_verb(args)
+        || matches!(args, [admin, verb, ..]
             if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
+        || run_bound_lease_write(args)
 }
 
-/// Identify reads that can safely run through the compatibility client.
-pub(crate) fn deployment_read_verb(args: &[String]) -> bool {
+/// Identify a lease write that must send the run ID through the native client.
+pub(crate) fn run_bound_lease_write(args: &[String]) -> bool {
+    std::env::var_os(CLAIM_RUN_ENV).is_some()
+        && matches!(client_verb(args).0, [verb, ..] if matches!(
+            verb.as_str(), "claim" | "claim-batch" | "heartbeat" | "heartbeat-batch" | "release"
+        ))
+}
+
+/// Identify verbs that can still run through the frozen compatibility client.
+pub(crate) fn compatibility_client_verb(args: &[String]) -> bool {
     matches!(client_verb(args).0, [verb, ..]
-        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest"))
+        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest" | "whoami" | "heartbeat-batch"))
 }
 
 /// Run with inherited stdio; kill at the timeout.

@@ -2,6 +2,34 @@ use super::*;
 use crate::ci_watch::github::Github;
 use std::{fs, path::PathBuf};
 
+/// Enter publication through the busy handler while another writer owns the database.
+#[test]
+fn weekly_publication_waits_for_a_writer_before_reading() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static WAITED: AtomicBool = AtomicBool::new(false);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("landing.sqlite3");
+    let mut db = Connection::open(&path).unwrap();
+    let mut collector = Connection::open(&path).unwrap();
+    let end = NaiveDate::from_ymd_opt(2026, 1, 12).unwrap();
+    let report = json!({"fixture":true});
+    let evidence = temp.path().join("evidence");
+    publish(&mut db, &evidence, "fixture/repo", end, &report).unwrap();
+    db.busy_handler(Some(|_| {
+        WAITED.store(true, Ordering::Relaxed);
+        false
+    }))
+    .unwrap();
+    let tx = collector
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    assert!(publish(&mut db, &evidence, "fixture/repo", end, &report).is_err());
+    assert!(WAITED.load(Ordering::Relaxed));
+    tx.commit().unwrap();
+    publish(&mut db, &evidence, "fixture/repo", end, &report).unwrap();
+}
+
 struct Fixture;
 
 impl Transport for Fixture {
@@ -57,7 +85,7 @@ impl Github for Fixture {
 #[test]
 fn fixture_computes_each_metric_and_stores_the_same_report_twice() {
     let temp = tempfile::tempdir().unwrap();
-    let db = Connection::open_in_memory().unwrap();
+    let mut db = Connection::open_in_memory().unwrap();
     db.execute_batch(
         "CREATE TABLE throughput_hourly(repo,bucket,through);
         CREATE TABLE throughput_item_landing(repo,item,landed);",
@@ -131,8 +159,8 @@ fn fixture_computes_each_metric_and_stores_the_same_report_twice() {
             .is_some_and(|query| !query.is_empty()));
     }
     let evidence = temp.path().join("evidence");
-    publish(&db, &evidence, repo, end, &out).unwrap();
-    publish(&db, &evidence, repo, end, &out).unwrap();
+    publish(&mut db, &evidence, repo, end, &out).unwrap();
+    publish(&mut db, &evidence, repo, end, &out).unwrap();
     let saved = db
         .query_row("SELECT report FROM weekly_five_numbers", [], |r| {
             r.get::<_, String>(0)

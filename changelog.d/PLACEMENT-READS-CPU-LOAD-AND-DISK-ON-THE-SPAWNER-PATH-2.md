@@ -1,0 +1,3 @@
+- Fleet placement snapshots include measured state filesystem headroom from healthy receivers and preserve the collector's reason for unavailable observations.
+- Feeder disk headroom expires with readiness, and malformed peer snapshots report safe syntax or schema locations.
+- Fleet placement rechecks readiness when the peer collection round completes so expired reports leave disk headroom absent.

@@ -24,6 +24,8 @@ const CARGO_FIXTURE: &str = env!("CARGO_BIN_EXE_live_probe_child");
 
 /// A real service-account proc scan publishes its preview with no fixture reader.
 #[test]
+// This fixture deliberately hides an own-user process, which blocks live pressure apply.
+#[serial_test::serial(live_hygiene_inventory)]
 fn real_proc_hygiene_publishes_a_preview_as_an_unprivileged_user() {
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } == 0 {
@@ -796,3 +798,6 @@ mod protected_projects;
 
 #[path = "disk_hygiene/ws.rs"]
 mod ws;
+
+#[path = "disk_hygiene/writer_settings.rs"]
+mod writer_settings;

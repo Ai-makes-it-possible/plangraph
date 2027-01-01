@@ -5,12 +5,13 @@ use pg_worker_core::{
 };
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
 };
 
 /// Of the records of one session a live one counts before one that proves nothing, by this
-/// order of declaration. A record that is over (`Dead`) gets no row and hides none.
+/// order of declaration. `Dead` records are unlisted unless an exact scan match recovers a job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Life {
     Alive,
@@ -18,7 +19,7 @@ pub(super) enum Life {
     Unknown,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Source {
     Run,
     Session,
@@ -32,6 +33,72 @@ pub(super) struct Found {
     pub(super) path: PathBuf,
     pub(super) record: Value,
     pub(super) life: Life,
+}
+
+impl Found {
+    /// The session field in this source's record format.
+    pub(super) fn session(&self) -> Option<&str> {
+        let key = if self.kind == Source::ClaudeJob {
+            "sessionId"
+        } else {
+            "session_id"
+        };
+        self.record[key].as_str()
+    }
+}
+
+/// What a record says of the processes that are it.
+pub(super) struct Claim {
+    /// Its row; a record that is over has none.
+    pub(super) row: Option<usize>,
+    pub(super) pids: Vec<(u32, u64)>,
+    pub(super) session: Option<String>,
+}
+
+impl Claim {
+    /// Read process identities and keep the session join only for a listed record.
+    pub(super) fn of(record: &Value, row: Option<usize>) -> Self {
+        let pids = recorded_identities(record).collect();
+        // A session that is over may be taken up again by hand.
+        let session = row
+            .and(
+                record["session_id"]
+                    .as_str()
+                    .or_else(|| record["sessionId"].as_str()),
+            )
+            .map(str::to_owned);
+        Self { row, pids, session }
+    }
+}
+
+/// The PID and start-time pairs already used to attach records to processes.
+fn recorded_identities(record: &Value) -> impl Iterator<Item = (u32, u64)> + '_ {
+    [
+        (&record["proc"], "pid", "start_time"),
+        (record, "pid", "pid_start"),
+        (record, "supervisor_pid", "supervisor_pid_start"),
+        (&record["external_child"], "pid", "start"),
+    ]
+    .into_iter()
+    .filter_map(|(at, pid, start)| {
+        Some((u32::try_from(at[pid].as_u64()?).ok()?, at[start].as_u64()?))
+    })
+}
+
+/// Claude's own PID and start time, recorded as a pair.
+fn claude_identity(record: &Value) -> Option<(u32, u64)> {
+    let pid = u32::try_from(record["pid"].as_u64()?)
+        .ok()
+        .filter(|pid| *pid > 0)?;
+    let start = record["procStart"].as_str()?.parse().ok()?;
+    Some((pid, start))
+}
+
+/// Every complete identity that can name a scanned worker.
+pub(super) fn identities(record: &Value) -> impl Iterator<Item = (u32, u64)> + '_ {
+    claude_identity(record)
+        .into_iter()
+        .chain(recorded_identities(record))
 }
 
 /// The record itself says that it is over.
@@ -49,7 +116,17 @@ pub(super) fn ended(record: &Value) -> bool {
 }
 
 /// The Claude daemon's running workers; `None` when its roster cannot be read.
-pub(super) struct Roster(Option<Value>);
+pub(super) struct Roster {
+    workers: Option<Value>,
+    observed: HashMap<(u32, u64), ProcessState>,
+}
+
+enum RosterEntry<'a> {
+    Keyed(&'a Value),
+    Session(&'a Value),
+    Ambiguous,
+    Missing,
+}
 
 /// The worker map of a roster; any other form is invalid data.
 fn workers(path: &Path) -> io::Result<Value> {
@@ -73,51 +150,112 @@ fn exited(pid: u32) -> bool {
 }
 
 impl Roster {
-    /// The second value says why a roster that is there cannot be used; a host without one
-    /// has no daemon.
+    /// Read the roster and probe each exact identity once, after the process scan.
     pub(super) fn read(home: &Path) -> (Self, Option<io::Error>) {
-        match workers(&home.join(".claude/daemon/roster.json")) {
-            Ok(workers) => (Self(Some(workers)), None),
+        let (workers, error) = match workers(&home.join(".claude/daemon/roster.json")) {
+            Ok(workers) => (Some(workers), None),
             Err(error) => {
                 let broken = error.kind() != io::ErrorKind::NotFound;
-                (Self(None), broken.then_some(error))
+                (None, broken.then_some(error))
             }
+        };
+        let observed = Self::probe(workers.as_ref());
+        (Self { workers, observed }, error)
+    }
+
+    /// Observe exactly the roster identities that can overrule a scan.
+    fn probe(workers: Option<&Value>) -> HashMap<(u32, u64), ProcessState> {
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = workers;
+            HashMap::new()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut observed = HashMap::new();
+            if let Some(workers) = workers.and_then(Value::as_object) {
+                let probe = pg_worker_core::slots::LinuxLiveness::host();
+                for (pid, start) in workers.values().filter_map(claude_identity) {
+                    observed.entry((pid, start)).or_insert_with(|| {
+                        let state = probe.process_state(pid, start);
+                        if state != ProcessState::Dead
+                            && pg_spawnd::unix_process::pid_gone(pid, Some(start))
+                        {
+                            ProcessState::Dead
+                        } else {
+                            state
+                        }
+                    });
+                }
+            }
+            observed
         }
     }
 
-    /// The fleet's one rule for a live background session (`row_is_live`), on a worker that
-    /// records when its process started. Without that a living process id may belong to any
-    /// process, so it leaves the life undecided.
+    /// A keyed worker is authoritative. An ambiguous session still has records, but
+    /// cannot attest the identity of any one worker.
+    fn entry(&self, job: Option<&str>, session: Option<&str>) -> RosterEntry<'_> {
+        let Some(workers) = self.workers.as_ref().and_then(Value::as_object) else {
+            return RosterEntry::Missing;
+        };
+        if let Some(entry) = job.and_then(|id| workers.get(id)) {
+            return RosterEntry::Keyed(entry);
+        }
+        let Some(session) = session else {
+            return RosterEntry::Missing;
+        };
+        let mut found = workers.values().filter(|w| w["sessionId"] == session);
+        match (found.next(), found.next()) {
+            (Some(_), Some(_)) => RosterEntry::Ambiguous,
+            (Some(entry), None) => RosterEntry::Session(entry),
+            _ => RosterEntry::Missing,
+        }
+    }
+
+    /// The roster's complete worker identity and whether it names the job directly.
+    pub(super) fn identity(
+        &self,
+        job: Option<&str>,
+        session: Option<&str>,
+    ) -> Option<((u32, u64), bool)> {
+        match self.entry(job, session) {
+            RosterEntry::Keyed(entry) => Some((claude_identity(entry)?, true)),
+            RosterEntry::Session(entry) => Some((claude_identity(entry)?, false)),
+            RosterEntry::Missing | RosterEntry::Ambiguous => None,
+        }
+    }
+
+    /// True only for evidence that the exact roster worker has ended.
+    pub(super) fn confirmed_dead(&self, id: (u32, u64)) -> bool {
+        self.observed.get(&id) == Some(&ProcessState::Dead)
+    }
+
+    /// A missing entry still means the daemon does not list the record. Only a probe of
+    /// an exact identity can contradict a scanned worker.
     #[cfg(target_os = "linux")]
     fn life(&self, job: Option<&str>, session: Option<&str>) -> Life {
-        let Some(workers) = &self.0 else {
-            return Life::Unknown;
+        let entry = match self.entry(job, session) {
+            RosterEntry::Keyed(entry) | RosterEntry::Session(entry) => entry,
+            RosterEntry::Missing if self.workers.is_some() => return Life::Dead,
+            RosterEntry::Missing | RosterEntry::Ambiguous => return Life::Unknown,
         };
-        let row = serde_json::json!({"id": job, "sessionId": session, "state": "working"});
-        let start_of = |pid: i64| {
-            let pid = u32::try_from(pid).ok().filter(|pid| !exited(*pid))?;
-            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
-                .map(|start| start.to_string())
-        };
-        let started = workers
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, worker)| {
-                worker["procStart"]
-                    .as_str()
-                    .is_some_and(|start| !start.is_empty())
-            });
-        let started = Value::Object(started.map(|(id, w)| (id.clone(), w.clone())).collect());
-        if pg_spawnd::session::row_is_live(&row, &started, &start_of) {
-            Life::Alive
-        } else if pg_spawnd::session::row_is_live(&row, workers, &start_of) {
-            Life::Unknown
-        } else {
-            Life::Dead
+        if let Some(state) = claude_identity(entry).and_then(|id| self.observed.get(&id)) {
+            return match state {
+                ProcessState::Alive => Life::Alive,
+                ProcessState::Dead => Life::Dead,
+                ProcessState::Unknown => Life::Unknown,
+            };
+        }
+        let pid = entry["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok());
+        match pid {
+            Some(pid) if pid > 0 && !exited(pid) => Life::Unknown,
+            _ => Life::Dead,
         }
     }
 
+    /// The Unix roster provides no host liveness probe on this platform.
     #[cfg(not(target_os = "linux"))]
     fn life(&self, _: Option<&str>, _: Option<&str>) -> Life {
         Life::Unknown

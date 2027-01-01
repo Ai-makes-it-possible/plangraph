@@ -70,7 +70,11 @@ absent.
 (`PLANGRAPH_RELEASE_ARTIFACT_RECEIPT=1`). Each manager call has a deadline of
 three seconds. The record only grows: it keeps `state` and `on`, and a host
 that reports only those gives unknown health for its units, keeps a `failed`
-unit failed and still proves binaries. A unit's reading holds three separate facts:
+unit failed and still proves binaries. Installation watches use
+`activation_proven` and `activation_failed` for runs tied to the installed
+binary inodes and current unit definition. A rollout can start these runs
+before it saves the release stamp. Long-running services report their current
+invocation identity and start. The legacy gate continues to use these facts:
 
 - `failed`: the unit is failed or its last result was not success.
 - `current`: the loaded definition equals the release's file and no daemon
@@ -112,4 +116,6 @@ header of its own table has `decision` as its third column and as many columns a
 the table ends at the first line that does not start with `|`. Prose, a quoted field, a
 field with any other word and a row inside a code block give no hold. A hold ends when its day passes or when a later row
 supersedes, corrects, withdraws or replaces its decision, written with the number directly
-after the verb (`Supersedes D-12`). Other wording, such as "lifts the hold", ends nothing.
+after the verb (`Supersedes D-12`). The same list rule applies to GO approvals
+(`Withdraws D-12 and D-14` retires both earlier decisions). Other wording, such
+as "lifts the hold", ends nothing.

@@ -1,11 +1,12 @@
 //! Where an earlier `land-train finish` of the same train stopped: a GO row already on the data
 //! repository's main, a pushed row branch whose PR did not merge, or keys already closed. A rerun
-//! continues from there and never writes a second row or decision id for the train.
-use super::{git, keeper, Finish, Host, Landed, BASE};
-use crate::land::finish_row::DECISIONS_LOG;
+//! continues from there or resumes from the active GO in the Keeper.
+use super::{close, git, keeper, row, Finish, Host, Landed, BASE};
+use crate::decision_ledger;
+use crate::land::finish_row::{Go, DECISIONS_LOG};
 use crate::land::go_statement;
 use regex::Regex;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// How far the GO row of the train got.
 pub(super) enum Stage {
@@ -36,14 +37,91 @@ impl Stage {
     }
 }
 
-/// Prefer a literal GO over a mapped GO and require proof of the verified merge.
-pub(super) fn find_row(
+/// Resume an active Git GO or prepare a new row after checking protected main for retirement.
+pub(super) fn log_stage(
+    f: &Finish,
+    host: &mut dyn Host,
+    landed: &Landed,
     log: &str,
+    changelog: &str,
+) -> Result<(u64, String, Stage), String> {
+    let retired = decision_ledger::retired_ids(log);
+    if let Some((decision, cell)) =
+        find_row(decision_ledger::active_lines(log, &retired), f.pr, landed)?
+    {
+        return Ok((decision, cell, Stage::Merged));
+    }
+    let stale = if let Some((decision, cell, stage)) = pushed_row(host, &f.data_repo, f.pr, landed)?
+    {
+        refuse_retired_cell(log, &retired, landed, &cell)?;
+        match stage {
+            Stage::Pushed { branch, .. } if taken(log, changelog, decision) => {
+                Some((decision, branch))
+            }
+            Stage::Pushed { .. } if retired.contains(&decision) => {
+                return Err(format!("D-{decision} is withdrawn or superseded"));
+            }
+            stage => return Ok((decision, cell, stage)),
+        }
+    } else {
+        None
+    };
+    let time = host.time();
+    let go = landed.go(f, &time);
+    let cell = row::go_cell(&go);
+    refuse_retired_cell(log, &retired, landed, &cell)?;
+    let decision = row::next_decision(&[log, changelog]);
+    let stage = Stage::New {
+        table_row: row::table_row(decision, &landed.project, &cell),
+        line: row::changelog_line(decision, &landed.project, &go),
+        stale,
+    };
+    Ok((decision, cell, stage))
+}
+
+/// Refuse to publish approval for the same PR, head, merge and CI run as a retired GO.
+fn refuse_retired_cell(
+    text: &str,
+    retired: &BTreeSet<u64>,
+    landed: &Landed,
+    cell: &str,
+) -> Result<(), String> {
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let Some(approval) = go_statement::finished_approval(cell, &landed.slug) else {
+        return Ok(());
+    };
+    for line in text.lines() {
+        let Some((id, scope)) = decision_ledger::row_cells(line) else {
+            continue;
+        };
+        let Ok(id) = id.parse() else {
+            continue;
+        };
+        if retired.contains(&id)
+            && (scope == landed.project || scope == landed.slug)
+            && line
+                .split('|')
+                .nth(3)
+                .and_then(|old| go_statement::finished_approval(old.trim(), &landed.slug))
+                .as_ref()
+                == Some(&approval)
+        {
+            return Err(format!("D-{id} is withdrawn or superseded"));
+        }
+    }
+    Ok(())
+}
+
+/// Prefer a literal GO over a mapped GO and require proof of the verified merge.
+pub(super) fn find_row<'a>(
+    lines: impl Iterator<Item = &'a str>,
     pr: u64,
     landed: &Landed,
 ) -> Result<Option<(u64, String)>, String> {
     let row =
-        log.lines()
+        lines
             .filter_map(|line| {
                 let mut cells = line.strip_prefix("| D-")?.split('|').map(str::trim);
                 let id = cells.next()?.parse().ok()?;
@@ -60,9 +138,8 @@ pub(super) fn find_row(
             .min_by_key(|&(_, _, _, mapped)| mapped);
     row.map(|(id, cell, statement, _)| {
         let merge = &landed.merge;
-        if !statement
-            .split_once(" merged as ")
-            .is_some_and(|(_, proof)| proof.starts_with(&format!("{merge} (CI ")))
+        if go_statement::merge_proof(statement)
+            .is_none_or(|(_, recorded_merge, _)| recorded_merge != merge)
         {
             return Err(format!(
                 "PR #{pr}: saved GO row merge mismatch in D-{id} (expected {merge})"
@@ -100,12 +177,14 @@ pub(super) fn pushed_row(
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let (decision, cell) = find_row(&log, pr, landed)?.ok_or_else(|| {
-        format!(
-            "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
-            landed.head
-        )
-    })?;
+    let retired = decision_ledger::retired_ids(&log);
+    let (decision, cell) = find_row(decision_ledger::active_lines(&log, &retired), pr, landed)?
+        .ok_or_else(|| {
+            format!(
+                "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
+                landed.head
+            )
+        })?;
     Ok(Some((decision, cell, Stage::Pushed { branch, head: sha })))
 }
 
@@ -125,4 +204,70 @@ pub(super) fn key_done(f: &Finish, host: &mut dyn Host, key: &str) -> Result<boo
         .captures(&shown)
         .ok_or_else(|| format!("keeper show {key}: no state line"))?;
     Ok(matches!(&found[1], "done" | "cancelled"))
+}
+
+/// Finish an exact merged train using the append-only Keeper decision document.
+pub(in super::super) fn finish_keeper(
+    f: &Finish,
+    host: &mut dyn Host,
+    document: impl FnOnce() -> Result<String, String>,
+    record: impl FnOnce(&str, &str, &str) -> Result<decision_ledger::Recorded, String>,
+) -> Result<Vec<String>, String> {
+    let landed = super::read_landed(f, host, false)?;
+    let text = document()?;
+    let retired = decision_ledger::retired_ids(&text);
+    let found = find_row(
+        decision_ledger::active_lines(&text, &retired),
+        f.pr,
+        &landed,
+    )?;
+    let cell = found
+        .as_ref()
+        .map(|(_, cell)| cell.clone())
+        .unwrap_or_else(|| row::go_cell(&landed.go(f, &host.time())));
+    let id = found.as_ref().map(|(id, _)| *id);
+    if id.is_none() {
+        refuse_retired_cell(&text, &retired, &landed, &cell)?;
+    }
+    let blocked = close::check_go(f, host, &landed, id, &cell)?;
+    if !f.apply {
+        return Ok(vec![
+            id.map_or_else(
+                || format!("DRY-RUN GO #{} via Keeper", f.pr),
+                |id| format!("DRY-RUN D-{id} GO #{} already in the Keeper", f.pr),
+            ),
+            format!("cell: {cell}"),
+            blocked.map_or_else(
+                || "go-row check: accept".into(),
+                |reason| format!("apply blocked: {reason}"),
+            ),
+        ]);
+    }
+    let lines = if let Some(id) = id {
+        vec![format!("D-{id} GO #{} already in the Keeper", f.pr)]
+    } else {
+        let saved = record(&landed.project, &f.by, &cell)?;
+        if retired.contains(&saved.id) {
+            return Err(format!("D-{} is withdrawn or superseded", saved.id));
+        }
+        vec![format!("D-{} in the Keeper seq {}", saved.id, saved.seq)]
+    };
+    close::record_and_close(f, host, &landed.project, &landed.keys, lines)
+}
+
+impl Landed {
+    /// Build the same GO cell for either publication source.
+    pub(super) fn go<'a>(&'a self, f: &'a Finish, time: &'a str) -> Go<'a> {
+        Go {
+            pr: f.pr,
+            head: &self.head,
+            merge: &self.merge,
+            ci_run: self.run,
+            keys: &self.keys,
+            note: f.note.as_deref(),
+            migration: self.migration,
+            by: &f.by,
+            time,
+        }
+    }
 }

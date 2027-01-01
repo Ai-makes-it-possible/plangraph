@@ -47,6 +47,7 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     let keeper = Logins::new(env, &claiming);
     let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
+    let pick_policy = (o.trial_pick && !o.readback).then(|| policy.clone());
     let mut row = decide(
         home,
         env,
@@ -69,6 +70,24 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         let mut all = row["parked"].as_array().cloned().unwrap_or_default();
         all.extend(parked);
         row["parked"] = json!(all);
+    }
+    if let Some(policy) = &pick_policy {
+        picks::observe(
+            &mut row,
+            home,
+            state,
+            o.pick_observed,
+            o.clock,
+            Some(&picks::Tick {
+                env,
+                repo: &o.repo,
+                rules: &o.rules,
+                ready: &admitted,
+                snapshot: &snapshot,
+                policy,
+                keeper: &keeper,
+            }),
+        );
     }
     Ok(row)
 }

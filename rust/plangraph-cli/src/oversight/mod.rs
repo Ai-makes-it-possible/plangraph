@@ -6,6 +6,8 @@ mod collect;
 mod config;
 mod finding;
 mod inbox;
+mod inbox_ack;
+mod inbox_view;
 mod outbox;
 mod probe;
 mod release;
@@ -17,6 +19,8 @@ mod writers;
 #[cfg(test)]
 mod collect_tests;
 #[cfg(test)]
+mod inbox_authority_tests;
+#[cfg(test)]
 mod inbox_tests;
 #[cfg(test)]
 mod probe_fake;
@@ -27,9 +31,9 @@ mod schedule_tests;
 
 use clock::{Clock, SystemClock};
 use config::{Config, BUILTIN};
-use finding::Finding;
 use inbox::Store;
-use pg_worker_core::hosts::HostRegistry;
+use inbox_ack::{acknowledge, remote_ack};
+use inbox_view::{inbox_text, InboxOwnership};
 use probe::SystemProbe;
 use runner::{run_checks, runner_line, Runtime};
 use std::collections::BTreeMap;
@@ -39,6 +43,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+const CHECKS_ENV: &str = "PLANGRAPH_OVERSIGHT_CHECKS";
 pub(crate) use checks::ready::observe as landing_waiting;
 pub(crate) use checks::ready::release_gate;
 pub use release::host_profile_observation;
@@ -48,7 +53,7 @@ pub(crate) use release::live_page_alarm;
 pub(crate) use release::release_set;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID [--host HOST] --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -69,11 +74,7 @@ fn command(
 ) -> Result<(), String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let config_dir = crate::paths::config_from_env(home, env);
-    let host = ["PLANGRAPH_HOST_NAME", "HOSTNAME"]
-        .into_iter()
-        .filter_map(|name| env.get(name))
-        .find(|host| config::valid_id(host))
-        .map_or("local", String::as_str);
+    let host = host_label(env);
     let Some((verb, args)) = args.split_first() else {
         return Err(USAGE.into());
     };
@@ -114,6 +115,9 @@ fn command(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped
             );
+            for candidate in &report.deletion_candidates {
+                println!("{}", candidate.line(&runtime.host));
+            }
             if let Some(shadow) = report.shadow {
                 println!("FEEDER-SHADOW {shadow}");
             }
@@ -158,90 +162,7 @@ fn command(
             inbox::write_json(&home.join(checks::units::BASELINE), &failed)?;
             println!("BASELINE accepted {} failed units", failed.len());
         }
-        "inbox" => {
-            let role = options(
-                args,
-                &["--role", "--hosts"],
-                &["--json", "--open", "--actionable", "--coverage"],
-            )?;
-            let target = role.get("--role").copied().unwrap_or("overseer");
-            // Who answers: a caller on another host takes no reply that names a different one.
-            let named = env
-                .get("PLANGRAPH_HOST_NAME")
-                .filter(|name| config::valid_id(name))
-                .cloned()
-                .or_else(|| {
-                    let registry = HostRegistry::load(&config_dir.join("hosts.json")).ok()?;
-                    // The canonical id: `self` may be an alias that no runner line can carry.
-                    Some(registry.self_host().id.clone())
-                });
-            let line = runner_line(&store, clock, host, named.as_deref());
-            let all_hosts = role.get("--hosts") == Some(&"all");
-            let show_coverage = all_hosts && !role.contains_key("--json") && target == "overseer";
-            let export_coverage = role.contains_key("--coverage");
-            if export_coverage && (all_hosts || !role.contains_key("--json")) {
-                return Err(USAGE.into());
-            }
-            let local_coverage = (show_coverage || export_coverage)
-                .then(|| runner::feeder_comparison(&store))
-                .flatten()
-                .filter(|_| line.starts_with("RUNNER OK"));
-            println!("{line}");
-            let remote = match role.get("--hosts").copied() {
-                Some("all") => collect::collect(
-                    &store,
-                    target,
-                    clock.now(),
-                    &collect::targets(&config_dir)?,
-                    if show_coverage {
-                        collect::remote_with_coverage
-                    } else {
-                        collect::remote
-                    },
-                )?,
-                None => Vec::new(),
-                _ => return Err(USAGE.into()),
-            };
-            for report in &remote {
-                println!("{}", report.line);
-            }
-            if show_coverage {
-                for line in collect::feeder_coverage(
-                    &config_dir,
-                    &remote,
-                    local_coverage.as_ref(),
-                    clock.now(),
-                ) {
-                    println!("{line}");
-                }
-            }
-            let inbox = store.read()?;
-            let rows = inbox
-                .list(target, clock.now())
-                .into_iter()
-                .chain(remote.iter().flat_map(|report| {
-                    report
-                        .findings
-                        .iter()
-                        .filter(|row| row.check != "oversight.stale")
-                }))
-                .filter(|row| !role.contains_key("--open") || row.is_open())
-                .filter(|row| !role.contains_key("--actionable") || row.ack.is_none())
-                .collect::<Vec<_>>();
-            if role.contains_key("--json") {
-                println!(
-                    "{}",
-                    serde_json::to_string(&rows).map_err(|e| e.to_string())?
-                );
-                if let Some(evidence) = local_coverage.filter(|_| export_coverage) {
-                    println!("FEEDER-SHADOW {evidence}");
-                }
-            } else {
-                for row in rows {
-                    println!("{}", inbox_line(row, clock.now()));
-                }
-            }
-        }
+        "inbox" => inbox_view::command(&store, &config_dir, env, host, args, clock)?,
         "handoff-check" if args.is_empty() => {
             let inbox = store.read()?;
             let mut blocked = false;
@@ -265,32 +186,38 @@ fn command(
         "writers" if args.is_empty() => writers::print(home, env)?,
         "ack" => {
             let (id, args) = args.split_first().ok_or(USAGE)?;
-            let flags = options(args, &["--item", "--lesson", "--fix", "--role"], &[])?;
-            let role = flags.get("--role").copied().unwrap_or("overseer");
-            let local = store.edit(|inbox| {
-                if !inbox.contains(id) {
-                    return Ok(false);
-                }
-                inbox.ack(
-                    id,
-                    role,
-                    clock.now(),
-                    flags.get("--item").copied(),
-                    flags.get("--lesson").copied(),
-                    flags.get("--fix").copied(),
-                )?;
-                Ok(true)
-            })?;
-            if !local {
-                let targets = collect::targets(&config_dir)?;
-                let target = match collect::cached_target(&store, role, id, &targets)? {
-                    Some(target) => target,
-                    None => collect::fresh_target(&targets, role, id, collect::remote)?
-                        .ok_or("finding not found")?,
-                };
-                collect::remote_ack(target, role, id, &flags)?;
+            let flags = options(
+                args,
+                &[
+                    "--item",
+                    "--lesson",
+                    "--fix",
+                    "--role",
+                    "--host",
+                    "--opening",
+                ],
+                &["--local-only"],
+            )?;
+            let local = collect::local_target(&config_dir, host);
+            if flags.contains_key("--local-only")
+                && explicit_host_label(env).is_some_and(|name| !local.answers_to(name))
+            {
+                return Err("explicit host identity conflicts with the local inventory".into());
             }
-            println!("ACK {id}");
+            let opening = acknowledge(
+                &store,
+                (&local, clock.now()),
+                id,
+                &flags,
+                || collect::targets(&config_dir),
+                collect::remote,
+                remote_ack,
+            )?;
+            if flags.contains_key("--local-only") {
+                println!("{}", opening.confirmation(id));
+            } else {
+                println!("ACK {id}");
+            }
         }
         _ => return Err(USAGE.into()),
     }
@@ -299,17 +226,60 @@ fn command(
 
 /// Open overseer findings for the role-based resume digest.
 pub(crate) fn open_inbox(home: &Path, now: i64) -> Result<Vec<String>, String> {
+    let env_path = std::env::var_os("PLANGRAPH_ENV_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".config/plangraph/plangraph.env"));
+    let process: Vec<_> = [
+        CHECKS_ENV,
+        "XDG_CONFIG_HOME",
+        "PLANGRAPH_HOST_NAME",
+        "HOSTNAME",
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok().map(|value| (key.into(), value)))
+    .collect();
+    open_inbox_with_env(home, now, &env_path, &process)
+}
+
+/// Keep the stored digest available even when its optional ownership registry cannot be read.
+fn open_inbox_with_env(
+    home: &Path,
+    now: i64,
+    env_path: &Path,
+    process: &[(String, String)],
+) -> Result<Vec<String>, String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let mut lines = vec![runner_line(&store, &SystemClock, "local", None)];
-    lines.extend(
-        store
-            .read()?
-            .list("overseer", now)
-            .into_iter()
-            .filter(|row| row.is_open())
-            .map(|row| inbox_line(row, now)),
-    );
+    let env = crate::env::configured(env_path, process.iter().cloned())
+        .or_else(|_| crate::env::load_accepted_lines(env_path, process.iter().cloned()))
+        .ok();
+    let config = env.as_ref().and_then(|env| load_config(env).ok());
+    let config_dir = crate::paths::config_from_env(home, env.as_ref().unwrap_or(&BTreeMap::new()));
+    let local = collect::local_target(&config_dir, env.as_ref().map_or("local", host_label));
+    let ownership = InboxOwnership::new(config.as_ref(), &local, &[], &[]);
+    let inbox = store.read()?;
+    lines.extend(inbox_text(
+        inbox.list("overseer", now),
+        &ownership,
+        now,
+        true,
+        false,
+    ));
     Ok(lines)
+}
+
+fn host_label(env: &BTreeMap<String, String>) -> &str {
+    ["PLANGRAPH_HOST_NAME", "HOSTNAME"]
+        .into_iter()
+        .filter_map(|name| env.get(name))
+        .find(|host| config::valid_id(host))
+        .map_or("local", String::as_str)
+}
+
+fn explicit_host_label(env: &BTreeMap<String, String>) -> Option<&str> {
+    env.get("PLANGRAPH_HOST_NAME")
+        .map(String::as_str)
+        .filter(|name| config::valid_id(name))
 }
 
 /// File an advisory observation from a completed CI run in the overseer inbox.
@@ -343,24 +313,6 @@ pub(crate) fn record_ci_timing(
     })
 }
 
-/// Render one stored finding exactly as in the textual inbox.
-fn inbox_line(row: &Finding, now: i64) -> String {
-    if row.check == checks::ready::ID {
-        return row.summary.clone();
-    }
-    let age = now.saturating_sub(row.first_seen.timestamp()).max(0);
-    format!(
-        "{} {} {} {} count={} {} {}",
-        row.severity.label(),
-        age,
-        row.id,
-        row.check,
-        row.count,
-        row.status(),
-        row.summary
-    )
-}
-
 fn options<'a>(
     args: &'a [String],
     values: &[&str],
@@ -387,7 +339,7 @@ fn options<'a>(
 }
 
 fn load_config(env: &BTreeMap<String, String>) -> Result<Config, String> {
-    match env.get("PLANGRAPH_OVERSIGHT_CHECKS") {
+    match env.get(CHECKS_ENV) {
         Some(path) => Config::parse(&fs::read_to_string(path).map_err(|e| e.to_string())?),
         None => Config::parse(BUILTIN),
     }

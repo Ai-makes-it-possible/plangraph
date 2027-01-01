@@ -37,6 +37,7 @@ function askedBy(from: string, to: string, selected: string | null) {
 interface Painted extends Size {
   key: string
   nodes: CanvasNode[]
+  groups: string | undefined
 }
 
 interface Props {
@@ -151,8 +152,9 @@ export function useView({ sceneKey, pending, open, nodes, selected, picked, want
     [floor, whole, current],
   )
 
-  // A step is read once its address is here; a picture without an address asks for what it selects.
-  // Two frames later, when a panel that the step opens has taken its place, the picture is read.
+  // Read a step when its address arrives. Without an address, the selection makes the request.
+  // A new scene can place its opened group before paint. In an existing view, other requests
+  // wait two frames for any panel opened by the step to take its place.
   const [turn, setTurn] = useState(0)
   useLayoutEffect(() => {
     if (address === undefined) wish.current = selected
@@ -179,8 +181,9 @@ export function useView({ sceneKey, pending, open, nodes, selected, picked, want
     }
   }, [address, selected, picked])
 
-  // Positions change only with the scene, so hovering does not move the view.
-  useEffect(() => {
+  // Place a changed group layout before paint, so its buttons do not slide after appearing.
+  const groups = open?.join(",")
+  useLayoutEffect(() => {
     if (!width || !height) return
     const size = { width, height }
     const boxes = latest.current.nodes
@@ -201,17 +204,20 @@ export function useView({ sceneKey, pending, open, nodes, selected, picked, want
     } else {
       const view = arrived ? held(was, boxes, size) : keepCentre(current(), was, size)
       // The wish is shown by a picture that holds it; one that is still on its way is waited for.
-      const box = revealing.current || latest.current.pending ? undefined : there(boxes, wish.current)
+      const wished = there(boxes, wish.current)
+      const box = latest.current.pending || (revealing.current && wished?.type !== "area") ? undefined : wished
       if (box) wish.current = null
-      if (box || arrived) move(box ? towards(view, boxes, box, size) : view)
-      else if (was.width !== width || was.height !== height) move(view, false)
+      if (box || arrived) {
+        const groupChange = was.groups !== groups || box?.type === "area"
+        move(box ? towards(view, boxes, box, size) : view, !groupChange)
+      } else if (was.width !== width || was.height !== height) move(view, false)
     }
-    painted.current = { key: sceneKey, nodes: boxes, width, height }
+    painted.current = { key: sceneKey, nodes: boxes, groups, width, height }
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => setReady(sceneKey))
     })
     return () => cancelAnimationFrame(frame)
-  }, [sceneKey, width, height, turn, whole, held, towards, current, move])
+  }, [sceneKey, groups, width, height, turn, whole, held, towards, current, move])
 
   const fit = useCallback(() => {
     drop()

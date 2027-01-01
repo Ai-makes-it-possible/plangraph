@@ -50,12 +50,18 @@ fn assemble(
 
 /// Consult operator authority independently of the source-code retirement counts.
 fn ordered_work(ctx: &Context<'_>) -> Result<Vec<Signal>, String> {
-    let decision_log = ctx
-        .env
-        .get("PG_OVERSIGHT_DECISIONS_LOG")
-        .ok_or("PG_OVERSIGHT_DECISIONS_LOG required")?;
-    let directions = fs::read_to_string(decision_log)
-        .map_err(|error| format!("cannot read operator decision log: {}", error.kind()))?;
+    use crate::decision_ledger::{self, Source};
+    let directions = match decision_ledger::source(ctx.home, ctx.env)? {
+        Source::Keeper => decision_ledger::read_document(ctx.home, ctx.env)?,
+        Source::Log => {
+            let path = ctx
+                .env
+                .get("PG_OVERSIGHT_DECISIONS_LOG")
+                .ok_or("PG_OVERSIGHT_DECISIONS_LOG required")?;
+            fs::read_to_string(path)
+                .map_err(|error| format!("cannot read operator decision log: {}", error.kind()))?
+        }
+    };
     let snapshot: Value = Client::new(ctx.env)?.get("v1/snapshot?open=1&blocks=items,activity")?;
     Ok(retired_orders::unstarted(&snapshot, &directions, ctx.now)?
         .into_iter()
@@ -104,5 +110,75 @@ mod tests {
         assert_eq!(observed.signals[0].subject, "ordered:fixture");
         assert!(!observed.complete);
         assert!(observed.blind.unwrap().contains("checkout unavailable"));
+    }
+
+    /// A local operator order cannot enter the result when Keeper supplies the decisions.
+    #[test]
+    fn keeper_orders_take_precedence_over_the_log_override() {
+        use crate::{
+            decision_ledger::tests::with_replies,
+            oversight::{
+                config::{Config, BUILTIN},
+                probe_fake::FakeProbe,
+            },
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("decisions.md");
+        let header = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
+        fs::write(
+            &log,
+            format!("{header}| D-42 | demo | Old order. | operator | |\n"),
+        )
+        .unwrap();
+        let config = Config::parse(BUILTIN).unwrap();
+        let check = config.check.iter().find(|check| check.id == ID).unwrap();
+        let ledger = format!("{header}| D-43 | demo | Current order. | operator | |\n");
+        let item = |key, id| {
+            json!({
+                "key":key,"state":"ready","evidence":[{
+                    "kind":"decision","verified":true,"ref":{"id":id},"at":"2026-01-01T00:00:00Z"
+                }]
+            })
+        };
+        with_replies(
+            root.path(),
+            &[
+                (
+                    "GET /v1/decision_document",
+                    json!({
+                        "source":"keeper","partial":false,"withheld":0,"document":ledger
+                    }),
+                ),
+                (
+                    "GET /v1/snapshot?open=1&blocks=items,activity",
+                    json!({
+                        "items":[item("demo:OLD", "D-42"), item("demo:CURRENT", "D-43")],"activity":[]
+                    }),
+                ),
+            ],
+            |env| {
+                let mut env = env.clone();
+                env.insert(
+                    "PG_OVERSIGHT_DECISIONS_LOG".into(),
+                    log.display().to_string(),
+                );
+                let orders = ordered_work(&Context {
+                    check,
+                    config: &config,
+                    probe: &FakeProbe::default(),
+                    env: &env,
+                    home: root.path(),
+                    host: "fixture",
+                    roles: &Default::default(),
+                    prior: Value::Null,
+                    now: 1_767_484_800,
+                    heartbeat_age: None,
+                })
+                .unwrap();
+                assert_eq!(orders.len(), 1);
+                assert_eq!(orders[0].subject, "ordered:demo:CURRENT");
+            },
+        );
     }
 }

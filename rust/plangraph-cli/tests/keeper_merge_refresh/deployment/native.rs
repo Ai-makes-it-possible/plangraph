@@ -95,6 +95,8 @@ impl Keeper {
             .env("HOME", self.root.path())
             .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
             .env("PG_KEEPER_PYTHON", test_python::command().get_program())
+            // A fixture that sets up a controller writes this file; without it there is no watch.
+            .env("PG_LANDING_HOSTS", self.root.path().join("hosts.json"))
             .env_remove("PG_KEEPER_REQUIRE_DEPLOYMENT_SCHEMA");
     }
 
@@ -267,6 +269,9 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
         ("POST", "/v1/part_review_context"),
         ("POST", "/v1/part_review_reconcile"),
         ("POST", "/v1/part_review_receipts"),
+        ("POST", "/v1/claim_watchdog"),
+        ("POST", "/v1/claim_batch"),
+        ("POST", "/v1/heartbeat_batch"),
     ] {
         assert!(native
             .iter()
@@ -283,7 +288,7 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
             }
         }
     }
-    assert_eq!(native.len(), 4);
+    assert_eq!(native.len(), 7);
     assert_eq!(
         shared
             .iter()
@@ -291,8 +296,56 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
             .map(route_key)
             .collect::<BTreeSet<_>>()
             .len(),
-        49
+        52
     );
+}
+
+/// Each lease route declares the spawner's extra request and authorization requirements.
+#[test]
+fn keeper_contract_declares_spawner_lease_routes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/contract");
+    let contract: Value =
+        serde_json::from_slice(&fs::read(root.join("keeper-contract-v1.json")).unwrap()).unwrap();
+    let shared = contract["routes"].as_array().unwrap();
+    let native = contract["native_routes"].as_array().unwrap();
+    for (path, acquisition) in [
+        ("/v1/claim", true),
+        ("/v1/claim_batch", true),
+        ("/v1/heartbeat", false),
+        ("/v1/heartbeat_batch", false),
+        ("/v1/release", false),
+    ] {
+        let route = shared
+            .iter()
+            .chain(native)
+            .find(|route| route["method"] == "POST" && route["path"] == path)
+            .unwrap_or_else(|| panic!("missing route {path}"));
+        assert!(
+            route["roles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|role| role == "spawner"),
+            "{path}"
+        );
+        let conditions = &route["role_conditions"]["spawner"];
+        if path == "/v1/claim" {
+            assert_eq!(
+                route["roles"],
+                json!(["l1", "worker", "phase-worker", "spawner"])
+            );
+        }
+        assert_eq!(conditions["required"], json!(["run_id"]), "{path}");
+        if acquisition {
+            assert_eq!(conditions["setting"], "spawner_claims_enabled", "{path}");
+        } else {
+            assert_eq!(conditions["claim_binding"], true, "{path}");
+            assert!(conditions["setting"].is_null(), "{path}");
+        }
+        let request = route["request"].as_str().unwrap();
+        let schema = &contract["$defs"][request];
+        assert!(schema["properties"]["run_id"].is_object(), "{path}");
+    }
 }
 
 #[test]

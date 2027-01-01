@@ -60,7 +60,7 @@ async function app(page: Page, origin: string): Promise<App> {
   page.on("pageerror", (error) => self.problems.push(`thrown: ${error.message}`))
   page.on("request", (request) => {
     const url = request.url()
-    if (!url.startsWith(origin) && !url.startsWith("data:")) self.problems.push(`outside request: ${url}`)
+    if (!url.startsWith(origin) && !url.startsWith("data:") && !url.startsWith(`blob:${origin}/`)) self.problems.push(`outside request: ${url}`)
   })
   return self
 }
@@ -108,3 +108,19 @@ export const touchTargets = async (page: Page) => {
 }
 
 export { expect }
+
+/** Disclose the relevant agent group before checking its individual runs. */
+export async function openAgentRows(page: Page) {
+  const rows = page.locator("details[data-agent-group]")
+  await rows.first().waitFor()
+  for (const group of await rows.all()) {
+    if (!(await group.evaluate((node) => (node as HTMLDetailsElement).open))) await group.locator(":scope > summary").click()
+  }
+}
+
+/** Use the responsive control for the requested settings area. */
+export async function chooseSettingsArea(page: Page, area: string) {
+  const picker = page.getByRole("combobox", { name: "Area", exact: true })
+  if (page.viewportSize()!.width < 768) await picker.selectOption(area)
+  else await page.getByRole("navigation", { name: "Settings areas" }).getByRole("button", { name: new RegExp(`^${area}( |$)`) }).click()
+}

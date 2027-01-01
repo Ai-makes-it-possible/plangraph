@@ -58,7 +58,7 @@ fn read_spec(repo: &Path, bare: &str) -> std::io::Result<String> {
 }
 
 /// Use the normalized bare item ID as a file stem only after validating the qualified key.
-fn spec_stem(key: &str) -> Option<String> {
+pub(super) fn spec_stem(key: &str) -> Option<String> {
     if !valid_item_key(key) {
         return None;
     }
@@ -68,14 +68,14 @@ fn spec_stem(key: &str) -> Option<String> {
 }
 
 /// Whether a whole answer is `none`, with at most list marks, emphasis and a final period.
-fn says_none(answer: &str) -> bool {
+pub(super) fn says_none(answer: &str) -> bool {
     let answer = answer.trim_matches(|c: char| c.is_whitespace() || "-*_.".contains(c));
     answer.eq_ignore_ascii_case("none")
 }
 
 /// Whether an `Open questions`, `Open points` or `Questions` section holds anything but `none`,
 /// under its own heading or under one of its subsections.
-fn has_open_question(spec: &str) -> bool {
+pub(super) fn has_open_question(spec: &str) -> bool {
     // The heading depth of the open section being read.
     let mut section = None;
     // The text under the last heading of that section.
@@ -97,14 +97,18 @@ fn has_open_question(spec: &str) -> bool {
         answer.clear();
         // A deeper heading belongs to the open section, whatever its title says.
         if section.is_none_or(|open| depth <= open) {
-            let title = title.trim_start().to_ascii_lowercase();
-            section = ["open question", "open point", "question"]
-                .iter()
-                .any(|heading| title.starts_with(heading))
-                .then_some(depth);
+            section = is_question_title(title).then_some(depth);
         }
     }
     false
+}
+
+/// Whether a heading title opens an `Open questions`, `Open points` or `Questions` section.
+pub(super) fn is_question_title(title: &str) -> bool {
+    let title = title.trim_start().to_ascii_lowercase();
+    ["open question", "open point", "question"]
+        .iter()
+        .any(|heading| title.starts_with(heading))
 }
 
 /// Whether the typed spec card still lists an approval: `spec_facts.open_approvals` renders as
@@ -117,6 +121,11 @@ fn has_open_approval(repo: &Path, bare: &str) -> bool {
     let Ok(card) = pg_worker_core::test_postgres::parse_card(&text) else {
         return true;
     };
+    open_approvals(&card)
+}
+
+/// Whether the decoded card still records unanswered approvals.
+pub(super) fn open_approvals(card: &saphyr::Yaml<'_>) -> bool {
     let approvals = card
         .as_mapping_get("spec_facts")
         .and_then(|facts| facts.as_mapping_get("open_approvals"));
@@ -140,9 +149,14 @@ pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, S
     };
     let card = pg_worker_core::test_postgres::parse_card(&text)
         .map_err(|reason| format!("no_spec: {reason}"))?;
+    card_write_set(&card, &bare).map(Some)
+}
+
+/// Read the same normalized files from a card pinned by a trial pick.
+pub(super) fn card_write_set(card: &saphyr::Yaml<'_>, bare: &str) -> Result<Vec<String>, String> {
     let entries = card
         .as_mapping_get("cards")
-        .and_then(|cards| cards.as_mapping_get(bare.as_str()))
+        .and_then(|cards| cards.as_mapping_get(bare))
         .and_then(|item| item.as_mapping_get("write_set"))
         .and_then(saphyr::Yaml::as_sequence)
         .filter(|files| !files.is_empty())
@@ -155,8 +169,7 @@ pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, S
                 .map(std::borrow::Cow::into_owned)
                 .ok_or_else(|| "no_spec: write_set has an invalid file".to_owned())
         })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
+        .collect()
 }
 
 /// A card without a text is no specification; an open question holds only a tier high item.

@@ -1,8 +1,10 @@
 //! The repository the lane deletes read and push in: one canonical host and `OWNER/NAME` for
 //! the fetch URL, the effective push URL (`pushurl` and `insteadOf` applied) and the pull request reads.
-use crate::lane_delete::run_git;
 use crate::remote_auth::TokenAddress;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 /// `host` is empty for a local path, whose `path` is then the canonical absolute directory (two
 /// mirrors with the same `owner/name` tail are different repositories); a hosted repository's
@@ -115,11 +117,21 @@ fn parse_url(url: &str, base: Option<&Path>) -> Option<RepoId> {
 }
 
 /// The fetch or push URLs of `remote` with `pushurl` and `insteadOf` applied; never empty.
-fn urls(repo: &Path, remote: &str, extra: &[&str]) -> Result<Vec<String>, String> {
+fn urls(
+    repo: &Path,
+    remote: &str,
+    extra: &[&str],
+    deadline: Option<Instant>,
+) -> Result<Vec<String>, String> {
     let mut args = vec!["remote", "get-url", "--all"];
     args.extend_from_slice(extra);
     args.push(remote);
-    let out = run_git(repo, &args, 30).map_err(|e| e.to_string())?;
+    let out = crate::host_command::capture_before(
+        crate::remote_auth::git_command(repo, None).args(args),
+        Duration::from_secs(30),
+        deadline,
+    )
+    .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let list: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
     if !out.status.success() || list.is_empty() || list.iter().any(String::is_empty) {
@@ -131,8 +143,8 @@ fn urls(repo: &Path, remote: &str, extra: &[&str]) -> Result<Vec<String>, String
 /// The one address a token for `remote` may be sent to: every fetch and push URL is this same
 /// https URL without credentials. The refusal never repeats a URL.
 pub fn token_address(repo: &Path, remote: &str) -> Result<TokenAddress, String> {
-    let mut all = urls(repo, remote, &[])?;
-    all.extend(urls(repo, remote, &["--push"])?);
+    let mut all = urls(repo, remote, &[], None)?;
+    all.extend(urls(repo, remote, &["--push"], None)?);
     all.dedup();
     match all.as_slice() {
         [url] => TokenAddress::parse(url),
@@ -146,11 +158,69 @@ pub fn token_address(repo: &Path, remote: &str) -> Result<TokenAddress, String> 
 /// Every fetch URL and every push URL of `remote` (`pushurl`, `insteadOf` applied) must reduce to
 /// one repository identity; returns it. A named push can reach several destinations, so all count.
 pub fn destination(repo: &Path, remote: &str) -> Result<RepoId, String> {
+    destination_before(repo, remote, None)
+}
+
+/// Check the repository identity and tool overrides required by the native batch runner.
+pub fn check_batch_origin(
+    destination: &RepoId,
+    repo: &str,
+    origin: &str,
+    admitted_origin: Option<&str>,
+    gh_repo: Option<&str>,
+    gh_host: Option<&str>,
+) -> Result<(), String> {
+    if destination.host.is_empty()
+        || destination.path != repo
+        || repo.split('/').count() != 2
+        || admitted_origin != Some(origin)
+        || gh_repo.is_some_and(|value| !value.is_empty())
+        || gh_host.is_some_and(|value| !value.is_empty() && value != destination.host)
+    {
+        return Err(
+            "native batch origin or tool repository differs from the admitted repository".into(),
+        );
+    }
+    Ok(())
+}
+
+/// Verify every URL of the named remote within the remaining caller deadline.
+pub fn destination_before(
+    repo: &Path,
+    remote: &str,
+    deadline: Option<Instant>,
+) -> Result<RepoId, String> {
+    checked_destination_before(repo, remote, deadline, |_| Ok(())).map(|(id, _)| id)
+}
+
+/// The effective addresses in Git's order, including every destination of a named push.
+#[derive(serde::Serialize)]
+pub struct RemoteUrls {
+    pub fetch: Vec<String>,
+    pub push: Vec<String>,
+}
+
+/// Validate each effective address before reducing the addresses to one repository identity.
+pub fn checked_destination_before(
+    repo: &Path,
+    remote: &str,
+    deadline: Option<Instant>,
+    check: impl Fn(&str) -> Result<(), &'static str>,
+) -> Result<(RepoId, RemoteUrls), String> {
+    let mut addresses = RemoteUrls {
+        fetch: Vec::new(),
+        push: Vec::new(),
+    };
     let mut ids = Vec::new();
-    for (what, extra) in [("fetch", &[][..]), ("push", &["--push"][..])] {
-        for url in urls(repo, remote, extra)? {
+    for (what, extra, addresses) in [
+        ("fetch", &[][..], &mut addresses.fetch),
+        ("push", &["--push"][..], &mut addresses.push),
+    ] {
+        *addresses = urls(repo, remote, extra, deadline)?;
+        for url in addresses {
+            check(url)?;
             ids.push(
-                parse(&url)
+                parse(url)
                     .ok_or_else(|| format!("{what} URL of {remote} is not a repository URL"))?,
             );
         }
@@ -161,7 +231,7 @@ pub fn destination(repo: &Path, remote: &str) -> Result<RepoId, String> {
             "fetch and push URLs of {remote} name different repositories"
         ));
     }
-    Ok(first)
+    Ok((first, addresses))
 }
 
 impl RepoId {

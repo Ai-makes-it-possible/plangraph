@@ -10,6 +10,26 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[path = "agent_view_job_tests.rs"]
+mod jobs;
+
+/// A PID recycled across the command-line read supplies no process identity.
+#[test]
+fn a_process_that_changes_during_its_read_is_omitted() {
+    let mut start = 7;
+    let found = super::command(Path::new("process"), |path| {
+        match path.file_name()?.to_str()? {
+            "stat" => Some(format!("51 (worker) S 1 51 {}{start} 0", "0 ".repeat(16))),
+            "cmdline" => {
+                start = 8;
+                Some("claude\0".to_owned())
+            }
+            _ => None,
+        }
+    });
+    assert!(found.is_none(), "{found:?}");
+}
+
 const BOOT: f64 = 1_000_000.0;
 pub(super) const NOW: f64 = BOOT + 500.0;
 pub(super) const HERE: &str = "here";
@@ -245,6 +265,38 @@ fn no_text_of_a_command_line_is_copied() {
     }
 }
 
+/// Process folders use the same personal-name rule as mounts.
+#[test]
+fn a_users_name_is_omitted_at_every_depth() {
+    use super::named;
+
+    let home = Path::new("/fixture/accounts/example-user");
+    for folder in [
+        "/fixture/accounts/example-user",
+        "/fixture/accounts/example-user/build/deep/example-user",
+        "/work/deep/example-user",
+        "/run/media/other-user/deep/other-user",
+        "/fixture/media/other-user/deep/other-user",
+    ] {
+        assert_eq!(named(Path::new(folder), home), None, "{folder}");
+    }
+    assert_eq!(
+        named(
+            Path::new("/fixture/accounts/example-user/build/deep/output"),
+            home
+        )
+        .as_deref(),
+        Some("output")
+    );
+    let computer = Computer::new();
+    computer.process(51, 1, 100, &["claude"], "home/trees/deep/home");
+    computer.process(52, 1, 100, &["codex"], "home/trees/deep/output");
+    let rows = computer.rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["folder"], Value::Null);
+    assert_eq!(rows[1]["folder"], "output");
+}
+
 #[test]
 fn the_item_comes_from_the_brief_on_the_input_or_else_from_the_branch() {
     let computer = Computer::new();
@@ -302,4 +354,59 @@ fn a_process_table_that_cannot_be_read_fails_only_its_own_part() {
         view["failed_sources"],
         json!([{"source":"processes","reason":"missing"}])
     );
+}
+
+/// Count an unrecorded batch writer in the normal resource frame.
+#[test]
+fn hand_started_writer_branch_is_counted_in_resource_history() {
+    let computer = Computer::new();
+    let tree = "home/trees/build";
+    computer.put(
+        &format!("{tree}/.git/HEAD"),
+        "ref: refs/heads/codex/batch-fixture\n",
+    );
+    computer.put(
+        &format!("{tree}/BRIEF.md"),
+        "Plan item: fixture:HAND-WRITER\n",
+    );
+    computer.process(11, 1, 100, &["codex"], tree);
+    computer.process(12, 1, 100, &["claude", "-p"], "home/trees/review");
+    fs::remove_dir(computer.path("state/runs")).unwrap();
+    let mut host = computer.view();
+    let writer = host["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["writer"] == true)
+        .unwrap();
+    assert_eq!(writer["item"], "fixture:HAND-WRITER");
+    assert_eq!(writer["project"], "fixture");
+    host["last_contact_at"] = json!("2026-11-21T11:00:00Z");
+    let frame =
+        pg_worker_core::resource_history::Frame::capture(NOW as i64, &json!({"hosts":[host]}));
+    assert_eq!(frame.hosts[HERE].writers, Some(1));
+}
+
+/// Recycling during the last detail read invalidates even an exact job identity.
+#[test]
+fn a_process_recycled_while_reading_environ_is_omitted() {
+    use std::{ffi::CString, io::Write, os::unix::ffi::OsStrExt};
+
+    let computer = Computer::new();
+    computer.process(51, 1, 100, &["claude"], "home/trees/worker");
+    let environ = computer.path("proc/51/environ");
+    let path = CString::new(environ.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the path is a valid C string in the fixture directory.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let stat = computer.path("proc/51/stat");
+    let recycled = fs::read_to_string(&stat).unwrap().replace("10000", "10001");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut file = fs::OpenOptions::new().write(true).open(environ).unwrap();
+            fs::write(stat, recycled).unwrap();
+            file.write_all(b"CLAUDE_CODE_SESSION_ID=other\0").unwrap();
+        });
+        let running = scan(&computer.path("proc"), &computer.path("home")).unwrap();
+        assert!(running.is_empty());
+    });
 }

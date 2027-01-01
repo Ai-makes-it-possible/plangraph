@@ -19,6 +19,8 @@ use std::{
 mod samples;
 use samples::{load, samples_reason};
 
+const COLLECTOR_REPO_VAR: &str = "PLANGRAPH_THROUGHPUT_REPO";
+
 /// Load telemetry once for the release. Every unavailable input becomes chart text.
 pub(super) fn publish(
     cfg: &Config,
@@ -38,14 +40,20 @@ pub(super) fn publish(
         Some(home) => {
             let home = Path::new(home);
             match collector_env(home, env) {
-                Ok(collector) => page::read(
-                    home,
-                    &collector,
-                    &cfg.repo,
-                    start..=now,
-                    |dimensions| labels.scrub(dimensions),
-                    |record| labels.run(record),
-                ),
+                Ok(collector) => {
+                    let repo = collector
+                        .get(COLLECTOR_REPO_VAR)
+                        .filter(|repo| !repo.trim().is_empty())
+                        .unwrap_or(&cfg.repo);
+                    page::read(
+                        home,
+                        &collector,
+                        repo,
+                        start..=now,
+                        |dimensions| labels.scrub(dimensions),
+                        |record| labels.run(record),
+                    )
+                }
                 Err(reason) => Charts::unavailable(reason),
             }
         }
@@ -62,13 +70,14 @@ pub(super) fn publish(
         chart.reason.clone_from(&reason);
     }
     charts.extend(observed);
-    encode(today, charts)
+    encode(now, charts)
 }
 
 /// Name legacy render variables and where to move them without logging their values.
 fn warn_render_overrides(publisher: &BTreeMap<String, String>, mut log: impl FnMut(String)) {
     for key in [
         "PLANGRAPH_LANDING_DB",
+        COLLECTOR_REPO_VAR,
         "PLANGRAPH_THROUGHPUT_PROJECT",
         "PLANGRAPH_THROUGHPUT_RUNS",
     ] {
@@ -101,14 +110,15 @@ fn collector_env(
 }
 
 /// If the projection cannot fit as a whole, publish every metric with the budget failure.
-fn encode(today: i64, mut charts: Vec<Chart>) -> Vec<u8> {
-    let value = json!({"today":today,"charts":charts});
+fn encode(now: i64, mut charts: Vec<Chart>) -> Vec<u8> {
+    let today = now.div_euclid(DAY) * DAY;
+    let value = json!({"today":today,"generated_at":now,"charts":charts});
     web_history::bounded(&value, || {
         for chart in &mut charts {
             chart.series.clear();
             chart.missing = "The telemetry projection exceeded its publication limit.";
         }
-        json!({"today":today,"charts":charts})
+        json!({"today":today,"generated_at":now,"charts":charts})
     })
 }
 
@@ -232,6 +242,7 @@ mod tests {
     fn telemetry_names_stale_render_overrides_in_the_publisher_log() {
         let mut env = BTreeMap::from([
             ("PLANGRAPH_LANDING_DB".into(), "private-db-path".into()),
+            (COLLECTOR_REPO_VAR.into(), "fixture/repo".into()),
             (
                 "PLANGRAPH_THROUGHPUT_PROJECT".into(),
                 "private-project".into(),
@@ -245,6 +256,7 @@ mod tests {
             lines,
             [
                 "live-page: PLANGRAPH_LANDING_DB belongs in ~/.config/plangraph/throughput.env",
+                "live-page: PLANGRAPH_THROUGHPUT_REPO belongs in ~/.config/plangraph/throughput.env",
                 "live-page: PLANGRAPH_THROUGHPUT_PROJECT belongs in ~/.config/plangraph/throughput.env",
                 "live-page: PLANGRAPH_THROUGHPUT_RUNS belongs in ~/.config/plangraph/throughput.env",
             ]
@@ -252,7 +264,7 @@ mod tests {
         env.remove("PLANGRAPH_THROUGHPUT_RUNS");
         lines.clear();
         warn_render_overrides(&env, |line| lines.push(line));
-        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.len(), 3);
     }
 
     #[test]

@@ -1,19 +1,28 @@
-//! The reader of a job's `if`, shared by the tests that judge which jobs a run starts.
+//! The reader of workflow job and step `if` conditions.
 use regex::Regex;
 use std::collections::BTreeMap;
 
-/// Evaluate a job `if` of a run in progress: comparisons of select outputs and of job results,
-/// `!cancelled()`, `&&`, `||` and parentheses. `values` holds outputs by name and results as
-/// `<job>.result`; an output that is missing there is empty, a missing result is refused.
+/// Evaluate a workflow `if` with comparisons, padded package membership,
+/// `!cancelled()`, `&&`, `||` and parentheses. Missing select outputs are empty.
+/// Job results are keyed by `<job>.result` and must be supplied.
 pub(crate) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool {
     let comparison =
         Regex::new(r"needs\.(?:select\.outputs\.([a-z-]+)|([a-z-]+\.result)) (==|!=) '([a-z]*)'")
             .unwrap();
+    let package = Regex::new(
+        r"contains\(format\(' \{0\} ', needs\.select\.outputs\.rust-packages\), '( [a-z-]+ )'\)",
+    )
+    .unwrap();
     let inner = expression
         .strip_prefix("${{")
         .and_then(|text| text.strip_suffix("}}"))
         .unwrap_or(expression)
         .replace("!cancelled()", "1");
+    let packages = values.get("rust-packages").map_or("", String::as_str);
+    let padded = format!(" {packages} ");
+    let inner = package.replace_all(&inner, |found: &regex::Captures| {
+        u8::from(padded.contains(&found[1])).to_string()
+    });
     let mut text = comparison
         .replace_all(&inner, |found: &regex::Captures| {
             let value = match found.get(1) {

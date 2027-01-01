@@ -9,9 +9,10 @@ legacy tools for reading existing train artifacts. Continue to use
 (rust/plangraph-cli/src/land: `registrar`, `train`, `build`, `git`, `cli`). No model turn is involved.
 
 Local Windows replay reads the candidate with `pg-spawnd windows-ci-commands` and replays both Windows Cargo jobs
-when present, including the spawner job's `plangraph-cli` setup. It refuses empty legs, malformed steps and Cargo
-arguments that require quoting in the remote PowerShell script. Affected Rust planning treats the docs-only patterns
-and Rust input registry as inputs of the CLI, worker core, policy binary and standalone worker.
+when present, including the spawner job's `plangraph-cli` setup. It refuses empty legs, malformed steps and Cargo arguments
+that require quoting in remote PowerShell. Affected Rust planning includes the docs-only patterns and Rust input registry
+for the CLI, worker core, policy binary and standalone worker. The CLI's GitHub client uses a caller-scoped
+token and deadline for [settings proposals](settings-page.md#edit-a-setting), including event branch cleanup.
 
 - **Registrar rules** (`registrar.rs`): every observed head is pinned under `land/seen/<pr>/<head>`, a READY head also
   under `land/ready/<pr>/<head>`. A pull request whose base ref is another open pull request's head branch is its child:
@@ -38,6 +39,11 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
   A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
   A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
+  Main admission uses the [CI Watch inactivity rule](ci-watch.md#main-freeze-handler-and-batch-failures)
+  to decide when an unfinished attempt stalls.
+  A rerun that is still making progress keeps an otherwise green tip pending.
+  The same applies to the first scheduled baseline once its elapsed time
+  reaches the inactivity interval, including on a fast-forwarded tip.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -211,9 +217,11 @@ Run the installed `plangraph land-train go-publish` with the train's verify
 arguments, `--pr`, `--ci-run`, `--attempt`, `--data-repo`, `--accept-dir`,
 `--item` and `--review-run`. The publisher checks the frozen READY receipts,
 the open item keys, the accepted delta, and the exact full CI attempt from
-live sources. It prints the proposed row by default. With `--apply yes`, it
-publishes a row-only PR to the protected decisions branch, checks for evidence
-changes before merging the row, and confirms the exact row on decisions main.
+live sources. With the log source, reads of protected main and of pending or stale row
+branches use the caller's noninteractive Git login and a 60-second deadline per call.
+By default it prints the proposed row. With `--apply yes`, it opens a row-only PR,
+rechecks evidence before merging, and confirms the exact row on decisions main.
+A retry reuses an active row. The Keeper source refuses retired receipts even on replay.
 
 The row carries the repository, PR, effective base, head, tree, manifest
 digest, CI run and attempt. The verifier refuses a computed row when any of
@@ -236,7 +244,8 @@ before atomically publishing the evidence file. Reusing
 the output path for the same attempt replaces the observation in place. Use a different output
 path for each attempt retained for comparison.
 
-`land-train go-verify --evidence FILE` consumes the result. Operator-class changes still need
+`land-train go-verify --evidence FILE` checks the collected snapshot. Scheduled landing
+collects fresh evidence so a subsequent withdrawal takes effect. Operator-class changes still need
 head-bound grants. The collector leaves that field empty until a protected grant source is available.
 The offline fixtures for PRs #1303 and #1304 cache the Actions job rows, tested-tree statuses and
 workflow digests. Each snapshot stores the run, attempt and head once for its job rows. The fixtures
@@ -390,24 +399,28 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    GO-KEYS [...]` with the next free `D-<n>` (the highest in the data repository's decisions log
    and changelog, plus one) and checks the cell with the keeper's `go-row check --repo --head
    --exclude <previous main>`, which must answer `accept`.
-3. With `--apply` it commits the row and its changelog line on `land/d<n>-go-<pr>` in a temporary
-   worktree of the data repository, opens the pull request (REST), waits for its checks
-   (`--data-workflow`, default `router-tests.yml`) and merges it at the pushed commit. A data PR
-   whose checks are not green stays open and nothing is closed.
-   `plangraph decision record` publishes its row through the same data pull request steps
-   ([decision record](decision-record.md)).
+3. With `--apply` and the default source, it commits the row and changelog on `land/d<n>-go-<pr>`
+   in a temporary data worktree and merges the pull request after `--data-workflow` turns green.
+   With the Keeper source, it confirms the active row or appends it and reads it back.
+   A later withdrawal or supersession removes the earlier GO from finish selection in either source.
+   The [decision source configuration](decision-record.md) also controls `decision record`
+   and the computed GO publisher.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.
    A failed evidence write is reported and the other writes go on. The close
    pass waits until every delivered key has its deployment evidence.
 
-Run it again after any failure: it resumes and never writes a second row or decision id. A GO row
-for the same PR, head and merge already on the data main is reused (its cell is checked again); a pushed
-`land/d<n>-go-<pr>` branch is merged through its open PR (or a new one) with its own D-id, unless
-another row took that D-id on the data main meanwhile: then the row is written again with a fresh
-D-id on a new branch and the stale PR is closed. Keys the keeper shows `done` or `cancelled` are
-skipped.
+Run it again after any failure to resume. An active Keeper GO keeps its decision ID on retry.
+Finish reuses an active GO for the same PR, head and merge and checks its cell again.
+A withdrawal blocks republication for the same PR, head, merge commit and CI run,
+even when the note, author, timestamp or D-id changes. Finish can use a corrected
+row or publish changed evidence. A pending `land/d<n>-go-<pr>` branch must carry
+an active GO. If another row takes its D-id on protected main, finish assigns a
+fresh D-id and closes the stale PR even if the other row was withdrawn.
+If protected main withdraws the pending GO by its still-unclaimed D-id, finish
+refuses before merging the data PR or running merge-close.
+Keys the keeper shows `done` or `cancelled` are skipped.
 
 For a rewritten project, set `PG_SCHEMA` and `PG_DSN` in the environment of
 `land-train finish`, `land-train go-collect`, and `land-train keeper-schema --slug OWNER/NAME`.
@@ -592,6 +605,8 @@ with the frozen base and the verified merge so the writeback itself is outside t
 Settlement runs the documentation policy over that same landed range and prints the remaining coverage inventory count. It files one Keeper task per missing mapped update, keyed by the range and rule, with the commits that touched the source. The task description stays within Keeper's 2,000-character limit and lists as many complete touching commit IDs as fit, with the count of any remaining IDs. A rejected task leaves the other gaps eligible for delivery. Retries reuse existing task keys. The audit also lists Markdown citations to paths removed in the range and to Rust or Python declarations cited as `path::symbol` that the landed change removed.
 
 ## Rollout evidence, attribution and telemetry
+
+Forge lookups compare GitHub owner and repository names case-insensitively.
 B6 journals the timer hold and backups under the train head before landing.
 After settlement, bind the rollout to the verified landed revision. The verify
 step checks the actual merge parents or the fast-forward ancestry and compares
@@ -785,11 +800,12 @@ build's `--base`, `--name`, unused `--parts` output path, `--accept-dir`,
 `--grant-digest` and `--snapshot-position`. Supply the original
 `--resolution-log` for a train with adopted conflict resolutions.
 
-The command checks the train replay and reads the failed jobs of that exact
-attempt. It checks the CI Watch ledger for the same named test on each part's
-frozen PR head and checks which part exclusively changed the pytest or Rust
-integration test file. It reads Cargo package names from the failed train's
-committed manifests.
+The command checks the train replay and verifies the exact failed attempt live.
+It shares complete job lists for that finished attempt with automatic tick
+recovery and reads failed job logs from GitHub. It checks the CI Watch ledger
+for the same named test on each part's frozen PR head and checks which part
+exclusively changed the pytest or Rust integration test file. It reads Cargo
+package names from the failed train's committed manifests.
 When the evidence identifies the same single part for every failure, the
 command prints that part number and writes the remaining parts and their
 original replay bases to `--parts`. The printed build command uses the new
@@ -866,9 +882,10 @@ workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
 
-Native Keeper migrations also raise the effective schema version reported by
-`plangraph land-train keeper-schema`. Put the exact `MIGRATION` declaration
-on the protected GO for the reviewed head.
+The landing gates compare native Keeper `VERSION` and `LATEST` separately at
+each pinned revision. On a rise in either, put `MIGRATION <head LATEST>` on the
+protected GO for the reviewed head. Older revisions use `VERSION` for both.
+Keeper refresh and host-sync release holds compare only the startup `VERSION`.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.

@@ -1,4 +1,8 @@
-use super::{handoff_paths, lifecycle::sha256_of};
+use super::{
+    handoff_paths,
+    lifecycle::sha256_of,
+    ready::{Binding, Guard, BINDING_PREFIX, FROZEN_PREFIX, PROOF_PREFIX},
+};
 use crate::session::{
     paths::{read_text, resolve, var, Paths},
     policy, role_of, Request,
@@ -9,15 +13,97 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 pub(super) struct Card {
     pub path: PathBuf,
     pub handoff: PathBuf,
+    pub ready: Option<Guard>,
+}
+
+// The private card locator is recognised only by a deferred lifecycle launch.
+pub(super) const READY_CARD: &str = "ready-pair:";
+
+/// Leave the bound child time to resolve a late acknowledgement as well as start.
+pub(super) fn launch_timeout(args: &[String]) -> Duration {
+    let ready = args
+        .windows(2)
+        .any(|args| args[0] == "--card" && args[1].starts_with(READY_CARD));
+    let identity = if ready {
+        crate::session::identity::resolve_budget(true)
+    } else {
+        0.0
+    };
+    Duration::from_secs_f64(120.0 + identity)
+}
+
+/// Accept the explicitly bound pair and require the target to still be local.
+fn bound(request: &Request, locator: &str) -> Result<Card, String> {
+    let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
+    let args = &request.args;
+    if !super::lifecycle::spec_host_is_local(&request.spec, &local)
+        || args
+            .option("host")
+            .is_some_and(|name| !crate::session::placement::name_is_local(&local, name))
+    {
+        return Err("ready launch target is no longer local".into());
+    }
+    let locator = Path::new(locator);
+    let handoff = args.option("handoff").map(Path::new);
+    let invalid = "invalid ready pair binding";
+    if handoff.and_then(Path::parent) != locator.parent()
+        || !locator
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(BINDING_PREFIX))
+    {
+        return Err(invalid.into());
+    }
+    let binding: Binding = crate::record_file::read_json(locator)
+        .ok()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .ok_or(invalid)?;
+    let pair = binding.pair;
+    if handoff != Some(pair.handoff.as_path())
+        || binding
+            .guard
+            .prompt_source
+            .as_ref()
+            .is_some_and(|source| source != &pair.handoff && source != &pair.card)
+    {
+        return Err("ready pair changed".into());
+    }
+    let receipt = binding.guard.receipt.as_deref().filter(|path| {
+        path.parent() == pair.handoff.parent()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(PROOF_PREFIX))
+    });
+    if receipt.is_none() {
+        return Err("invalid ready admission path".into());
+    }
+    pair.bytes(&args.role)?;
+    Ok(Card {
+        path: pair.card,
+        handoff: pair.handoff,
+        ready: Some(binding.guard),
+    })
+}
+
+pub(in crate::session) fn ready_locator(request: &Request) -> Option<&str> {
+    request
+        .args
+        .option("card")
+        .and_then(|card| card.strip_prefix(READY_CARD))
+        .filter(|_| var("FLEET_DEFER_RECORD").as_deref() == Some("1"))
 }
 
 pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, String> {
     let args = &request.args;
+    if let Some(locator) = ready_locator(request) {
+        return bound(request, locator).map(Some);
+    }
     let cwd = Path::new(&args.cwd);
     let absolute = |s: &str| absolute(cwd, &paths.home, s);
     let ready = ready_marker(&request.spec, paths);
@@ -97,6 +183,19 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
             None => Ok(None),
         };
     };
+    if let Some(handoff) = saved_ready_handoff(request, paths, &path) {
+        if !handoff.is_file() {
+            return Err(format!(
+                "saved ready card {} has no readable handoff",
+                path.display()
+            ));
+        }
+        return Ok(Some(Card {
+            path,
+            handoff,
+            ready: None,
+        }));
+    }
     let sibling = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -132,16 +231,45 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
             return Ok(Some(Card {
                 path: card,
                 handoff: handoff_snapshot,
+                ready: None,
             }));
         }
     }
-    Ok(Some(Card { path, handoff }))
+    Ok(Some(Card {
+        path,
+        handoff,
+        ready: None,
+    }))
+}
+
+/// Recognize the selected card and handoff published together in a private ready directory.
+fn saved_ready_handoff(request: &Request, paths: &Paths, selected: &Path) -> Option<PathBuf> {
+    let saved = |field| {
+        request.spec[field]
+            .as_str()
+            .map(|value| absolute(Path::new(&request.args.cwd), &paths.home, value))
+    };
+    let card = saved("card")?;
+    let handoff = saved("handoff")?;
+    let dir = card.parent()?;
+    (selected == card
+        && card == handoff.with_extension("card.md")
+        && dir.parent() == Some(resolve(&paths.state.join("launch")).as_path())
+        && dir.file_name()?.to_str()?.starts_with(FROZEN_PREFIX))
+    .then_some(handoff)
 }
 
 fn card_header(card: &str) -> Option<(&str, &str)> {
     let (_, fields) = card.lines().next()?.split_once(" card · ")?;
     let (session, stamp) = fields.split_once('·').unwrap_or((fields, ""));
     Some((session.trim(), stamp.trim()))
+}
+
+/// Check a card's role using its header or the existing filename fallback.
+pub(super) fn matches_role(role: &str, path: &Path, text: &str) -> bool {
+    let text = crate::session::paths::normalize(text);
+    let (session, _) = card_header(&text).unwrap_or_default();
+    belongs(role, path, session)
 }
 
 fn belongs(role: &str, path: &Path, session: &str) -> bool {
@@ -180,10 +308,13 @@ fn ready_marker(spec: &Value, paths: &Paths) -> Value {
 pub(super) fn guard_dir(home: &Path) -> PathBuf {
     var("AUTOOS_CTX_STATE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            var("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/state"))
-                .join("autoos/ctx-guard")
-        })
+        .unwrap_or_else(|| attendance_dir(home))
+}
+
+/// Read leases where the attendance hook publishes them.
+pub(super) fn attendance_dir(home: &Path) -> PathBuf {
+    var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/state"))
+        .join("autoos/ctx-guard")
 }

@@ -11,6 +11,9 @@ Without `PG_LAND_QUEUE_MODE=act` the tick is the shadow: it enqueues nothing and
 would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Switching after the shadow day is
 one line in `~/.config/plangraph/land-queue.env`, template
 `deploy/systemd/land-queue.env.example`. The token of the unit must then be able to queue.
+In act mode the tick can also renew the runner pool. See
+[merge-queue runner pool settings](operations/ci-runners.md#merge-queue-canary-and-pool)
+for the optional publisher settings in that environment file.
 
 Pull requests are judged oldest number first; [the order file](#order-and-pace) can put some
 ahead. A head is queued when none of these refusals holds; a pull request lists all that hold.
@@ -74,7 +77,7 @@ votes out, and only reviews of the joined head count.
 Two code pull requests enter the queue without looking at anything. A third enters once one of
 them has a merge run that ended, or that lists all its jobs as placed with fewer than 10 left:
 the suite selection is done, every unfinished job runs, and none of them is one other jobs wait
-for. At most 3 code pull requests are queued.
+for, such as the build of the web check executables. At most 3 code pull requests are queued.
 
 `~/.config/plangraph/land-queue.order` sorts the candidates: one pull request number (without
 `#`) or head branch per line, `#` starts a comment. Listed ones come first, in that order. It
@@ -117,7 +120,12 @@ All files are in `~/.local/state/plangraph/land-queue/`.
 - `queued.json`: a receipt per head the program tried. `checking`: nothing was sent, the next tick
   starts again. `sent`: the mutation may have reached GitHub; a head that left the queue is sent
   again only with a new head or after a person removes its entry.
-- `checks.json`: the young answers of the local checks.
+- `checks.json`: the young answers of the local checks. The landing gate reads GitHub check-runs in the current tick.
+- `github-answers-v1/`: complete job lists for finished train attempts, keyed by
+  repository, run and attempt. Readers share a fill while the lock is available
+  within their wait budget. A reader that times out fetches the list live.
+  Damaged entries count as absent. The store expires entries after seven days
+  and caps cached data at 64 MB.
 - `stops.jsonl` and `cancelled-queue-runs.json`: [the stopped runs](#runs-nobody-needs).
 - `shadow.jsonl`: one line per shadow tick.
 

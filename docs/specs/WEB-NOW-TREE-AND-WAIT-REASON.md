@@ -8,7 +8,7 @@
 
 ## Objective
 
-A tree of who started whom, also across computers, and for each waiting agent what it waits for.
+The closed Who started whom section below the Now cards gives the number of trees and warnings. Open it to see who started whom across computers and what each waiting agent waits for.
 
 ## Decision sources
 
@@ -16,7 +16,7 @@ The item text of batch ui-15.
 
 ## State and ownership
 
-The parent is the `parent_session` of a record (spawner card, hand-registered session), else the nearest agent above the process, else the listed session that `CLAUDE_CODE_SESSION_ID` of the process names (a start detached from its session). Of an environment only that variable is read, and only the matching parent's name and id are published. An id is a short digest of the run or session id, or of the process number with its start time, so two agents of one name stay apart and a number used again is another agent. A parent seen once is kept from the last published file for the agent with that id, so it is known after it ended. No new record field.
+The parent is the `parent_session` of a record (spawner card, hand-registered session), else the nearest agent above the process, else the single listed row for the session named by `CLAUDE_CODE_SESSION_ID` (a start detached from its session). If two rows share that session, the environment alone leaves the parent unset. Of an environment only that variable is read, and only the matching parent's name and id are published. An id is a short digest of the run or session ID, the standalone Claude job ID, or the process number with its start time, so two agents of one name stay apart and a number used again is another agent. A parent seen once is kept from the last published file for the agent with that id, so it is known after it ended. No new record field.
 
 ## Call paths
 
@@ -30,7 +30,7 @@ The session registry of Claude and the job state for a question to the owner; ru
 
 Wait words come from facts only, never from text the agent wrote: owner (the session or job asks, or an attended session is idle with nothing below it), place (queued), review or run (an awaited run), tests, build, ci, merge_queue (a child command), agents (only agents below it run). Where several hold, the first of owner, merge_queue, ci, review or run, tests, build, agents.
 
-A blocked Claude job records an owner wait even if its liveness is unknown. When that job shares a session row, this reason fills an otherwise empty wait.
+A blocked Claude job records an owner wait even if its liveness is unknown. When no exact process match owns a shared session row, an unverified job can fill an otherwise empty wait. An exact match takes the wait and parent from its own job and worker.
 
 ## Tests
 

@@ -2,6 +2,8 @@
 //! Unknown Python-owned fields are preserved; callers save after updating fields.
 pub mod activity;
 pub mod capture;
+pub mod chain_record;
+pub mod chain_record_pick;
 pub mod ended_runs;
 pub mod finalize;
 pub mod group;

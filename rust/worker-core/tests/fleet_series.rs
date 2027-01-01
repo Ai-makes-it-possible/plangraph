@@ -2,6 +2,50 @@ use pg_worker_core::fleet_series::{annotate, summarize, Sample};
 use pg_worker_core::run::record::{RunRecord, Status};
 use serde_json::json;
 
+/// The rollout version probe works in an empty home and leaves it empty.
+#[test]
+fn version_works_without_host_configuration() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
+            .args(args)
+            .env_clear()
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .current_dir(home.path())
+            .output()
+            .unwrap()
+    };
+    let output = run(&["--version"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        concat!("pg-fleet-series ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
+    assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
+    for args in [
+        &[][..],
+        &["unknown"][..],
+        &["--version", "extra"],
+        &["sample", "extra"],
+        &["observe"],
+        &["observe", "fern"],
+        &["observe", "fern", "extra"],
+        &["observe", ""],
+        &["observe", "--version"],
+        &["observe", "../fern"],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(
+            output.stderr,
+            b"pg-fleet-series: usage: pg-fleet-series sample\n"
+        );
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
+    }
+}
+
 fn sample(t: u64, oom: u64, sessions: &[&str]) -> Sample {
     serde_json::from_value(json!({"host":"worker", "ts":t, "cpu_load":1.0,
         "mem_avail_mb":8000,"swap_used_mb":0,"psi_mem_avg10":0.0,"disk_pct":30.0,

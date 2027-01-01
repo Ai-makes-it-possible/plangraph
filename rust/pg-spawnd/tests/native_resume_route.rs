@@ -9,6 +9,9 @@ mod claim;
 mod codex_fixture;
 #[path = "../../test_support/python.rs"]
 mod test_python;
+use test_python::cargo_manifest;
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 use pg_worker_core::{executable_test_support::write_executable, git_test_support};
 use serde_json::{json, Value};
@@ -56,7 +59,7 @@ impl Fixture {
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
         std::os::unix::fs::symlink(binary::spawnd(), bin.join("pg-spawnd")).unwrap();
-        write_executable(bin.join("codex"), codex_fixture::CODEX);
+        write_executable(bin.join("codex"), codex_fixture::script("/bin/bash"));
         write_executable(
             bin.join("df"),
             "#!/bin/sh\nprintf 'fixture 0 0 10485760 0%% /\\n'\n",
@@ -133,7 +136,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
 
     fn command(&self) -> Command {
         let mut cmd = Command::new(binary::spawnd());
-        cmd.env_clear()
+        writer_proc::idle(cmd.env_clear())
             .env("PATH", self.tool_path())
             .env("HOME", self.root.path())
             .env("PG_TEST_BUILD_MOUNT", self.root.path().join("build-mount"))
@@ -164,8 +167,12 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
     }
 
     fn resume(&self, body: &Value) -> Value {
+        let proc = self.root.path().join("busy-proc");
+        fs::create_dir_all(proc.join("pressure")).unwrap();
+        fs::write(proc.join("pressure/cpu"), "some avg60=95.00 total=1\n").unwrap();
         let mut child = self
             .command()
+            .env("PLANGRAPH_PROC_ROOT", proc)
             .args(["resume-local", RUN, "--state"])
             .arg(self.root.path().join("state"))
             .stdin(Stdio::piped())

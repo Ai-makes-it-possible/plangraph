@@ -247,6 +247,7 @@ pub(crate) fn ignored_target(tree: &Path, relative: &str, deadline: Instant) -> 
     let git = |args: &[&str]| git_until(tree, args, deadline);
     let relative = format!("{relative}/");
     let ignored = git(&[
+        "--literal-pathspecs",
         "ls-files",
         "--others",
         "--ignored",
@@ -258,6 +259,7 @@ pub(crate) fn ignored_target(tree: &Path, relative: &str, deadline: Instant) -> 
     ])?;
     Ok(ignored == format!("{relative}\0").as_bytes()
         && git(&[
+            "--literal-pathspecs",
             "ls-files",
             "--cached",
             "--others",

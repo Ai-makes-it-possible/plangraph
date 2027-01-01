@@ -20,6 +20,7 @@ fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>
         dir,
         "curl",
         r#"#!/bin/sh
+        cat >/dev/null
         test -n "$FIXTURE_CALLS" || exit 0
         printf '%s\n' "$*" >> "$FIXTURE_CALLS"
         for last do :; done
@@ -47,7 +48,7 @@ fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>
     };
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(&inherited));
-    let output = Command::new(binary::spawnd())
+    let output = super::writer_proc::idle(&mut Command::new(binary::spawnd()))
         .arg(verb)
         .arg(&argument)
         .env("PATH", std::env::join_paths(paths).unwrap())

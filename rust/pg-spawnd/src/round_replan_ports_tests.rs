@@ -128,19 +128,36 @@ fn a_planner_cannot_group_the_shared_runner_with_another_file() {
 
 #[test]
 fn the_spawn_server_starts_the_replan_runner() {
-    // Production wiring: both serve entry points (unix and windows `run`) prepare the supervisor,
-    // and that shared step starts the runner before either accepts a client.
-    let source =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/serve.rs")).unwrap();
-    let (_, prepare) = source.split_once("fn prepare_supervisor(").unwrap();
-    let prepare = prepare.split("\n}\n").next().unwrap();
-    assert!(prepare.contains("round_replan_ports::start(state.into(), rss.clone())"));
-    assert_eq!(
-        source
-            .matches("= prepare_supervisor(&state, cfg)?;")
-            .count(),
-        2
-    );
+    // Check both transport entry points without needing an unrestricted socket or named pipe.
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/serve.rs"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let background = source.split_once("fn start_background(").unwrap().1;
+    assert!(background
+        .split("\n}\n")
+        .next()
+        .unwrap()
+        .contains("round_replan_ports::start(state.into(), rss)"));
+    for transport in ["unix", "windows"] {
+        let entry = source
+            .split_once(&format!("#[cfg({transport})]\npub(crate) fn run("))
+            .unwrap()
+            .1;
+        let entry = entry.split("\n}\n").next().unwrap();
+        let recover = entry.find("= prepare_supervisor(").unwrap();
+        let start = entry.find("start_background(").unwrap();
+        let serve = entry.find(&format!("serve_{transport}(")).unwrap();
+        assert!(recover < start && start < serve, "{transport}");
+        let listener = source
+            .split_once(&format!("async fn serve_{transport}("))
+            .unwrap()
+            .1;
+        assert!(listener
+            .split("\n}\n")
+            .next()
+            .unwrap()
+            .contains("spawn_session("));
+    }
 }
 
 /// The bus answering with one fixed reply.
@@ -308,7 +325,11 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
     }
     impl Exec for Release {
         fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
-            assert_eq!(tool, Tool::KeeperRelease(7));
+            if tool == Tool::KeeperLiveClaim {
+                assert_eq!(args, ["p:I"]);
+                return Err(parameter("Keeper read unavailable"));
+            }
+            assert_eq!(tool, Tool::KeeperRelease(7, None));
             assert_eq!(args, ["--json", "release", "--", "p:I"]);
             self.reply.clone().map_err(parameter)
         }
@@ -349,7 +370,118 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
             exec: &exec,
             state: Path::new("unused"),
         };
-        assert_eq!(ports.release_claim("p:I", 7).is_ok(), settles);
+        assert_eq!(ports.release_claim("p:I", 7, None, None).is_ok(), settles);
+    }
+}
+
+/// A refused return reads the replacement claim without writing to it.
+#[test]
+fn command_port_settles_a_return_after_reassignment() {
+    struct Reassigned {
+        current: Value,
+        refusal: &'static str,
+        run: Option<&'static str>,
+        calls: std::cell::RefCell<Vec<Tool>>,
+    }
+    impl Exec for Reassigned {
+        fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
+            self.calls.borrow_mut().push(tool.clone());
+            match tool {
+                Tool::KeeperRelease(7, ref run) if run.as_deref() == self.run => {
+                    assert_eq!(args, ["--json", "release", "--", "p:I"]);
+                    Err(parameter(format!("{RELEASE_REFUSED}{}", self.refusal)))
+                }
+                Tool::KeeperLiveClaim if args == ["p:I"] => Ok(self.current.to_string()),
+                _ => panic!("unexpected command {tool:?} {args:?}"),
+            }
+        }
+    }
+    let holder_refusal = "forbidden: only the claimant or router may release";
+    let run_refusal = "forbidden: p:I: run_id does not own this claim epoch";
+    let locked = "locked: fixture lock";
+    let review = "bad_state: p:I is in_review, not claimed";
+    let open = "bad_state: p:I is open, not claimed";
+    let bound = Some("run-original");
+    for (run, epoch, state, holder, refusal, settled) in [
+        (bound, 8, "claimed", "fixture-other", holder_refusal, true),
+        (None, 8, "claimed", "fixture-other", holder_refusal, false),
+        (bound, 7, "claimed", "fixture-other", holder_refusal, true),
+        (
+            bound,
+            7,
+            "claimed",
+            "fixture-spawner",
+            holder_refusal,
+            false,
+        ),
+        (bound, 7, "claimed", "fixture-spawner", run_refusal, false),
+        (bound, 7, "in_review", "fixture-spawner", run_refusal, false),
+        (bound, 7, "open", "", holder_refusal, true),
+        (bound, 8, "claimed", "fixture-other", locked, true),
+        (bound, 7, "in_review", "fixture-spawner", locked, false),
+        (bound, 7, "done", "fixture-spawner", locked, true),
+        (bound, 7, "cancelled", "fixture-spawner", locked, true),
+        (None, 8, "claimed", "fixture-other", locked, false),
+        (bound, 8, "claimed", "fixture-other", review, true),
+        (bound, 7, "in_review", "fixture-spawner", review, false),
+        (bound, 6, "open", "", open, false),
+        (bound, 7, "open", "", open, true),
+    ] {
+        let current = json!({"key":"p:I","state":state,"epoch":epoch,"claimed_by":holder});
+        let exec = Reassigned {
+            current: current.clone(),
+            refusal,
+            run,
+            calls: Default::default(),
+        };
+        let ports = CommandPorts {
+            exec: &exec,
+            state: Path::new("unused"),
+        };
+        let saved_holder = run.map(|_| "fixture-spawner");
+        assert_eq!(
+            ports.release_claim("p:I", 7, run, saved_holder).is_ok(),
+            settled
+        );
+        let mut calls = vec![Tool::KeeperRelease(7, run.map(str::to_owned))];
+        if run.is_some() {
+            calls.push(Tool::KeeperLiveClaim);
+        }
+        assert_eq!(*exec.calls.borrow(), calls);
+        assert_eq!(exec.current, current);
+    }
+}
+
+/// Changing the serving login leaves a refused return pending while the old lease may exist.
+#[test]
+fn command_port_keeps_a_refused_return_pending_after_login_change() {
+    struct Rotated(bool);
+    impl Exec for Rotated {
+        fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
+            match tool {
+                Tool::KeeperRelease(7, _) => Err(parameter(format!(
+                    "{RELEASE_REFUSED}forbidden: only the claimant or router may release"
+                ))),
+                Tool::KeeperLiveClaim if self.0 => Ok(json!({
+                    "key":"p:I","state":"claimed","epoch":7,"claimed_by":"fixture-original"
+                })
+                .to_string()),
+                Tool::KeeperLiveClaim => Err(parameter("Keeper read failed")),
+                Tool::Keeper if args == ["--json", "whoami"] => {
+                    Ok(r#"{"name":"fixture-rotated","role":"spawner"}"#.into())
+                }
+                _ => panic!("unexpected command {tool:?} {args:?}"),
+            }
+        }
+    }
+    for live_read in [false, true] {
+        let ports = CommandPorts {
+            exec: &Rotated(live_read),
+            state: Path::new("unused"),
+        };
+        assert!(ports
+            .release_claim("p:I", 7, Some("run-original"), Some("fixture-original"))
+            .is_err());
     }
 }
 

@@ -200,7 +200,7 @@ impl Host {
         }
         let pin = self.base_pin();
         let head = self.git(&["rev-parse", "HEAD"])?;
-        let keys = self.gate_item_keys()?;
+        let keys = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
         let gate = pg_spawnd::head_gate::Gate {
             cwd: &self.cwd,
             base: &pin,
@@ -233,25 +233,6 @@ impl Host {
         )
     }
 
-    /// Collect the brief's keys and the typed steering admissions for this run.
-    fn gate_item_keys(&self) -> Result<Vec<String>, String> {
-        let mut assigned = context::item_keys(&self.brief);
-        if self.record_path.is_file() {
-            let mut writer = crate::records::read_record_file(&self.record_path)
-                .map_err(|error| error.into_error_data().message.into_owned())?;
-            let directory = self
-                .record_path
-                .parent()
-                .ok_or("writer record directory missing")?;
-            crate::native_writer_scope::verify_request(
-                &writer,
-                &directory.join("native-request.json"),
-            )?;
-            crate::native_steer::project_admissions(directory, &mut writer)?;
-            assigned.extend(crate::native_writer_scope::admitted_keys(&writer));
-        }
-        Ok(assigned)
-    }
     /// Item-context evidence of the versioned review brief, from the writer brief and the
     /// exact diff: item keys, whole done criteria, invariants, both SHAs, the public symbols
     /// the diff adds with their first callers, and the exact-head check and session logs.
@@ -354,7 +335,10 @@ impl Host {
         pg_spawnd::batch_writer_brief::include_required_tests(&mut inventory, &required_tests)?;
         prompt.push_str(&inventory);
         let messages = self.git(&[
+            "-c",
+            pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,
             "log",
+            "--no-merges",
             "--reverse",
             "--topo-order",
             "-z",
@@ -403,6 +387,7 @@ impl Host {
         &mut self,
         head: &str,
         previous: Option<&Value>,
+        keep: Option<late_review::KeepResult<'_>>,
     ) -> Result<Value, String> {
         let base = self.git(&["rev-parse", &format!("{}^{{commit}}", self.base_pin())])?;
         let base = base.as_str();
@@ -435,15 +420,9 @@ impl Host {
                 let diff_base = checked["diff_base"]
                     .as_str()
                     .ok_or("checked review delta missing")?;
-                // A late verdict for the same head may have reviewed a different basis.
-                let digest = Sha256::digest(checked.to_string().as_bytes());
-                (
-                    diff_base,
-                    self.reviews
-                        .join(format!("late-review-{head}-{digest:x}.json")),
-                )
+                (diff_base, self.basis_pending_path(checked, head))
             };
-        if let Some(result) = late_review::recover(&self.state, &pending, head)? {
+        if let Some(result) = late_review::recover_preserving(&self.state, &pending, head, keep)? {
             return Ok(result);
         }
         self.reviews_started += 1;
@@ -643,8 +622,8 @@ impl Host {
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
                 "expected_end":started + f64::from(max_min * 60),"changed_paths":paths});
-            if let Some(group) = group {
-                let ids = review_group::run_ids(&group)?;
+            if let Some(group) = group.as_ref() {
+                let ids = review_group::run_ids(group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
                 // authoritative seat records before it judges any member.
                 request["group"] = json!({"seat_group":group["seat_group"],
@@ -655,7 +634,8 @@ impl Host {
                 request["python_src"] = json!(self.python_src);
             }
             late_review::save_pending(&pending, &request)?;
-            let mut result = late_review::pending_result(&request);
+            let group = group.as_ref().filter(|_| keep.is_some());
+            let mut result = late_review::pending_result(&request, group);
             if let Err(error) = late_review::start(&self.state, &pending) {
                 result["reason"] = json!(format!(
                     "{}; finisher launch failed: {error}",
@@ -694,6 +674,13 @@ impl Host {
         atomic_write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
         verdict["path"] = json!(path);
         Ok(verdict)
+    }
+
+    /// Separate late review receipts for the same head when the checked basis changes.
+    pub(super) fn basis_pending_path(&self, basis: &Value, head: &str) -> PathBuf {
+        let digest = Sha256::digest(basis.to_string().as_bytes());
+        self.reviews
+            .join(format!("late-review-{head}-{digest:x}.json"))
     }
 }
 pub(crate) fn review_record_verdict(

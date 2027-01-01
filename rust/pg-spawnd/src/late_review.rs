@@ -1,5 +1,5 @@
 //! The native review run can finish after its caller's wait ends.
-use crate::native_writer_host::review_group;
+use crate::{native_review_verdict::missing_driver_tests, native_writer_host::review_group};
 use pg_worker_core::{
     review_completion::{self, GRACE_SECONDS},
     run::{
@@ -21,7 +21,8 @@ pub(crate) fn save_pending(path: &Path, request: &Value) -> Result<(), String> {
     atomic_write_private(path, request.to_string().as_bytes()).map_err(|e| e.to_string())
 }
 
-fn read_pending(path: &Path) -> Result<Option<Value>, String> {
+/// Read private recovery JSON at the same size as the result that produced it.
+pub(crate) fn read_pending(path: &Path) -> Result<Option<Value>, String> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
@@ -29,6 +30,17 @@ fn read_pending(path: &Path) -> Result<Option<Value>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Retire a ready receipt left by an interruption after its result was kept.
+pub(crate) fn consume_kept(pending: &Path, result: &Value) -> Result<(), String> {
+    let _lock = receipt_lock(pending)?;
+    let ready = pending.with_extension("ready.json");
+    if read_pending(&ready)?.as_ref() == Some(result) {
+        remove(pending)?;
+        remove(&ready)?;
+    }
+    Ok(())
 }
 
 fn receipt_lock(pending: &Path) -> Result<fs::File, String> {
@@ -52,16 +64,33 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Recover a completed review once. A test gap can be retried with the resumed writer's ticket.
+#[cfg(test)]
 pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
+    recover_preserving(state, pending, head, None)
+}
+
+pub(crate) type KeepResult<'a> = &'a dyn Fn(&Value) -> Result<(), String>;
+
+/// Save a usable evaluated result before consuming its ready or pending receipt.
+pub(crate) fn recover_preserving(
+    state: &Path,
+    pending: &Path,
+    head: &str,
+    keep: Option<KeepResult<'_>>,
+) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
     if let Some(result) = read_pending(&ready)? {
         if result["head"] != head {
             return Err("late review head mismatch".into());
         }
+        if let Some(keep) = keep.filter(|_| !missing_driver_tests(&result)) {
+            keep(&result)?;
+        }
         remove(pending)?;
         remove(&ready)?;
-        return Ok(Some(result));
+        return Ok((!missing_driver_tests(&result)).then_some(result));
     }
     let Some(request) = read_pending(pending)? else {
         return Ok(None);
@@ -77,9 +106,13 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
         }
     };
     if response_live(&record) {
-        return Ok(Some(pending_result(&request)));
+        let group = keep.is_some().then_some(&record);
+        return Ok(Some(pending_result(&request, group)));
     }
-    finish_pending(state, pending, &request, &record, None)
+    Ok(
+        finish_pending(state, pending, &request, &record, None, keep)?
+            .filter(|result| !missing_driver_tests(result)),
+    )
 }
 
 fn response_live(record: &Value) -> bool {
@@ -107,13 +140,21 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
     Ok(record)
 }
 
-pub(crate) fn pending_result(request: &Value) -> Value {
-    json!({
+/// For compact votes, include the active seat identities selected by recovery.
+pub(crate) fn pending_result(request: &Value, group: Option<&Value>) -> Value {
+    let mut result = json!({
         "status":"review_running","head":request["head"],"run_id":request["run_id"],
         "expected_end":request["expected_end"],
         "reason":format!("review_running: {} expected end {} (Unix time)",
             request["run_id"], request["expected_end"])
-    })
+    });
+    if let Some(seats) = group.and_then(|group| group["seats"].as_array()) {
+        result["seats"] = json!(seats
+            .iter()
+            .map(|seat| json!({"run_id":seat["run_id"]}))
+            .collect::<Vec<_>>());
+    }
+    result
 }
 
 fn publish(
@@ -172,11 +213,16 @@ fn finish_pending(
     request: &Value,
     record: &Value,
     ready: Option<&Path>,
+    keep: Option<KeepResult<'_>>,
 ) -> Result<Option<Value>, String> {
     // Unusable evidence must not prevent a fresh run for this head.
     let result = publish(state, pending, request, record).unwrap_or(None);
     if let (Some(result), Some(ready)) = (&result, ready) {
         save_pending(ready, result)?;
+    }
+    if let (Some(result), Some(keep)) = (result.as_ref().filter(|r| !missing_driver_tests(r)), keep)
+    {
+        keep(result)?;
     }
     discard(pending, request)?;
     Ok(result)
@@ -239,7 +285,8 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             };
             if !response_live(&record) {
                 let ready = pending.with_extension("ready.json");
-                return finish_pending(state, pending, &request, &record, Some(&ready)).map(|_| ());
+                return finish_pending(state, pending, &request, &record, Some(&ready), None)
+                    .map(|_| ());
             }
             // Allow the run record to settle after the card deadline.
             if now() >= expected_end + GRACE_SECONDS {

@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "REDACTION-COVERS-KEYS-OVER-SEVERAL-LINES": {
+      "outcome": "Mask complete multiline credentials before logs, run reports and findings can split or shorten them.",
+      "read_set": [
+        "rust/pg-spawnd/src/placement.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/redact.rs",
+        "rust/worker-core/src/redact_wrapped.rs",
+        "rust/worker-core/src/run/scrub.rs",
+        "rust/worker-core/src/run/capture.rs",
+        "rust/pg-spawnd/src/adapter.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/launch_tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/units.rs",
+        "rust/plangraph-cli/src/oversight/checks/units_tests.rs",
+        "docs/SPAWNER.md",
+        "changelog.d/REDACTION-COVERS-KEYS-OVER-SEVERAL-LINES.md",
+        "capabilities.d/REDACTION-COVERS-KEYS-OVER-SEVERAL-LINES.toml",
+        "rust/plangraph-cli/src/oversight/checks/units/keeper_journal.rs",
+        "rust/worker-core/src/stall_capture.rs",
+        "rust/worker-core/src/run/capture_tests.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd placement_refusal_survives_multiline_redaction_in_launch_and_adapter && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib captured_refresh_stderr_redacts_across_lines && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib multiline_unit_redaction_keeps_the_ten_warning_threshold && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib capture_discards_a_made_up_credential_across_reads && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib stall_tail_suppresses_delimiters_split_across_reads",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "secrets"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

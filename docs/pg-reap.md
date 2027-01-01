@@ -221,32 +221,54 @@ The scheduled pass removes two things from a writer clone:
   `node_modules` folder that Git ignores as a whole. The clone needs no pull
   request for this. It must be free of local changes and unpushed commits, no
   process may work anywhere inside it, no Cargo cache of it may be locked and no
-  file in it may have changed for two hours. While the disk sampler holds builds
-  on the clone's device (`PG_DISK_HOLD_GIB`), 15 minutes are enough. The age of
+  file in it may have changed for two hours. Finished clones give their output
+  six hours on a drive without pressure. A sampled hold at or below
+  `PG_DISK_HOLD_GIB` shortens the wait to 15 minutes. The age of
   the whole clone is read again just before each removal. A clone whose origin is
-  a local path keeps its output.
+  a local path keeps its output. A failed pull lookup or an invalid drive size
+  also keeps the output.
 - The clone itself: it additionally needs a finished pull request (below), no
   ignored file beside build output and 48 hours without a change.
 
 A kept path is listed with its reason, for example `changed too recently`,
 `dirty checkout`, `unpushed commits`, `in use by a live process` or
 `Cargo target is leased`. The cache-only pass of `host-sync` takes Cargo targets
-of finished clones alone and follows the same two-hour and 15-minute ages.
+of finished clones with the same six-hour and 15-minute ages.
 
-On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
-of canonical absolute directories in the user configuration file
-`plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
+On Linux, the [work places setup component](setup-components.md#work-places)
+sets `PLANGRAPH_HAND_WRITER_ROOTS` in `plangraph/hand-writer-reaper.env` from the
+site's hand-writer root. An existing list of canonical absolute directories
+is kept. Each root contains the writer clones as
 immediate children. With the setting absent, the scheduled pass has no candidates.
+An unreadable or malformed settings file stops the scheduled hand-writer pass
+and the disk hygiene apply or preview pass. Host-sync can still reclaim
+independently verified run caches.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
-directory. Read failures for individual processes leave the remaining evidence usable.
+directory and complete evidence for the cleanup account's live processes.
+An empty inventory leaves writer output in place even when it claims completeness.
+The pass tolerates unreadable fields from recognized `(sd-pam)`, SSH session,
+and `ssh-agent` helpers. Other unreadable tasks of the account block cleanup
+with their PID and name. Readable references from every account protect output.
+The output moves atomically into private checkout-local recovery state before the
+pass rechecks the whole checkout, including the parked output. A live reference
+or incomplete process read restores intact output when the old name is free.
+If that name is occupied, the pass keeps the parked directory and reports its
+location. The receipt records the start of deletion before contents are
+unlinked. Recovery applies the current protection globs to each parked
+descendant at its original path. A match leaves the output intact or parked.
+The same identity-checked rename and descriptor-relative deletion primitives
+also serve the per-drive cleanup of configured Cargo targets.
+Links inside an approved tree are unlinked in place. A symlink at the output
+directory or on the way to it, a mount boundary, or foreign ownership keeps the
+output.
 
 Hand-writer cleanup starts in report-only mode for both the scheduled reaper
-and the host-sync cache pass.
+the host-sync cache pass and the disk-pressure hygiene pass.
 Inspect `kept_counts` and `top_by_size` in the journal after the first pass on
 each host. The journal lists up to ten of the largest eligible paths by
 estimated reclaimable bytes and samples up to ten outcomes per action mode,
@@ -256,7 +278,11 @@ list, including nested paths, is replaced atomically in the private
 Host-sync writes its separate complete cache report to `host-sync-reap.json`
 in the same directory. The journal's `report_only` and the receipt's
 `dry_run` describe the hand-writer gate. Host-sync can still remove
-verified terminal-run caches and report the bytes they freed.
+verified terminal-run caches and report the bytes they freed. Unreadable or
+malformed hand-writer settings skip hand-writer cleanup. The cache receipt
+records the fault alongside the verified run-cache results.
+If either reaper cannot publish its receipt, the journal includes the
+publication error alongside any cleanup error.
 Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
 deletion on that host. Report-only mode leaves the proposed hand-writer paths
 in place.
@@ -293,23 +319,21 @@ considers only the caches.
 
 ### Hand-writer target hygiene
 
-The scheduled Linux hygiene pass uses observable process evidence and applies a
-24-hour idle floor, including to recognized temporary test trees. Its host
-release switch and first-pass preview are described in [host tools](host-tools.md#host-deletion-release).
+The Linux hygiene pass uses its own host release switch and first-pass preview.
+See [host tools](host-tools.md#host-deletion-release).
 
 `pg-disk-hygiene --apply` uses the same configured roots for rebuildable
-`rust/target` directories. It verifies the Cargo cache tag and Git's ignored,
-untracked status for the entire target. The checkout is the scope for process,
-pin and run protection. A target is eligible after 24 idle hours, the floor of
-every scheduled removal. A probe of the clone that runs out of time keeps the
-target as `run_budget`.
-Hygiene honors existing Cargo leases without creating a lock file in the
-checkout during either a dry run or apply.
-Hygiene samples the configured roots even when they contain no eligible targets.
-It skips ordinary files, symlinks and checkouts without a Cargo target layout.
-The source checkout stays in place, including work on an open or unpublished
-branch. The `PLANGRAPH_HAND_WRITER_APPLY` switch controls the separate source
-reaper and host-sync cache pass.
+`rust/target` and `node_modules` directories on each device below its cleanup
+floor. It verifies the Cargo cache tag and Git's ignored, untracked status for
+the output. It checks processes, pins and runs across the checkout and honors
+existing Cargo leases. The newest modification inside the output must be more
+than two hours old, or more than 15 minutes old at or below the device's hold line.
+On a healthy device the pass keeps the output and uses a 24-hour idle boundary
+for its diagnostics.
+The pass keeps the checkout, including local edits and unpublished commits.
+A probe that runs out of time keeps the target as `run_budget`.
+Hygiene samples each configured filesystem even when it has no eligible output.
+See [device reporting](operations/worker-disks.md#reclamation-and-reporting).
 
 The summary reports `removed`, `would_remove`, `kept`, `freed_bytes` and
 `error`. Missing roots, protection refusals, elapsed inspection budgets and

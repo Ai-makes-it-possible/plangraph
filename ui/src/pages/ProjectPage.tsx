@@ -1,7 +1,8 @@
 import { ChevronDown, ChevronRight, List, Network, X } from "lucide-react"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
+import type { DeploymentCounts } from "@/data/deployment"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import type { CanvasNode } from "@/graph/Canvas"
@@ -12,19 +13,28 @@ import { Needs } from "@/graph/nodes"
 import { PhasePanel } from "@/graph/PhasePanel"
 import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
-import { plural } from "@/lib/format"
-import { navigate, redirect, type ProjectRoute } from "@/lib/route"
+import { useFormats } from "@/lib/locale"
+import { hrefOf, navigate, redirect, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
 import { useStoredFlag } from "@/lib/useStored"
 import { isFinished } from "@/model/counts"
+import { deployedText } from "@/model/projects"
 import { groupBox, linkPath, linksOf, phaseBox, restLinks, type Link } from "@/model/scene"
 import { boxedOf, buildTree, OTHER, UNSORTED, unsortedOf, type PhaseNode } from "@/model/tree"
 import { READABLE_ZOOM } from "@/model/view"
 import { Legend } from "@/shell/Legend"
 import { lazyPart, LoadAgain, Unloaded } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
+import type { WishRow } from "@/model/wishes"
+import type { ProjectWishes as WishesPanel } from "./ProjectWishes"
+import { useProjectPanelFocus, type WishesExit } from "./useProjectPanelFocus"
 import { ItemDetails } from "./ItemDetails"
+
+const ProjectWishes = lazyPart<ComponentProps<typeof WishesPanel>>(
+  () => import("./ProjectWishes").then((module) => module.ProjectWishes), <Note>Loading wishes…</Note>,
+  ({ close }) => <Button onClick={close}>Close wishes</Button>,
+)
 
 const NOTHING = "There is nothing to show for this project in the plan."
 
@@ -42,8 +52,11 @@ const Graph = lazyPart<ComponentProps<typeof GroupCanvas> & { list: ReactNode }>
 )
 
 interface Props {
+  wishes?: WishRow[]
+  wishesExit: RefObject<WishesExit | null>
   items: Item[]
   groups: GroupsFile
+  deployment?: DeploymentCounts
   route: ProjectRoute
   /** The address `route` was read from. */
   address: string
@@ -53,7 +66,10 @@ interface Props {
   picked: { box: string } | null
 }
 
-export function ProjectPage({ items, groups, route, address, answers, picked }: Props) {
+/** Show the project, its recorded delivery totals and the selected phase or item. */
+export function ProjectPage({ items, groups, deployment, route, address, answers, picked, wishes, wishesExit }: Props) {
+  const { plural } = useFormats()
+  const wishesOpen = !!(wishes?.length && route.wishes)
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const boxes = useMemo(() => boxedOf(tree), [tree])
@@ -102,11 +118,17 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
   const [arrows, setArrows] = useState(false)
   const fit = useRef<() => void>(null)
   const name = projectName(groups, route.project)
+  const deployed = deployedText(deployment, tree.counts.done)
 
   // The box to focus after a step.
   const [wanted, setWanted] = useState<{ box: string } | null>(null)
 
-  const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, unfolded: unfoldedList, ...over })
+  /** Keep the visible boxes in the next address and record an explicit wishes exit. */
+  const go = (over: Partial<ProjectRoute>, reason?: WishesExit["reason"]) => {
+    const next = { ...route, open: openList, unfolded: unfoldedList, ...over }
+    if (reason) wishesExit.current = { address: hrefOf(next), reason }
+    navigate(next)
+  }
   const noPhase = { phase: null, item: null, graph: false }
   const without = (list: string[], id: string) => list.filter((other) => other !== id)
   const toggle = (group: string) => {
@@ -155,18 +177,23 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
     go({ open: [...openList, OTHER], ...noPhase })
   }
   const closeAll = () => go({ open: [], unfolded: [], ...noPhase })
-
   const closeItem = () => go({ item: null })
-
+  /** Close wishes by button or Escape and return to the header trigger. */
+  const closeWishes = () => go({ wishes: false }, "dismiss")
   const escape = useRef(() => {})
   escape.current = () => {
-    if (marked !== null && !route.graph) closeItem()
+    if (wishesOpen) closeWishes()
+    else if (marked !== null && !route.graph) closeItem()
     else if (phase || route.phase !== null) closePanel()
     else if (open.size) closeAll()
   }
   useEffect(() => {
+    const supportsPopover = globalThis.CSS?.supports?.("selector(:popover-open)")
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) escape.current()
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      // The browser dismisses an open full-title popover after the keydown handlers.
+      if (supportsPopover && document.querySelector("[data-full-title]:popover-open")) return
+      escape.current()
     }
     addEventListener("keydown", onKey)
     return () => removeEventListener("keydown", onKey)
@@ -232,32 +259,16 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
   )
   // A cancelled item has no box and no phase panel; its details stand alone.
   const alone = !phase && marked !== null && (
-    <aside tabIndex={-1} data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
+    <aside inert={wishesOpen} tabIndex={-1} data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
       <Button variant="ghost" size="icon-lg" className="mt-1 mr-2 self-end" aria-label="Close the item" onClick={closeItem}>
         <X />
       </Button>
       <div className="min-h-0 flex-1 overflow-auto">{details}</div>
     </aside>
   )
+  useProjectPanelFocus({ covered, stage, phase: route.phase, marked, listed, wishesOpen, entering, wishesExit })
 
-  const before = useRef<HTMLElement | null>(null)
-  useEffect(() => {
-    if (!covered && !entering.current) return
-    const panel = stage?.querySelector<HTMLElement>('[data-testid="panel"]')
-    if (!panel) return
-    entering.current = false
-    if (panel.contains(document.activeElement)) return
-    if (covered && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
-    panel.focus({ preventScroll: true })
-  }, [covered, stage, route.phase, route.item, listed])
-  useEffect(() => {
-    if (covered) return
-    const held = before.current
-    before.current = null
-    if (held?.isConnected && (document.activeElement === document.body || document.activeElement === null)) held.focus({ preventScroll: true })
-  }, [covered])
-
-  if (!tree.groups.length && marked === null) return <Note>{NOTHING}</Note>
+  if (!tree.groups.length && marked === null && !wishesOpen) return <Note>{NOTHING}</Note>
 
   const list = (
     <GroupList
@@ -274,17 +285,23 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
   return (
     <div className="flex h-full flex-col">
       {/* On the phone an opened phase is a page of its own. */}
-      <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
-        <h1 className="sr-only">{name}</h1>
+      <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone || wishesOpen) ? "hidden" : ""}`}>
         {tree.counts.total > 0 && (
           <>
-            <p className="text-xs text-muted-foreground">{plural(boxes.groups.length, "group")}</p>
+            <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+              <p>{plural(boxes.groups.length, "group")}</p>
+              {tree.counts.done > 0 && (
+                <p data-testid="project-deployment">
+                  {deployed.summary ?? "Deployment not known"}
+                </p>
+              )}
+            </div>
             <div data-testid="project-counts" className="w-full sm:w-auto">
               <Legend counts={tree.counts} bar={<Progress counts={tree.counts} label={`${name}: share done`} number />} />
             </div>
           </>
         )}
-        <div className="ml-auto flex flex-wrap justify-end gap-2">
+        <div inert={wishesOpen} className="ml-auto flex flex-wrap justify-end gap-2">
           {unsorted && (
             <Button ref={line} variant="outline" data-testid="unsorted" className="h-10" aria-expanded={listed} onClick={toggleUnsorted}>
               {listed ? <ChevronDown /> : <ChevronRight />}
@@ -313,7 +330,7 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
         </div>
       </div>
       <div ref={setStage} className="relative flex min-h-0 flex-1">
-        <div inert={covered} className="relative min-w-0 flex-1 overflow-auto">
+        <div inert={covered || wishesOpen} className="relative min-w-0 flex-1 overflow-auto">
           {!boxes.groups.length ? (
             <Note>{tree.counts.total ? "No item of this project is in a group." : NOTHING}</Note>
           ) : !drawn ? (
@@ -354,7 +371,7 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
             </p>
           )}
         </div>
-        {phase && (
+        {phase && (!phone || !wishesOpen) && (
           <PhasePanel
             key={phase.name}
             phase={phase}
@@ -362,6 +379,7 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
             hue={tree.groups.find((g) => g.id === phase.group)!.hue}
             marked={marked}
             graph={route.graph}
+            inert={wishesOpen}
             setGraph={(graph) => go({ graph })}
             mark={(item) => go({ item: item.id, graph: false })}
             details={details}
@@ -369,7 +387,8 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
             close={closePanel}
           />
         )}
-        {alone}
+        {(!phone || !wishesOpen) && alone}
+        {wishesOpen && <ProjectWishes rows={wishes!} groups={groups} close={closeWishes} />}
       </div>
     </div>
   )

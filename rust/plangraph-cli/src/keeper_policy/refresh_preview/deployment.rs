@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 mod admin;
 mod rehearsal;
 mod selected;
+mod startup;
 pub(crate) use admin::migrate;
-pub(super) use admin::verify_startup;
 pub(crate) use rehearsal::rehearse;
 pub use selected::selected_snapshot;
+pub(super) use startup::{verify_decisions, verify_startup};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,

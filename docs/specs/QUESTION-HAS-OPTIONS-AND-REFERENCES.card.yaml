@@ -1,0 +1,37 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "QUESTION-HAS-OPTIONS-AND-REFERENCES": {
+      "outcome": "Check the openability of a question's reference in the project where its edit actually commits.",
+      "read_set": [
+        "src/plangraph/keeper/store_ops.py",
+        "rust/plangraph-cli/src/keeper_policy/question_rules.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/question.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/question_tests.rs",
+        "docs/keeper/question-parts.md",
+        "changelog.d/QUESTION-HAS-OPTIONS-AND-REFERENCES.md",
+        "capabilities.d/QUESTION-HAS-OPTIONS-AND-REFERENCES.toml"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli refused_create_does_not_poison_a_later_rehomed_question",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 12000
+    }
+  }
+}
