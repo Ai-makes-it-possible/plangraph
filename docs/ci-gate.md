@@ -200,7 +200,11 @@ runs, reports the idle run and records no coverage. Code merge
 groups and scheduled baselines record `full` or `selected` in
 `ci-main-coverage`, bound to the workflow run and attempt. Proof requires both
 the trusted status and a successful matching attempt. Pushes can still skip
-suites using a successful queue attempt when the cache keys exist. A push that
+suites using a successful queue attempt when the cache keys exist. The keys hash
+`rust/Cargo.lock` and `rust/worker/Cargo.lock` at the start of a job and the jobs
+save at its end, so a lock file that an unlocked cargo call rewrites would save
+under another key and the push would never find its own; a test runs
+`cargo metadata --locked` on both manifests to keep them current. A push that
 reuses coverage publishes no full receipt or full-run timing artifacts.
 The scheduled changelog job skips its range check because the landing checks
 already covered the changed range.

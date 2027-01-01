@@ -85,7 +85,7 @@ The pre-push fixtures supply the Cargo-built `pg-policy` binary, the full hook t
 
 The `git_install` pre-push fixture holds a managed target's exclusive lease and sets
 `PLANGRAPH_CARGO_LEASE_WAIT_SECS=1`, so the hook's refusal of a held lease is seen after one
-second. A caller can only shorten the hook's 30 minute wait.
+second. A caller can only shorten the hook's 30 minute wait. A staging test takes the exclusive lease before the hook runs, which proves the preparation released its build lease.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
@@ -235,8 +235,24 @@ Managed worktrees use `commit-msg --install-managed CHECKOUT`; every
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the
-existing hook. The prepared checkout resolves a relative local origin from the
+existing hook. The policy build holds the host's shared Cargo target lease and releases it once the
+staged policy and its digest exist, so the hook it starts can take the exclusive lease of the same
+target. The prepared checkout resolves a relative local origin from the
 source checkout and keeps Git remote transport addresses unchanged.
+The policy build releases its lease after recording the private executable's
+digest. Preflight can then take the target exclusively. Linux native pushes
+reuse the worker's verified copy and still run the Git checks.
+
+Deploy compatible builds of `pg-spawnd`, `commit-msg` and `plangraph` together
+for managed hook protocol `plangraph-managed-writer-hooks/1`. Before a native
+push, the worker verifies the run owns the worktree and compares both hooks
+with the staged installer. It accepts the previous generation, when one exists, only for replacement.
+Refresh checks the installer inputs against one protected revision. A
+configured drive alias must resolve to the owned worktree. Missing hooks
+or an unsafe installation stop publication.
+A hook refuses a CLI that answers another version before building policy. Check
+the CLI on the push host if the hook reports a version mismatch.
+
 The launcher's identity supplies the managed Writer trailer after Git message
 cleanup and staged validation. Independent commits supply explicit attribution.
 

@@ -49,10 +49,11 @@ impl<'a> Prerequisites<'a> {
                     let dependency = input.as_str().and_then(|id| self.member(id));
                     match dependency {
                         Some(row) if row["state"] == "done" => (),
-                        Some(row) if nonempty(&row["owner"]) => {
+                        // An open or claimed predecessor is a plain open dependency, owner or not.
+                        Some(row) => {
                             blocked.push(park(input, &row["owner"], "dependency_open"));
                         }
-                        _ => blocked.push(park(
+                        None => blocked.push(park(
                             input,
                             &Value::Null,
                             "prerequisite_authority_missing",
@@ -198,4 +199,29 @@ fn needs_input_from_snapshot_is_still_reported_as_parked() {
         vec![json!({"item_key":"demo:WAIT",
         "input_id":"demo:WAIT","owner":"fixture-owner","reason":"keeper_parked"})]
     );
+}
+
+/// A predecessor without an owner field is an open dependency, not a missing authority.
+#[test]
+fn open_predecessor_without_owner_is_a_dependency_not_missing_authority() {
+    let snapshot = json!({"items":[
+        {"key":"demo:A","state":"open","depends_on":["demo:OPEN","demo:CLAIMED","demo:GONE"]},
+        {"key":"demo:OPEN","state":"open"},
+        {"key":"demo:CLAIMED","state":"claimed","owner":""}]});
+    let parked = super::Prerequisites::read(&snapshot)
+        .unwrap()
+        .parked(&snapshot["items"][0]);
+    let reasons: Vec<_> = parked
+        .iter()
+        .map(|p| p["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "dependency_open",
+            "dependency_open",
+            "prerequisite_authority_missing"
+        ]
+    );
+    assert!(parked[0]["owner"].is_null());
 }

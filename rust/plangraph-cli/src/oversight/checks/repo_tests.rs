@@ -35,6 +35,7 @@ fn red_required_job_for_15_min_fires() {
             conclusion: Some("failure".into()),
             started: 100,
             concluded: 1000,
+            completion_times: vec![1000],
             tier: "hosted".into(),
             jobs: jobs_for(&matrix, "hosted", "failure"),
         }],
@@ -62,6 +63,7 @@ fn main_red_ignores_later_success_on_another_ref() {
             conclusion: Some("failure".into()),
             started: 100,
             concluded: 1000,
+            completion_times: vec![1000],
             tier: "hosted".into(),
             jobs: jobs_for(&matrix, "hosted", "failure"),
         }],
@@ -69,6 +71,7 @@ fn main_red_ignores_later_success_on_another_ref() {
     let mut green = red.clone();
     green.id = 2;
     green.attempts[0].concluded = 1100;
+    green.attempts[0].completion_times = vec![1100];
     green.attempts[0].conclusion = Some("success".into());
     green.attempts[0].jobs = jobs_for(&matrix, "hosted", "success");
     for fast in [false, true] {
@@ -264,6 +267,7 @@ fn required_jobs_report_missing_skipped_and_neutral() {
                 conclusion: Some("success".into()),
                 started: 10,
                 concluded: 100,
+                completion_times: vec![100],
                 tier: "hosted".into(),
                 jobs,
             }],

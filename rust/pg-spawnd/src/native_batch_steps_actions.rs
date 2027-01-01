@@ -1,6 +1,11 @@
 //! Adapt the native writer and review seat to the saved batch runner.
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
+#[path = "native_batch_steps_vote.rs"]
+mod vote;
+#[cfg(test)]
+#[path = "native_batch_steps_vote_tests.rs"]
+mod vote_tests;
 
 use super::{
     batch_services::Services,
@@ -61,6 +66,7 @@ pub(super) struct Actions {
     counts: Vec<u64>,
     green: Option<(String, u64, CiClass)>,
     terminal_replay: bool,
+    vote_publisher: bool,
 }
 
 impl Actions {
@@ -103,7 +109,15 @@ impl Actions {
             counts: Vec::new(),
             green: None,
             terminal_replay: false,
+            vote_publisher: false,
         }
+    }
+
+    /// Apply the admitted card's opt-in after compact vote readers have rolled out.
+    pub(super) fn with_vote_publisher(mut self, pins: &Value) -> Self {
+        self.vote_publisher =
+            self.services.uses_launcher_admission() && pins["publish_review_vote"] == true;
+        self
     }
 
     /// Check the start floor on both sides of checkout creation using the supplied sampler.
@@ -247,7 +261,7 @@ impl Actions {
     /// stay within `REVIEW_TRIES` reviews in total, and every stale report is saved as
     /// `review_base_retry`.
     fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
-        let mut run = self.host.review(head, self.previous_review.as_ref())?;
+        let mut run = self.review_once(head)?;
         for _ in 1..native_writer::REVIEW_TRIES {
             if run["status"] != "base_stale" {
                 return Ok(run);
@@ -258,7 +272,7 @@ impl Actions {
                 return Err("base_stale retry moved the fast-check stamp".into());
             }
             self.stamp(head, Some(stamp))?;
-            run = self.host.review(head, self.previous_review.as_ref())?;
+            run = self.review_once(head)?;
         }
         if run["status"] == "base_stale" {
             self.record["review_base_retry"] = run.clone();
@@ -268,6 +282,20 @@ impl Actions {
                 .to_owned());
         }
         Ok(run)
+    }
+
+    /// Use compact publication only on opted-in launcher admissions.
+    fn review_once(&mut self, head: &str) -> Result<Value, String> {
+        let previous = self.previous_review.as_ref();
+        if self.vote_publisher {
+            let admission = self
+                .services
+                .read_admission()?
+                .ok_or("launcher admission missing")?;
+            let basis = &self.record["review_base"];
+            return vote::review(&mut self.host, admission.common, basis, head, previous);
+        }
+        self.host.review(head, previous)
     }
 
     fn activate(&mut self) -> Result<(), String> {
@@ -306,6 +334,9 @@ impl StepActions for Actions {
         }
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
+        }
+        if let Some(reason) = reason.filter(|_| self.vote_publisher && code != 0) {
+            vote::refuse_waiting(&self.host, reason);
         }
         record_outcome(&mut self.record, code, reason);
         self.host.save(&self.record)
@@ -383,17 +414,8 @@ impl StepActions for Actions {
         if run["head"] != head {
             return Err("native review returned another head".into());
         }
-        let verdict = match run["verdict"].as_str() {
-            Some("ACCEPT") => Verdict::Accept,
-            Some("REQUEST_CHANGES")
-                if run["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty()) =>
-            {
-                Verdict::RequestChanges
-            }
-            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
-        };
+        let verdict = vote::verdict(&run)
+            .ok_or("native reviewer did not provide an exact, actionable verdict")?;
         self.record["batch_review_receipts"][&id] = run.clone();
         if matches!(verdict, Verdict::RequestChanges) {
             let text = run["text"].as_str().ok_or("missing review findings")?;
@@ -641,6 +663,7 @@ pub(in crate::native_writer_host) mod tests {
             "cargo_build": Placement::legacy(root.join("cargo")),
         });
         let mut host = Host::from_request(&request(), &record, run.join("record.json")).unwrap();
+        host.python_src = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         host.fast_checks_stand_in = crate::native_writer_host::review_tests::stand_in_argv();
         host
     }

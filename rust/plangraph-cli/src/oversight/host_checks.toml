@@ -1,4 +1,4 @@
-
+# Ownership fields follow checks.toml.
 [[check]]
 id = "host.wsl-interop"
 signal = "local WSLInterop kernel handler"

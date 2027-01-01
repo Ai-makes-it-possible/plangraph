@@ -74,13 +74,37 @@ Run `plangraph setup check --component work-places` to check [the site's work
 directories](site-config.md#work-places). The report names the computer, the
 setting, and any missing directory, disallowed drive, or operator override.
 The component is available on Linux, including WSL. General setup includes it
-when the site file declares work places.
+when the site file declares work places. An unreadable site file or malformed
+top-level work-place declaration stops general setup before it makes other
+repairs. A `work_places` key inside an unrelated table does not select this
+component.
+
+Full setup rechecks work places after completing the other repairs.
+A host-sync service that builds releases locally must set `CARGO_TARGET_DIR`.
+For ordered release builds, setup checks the explicit target against the
+first writable mount and validates alternative output paths. The selected
+target can differ from the writer target. Native writers require configured
+build mounts. Setup checks pinned order and pool paths without measuring
+free space. To omit a local target, a build host must supply a verified
+receipt for the candidate binaries, selected Keeper backups, controllers,
+disk hygiene and required hooks.
+Setup reports new overrides when it rechecks the settings under the lock.
+Setup compares the settings file with its locked snapshot just before
+replacement and stops if it detects a change. An editor that ignores the
+lock can still save between that comparison and the replacement.
+
+An operator override of `PLANGRAPH_HAND_WRITER_ROOT` must name an existing
+absolute directory outside `must_not_grow`. The `no-placement-reader`
+warning means this setting does not control where checkouts are created.
+Setup checks Cargo output against the cleaner roots in use and any roots
+it would add.
 
 `plangraph setup apply --component work-places` adds the missing settings to
 `~/.config/plangraph/hand-writer-reaper.env` once the directories are present
 and allowed. Setup checks operator values using the environment file order of
-the affected services and reports and keeps different values. Dry-run shows
-proposed additions after the work-place settings pass validation. The
+the affected services and reports and keeps different values. When settings
+are missing, dry-run checks the settings directory and lock path before
+showing proposed additions. An already configured site needs no write lock. The
 hand-writer root is also the default scan root for the cleaner.
 
 ## WSL executable interop

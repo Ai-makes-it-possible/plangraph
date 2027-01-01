@@ -1,0 +1,1 @@
+- Controllers can read compact batch review votes. After controller rollout, an opted-in Linux writer card can publish them and retry an interrupted write with the saved review result.

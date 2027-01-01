@@ -67,6 +67,7 @@ struct Fixture {
 }
 
 impl Github for Fixture {
+    /// Report separate completion times for each attempt and include invalid step evidence.
     fn pages(&mut self, endpoint: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
         self.calls.push(endpoint.to_owned());
         let failed = endpoint.contains("/attempts/1/");
@@ -74,10 +75,18 @@ impl Github for Fixture {
         for n in 1..=4 {
             jobs.push(json!({"name": format!("Python tests, general (shard {n} of 4)"), "conclusion": "success", "labels": ["ubuntu-24.04"]}));
         }
-        jobs.push(
-            json!({"name": "Rust workspace on Linux: fmt, clippy, tests",
-            "conclusion": if failed { "failure" } else { "success" }}),
-        );
+        jobs.push(json!({
+            "name": "Rust workspace on Linux: fmt, clippy, tests",
+            "conclusion": if failed { "failure" } else { "success" },
+            "status": "completed",
+            "completed_at": if failed { "2026-11-21T00:10:00Z" } else { "2026-11-21T00:40:00Z" },
+            "steps": [
+                {"status": "completed", "completed_at": if failed { "2026-11-21T00:04:00Z" } else { "2026-11-21T00:34:00Z" }},
+                {"status": "completed", "completed_at": "invalid"},
+                {"status": "completed"},
+                {"status": "in_progress", "completed_at": "2026-11-21T00:09:00Z"}
+            ]
+        }));
         Ok(jobs)
     }
     fn page(&mut self, endpoint: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
@@ -145,6 +154,7 @@ fn protected() -> Value {
     json!({"allow_force_pushes": {"enabled": false}, "allow_deletions": {"enabled": false}})
 }
 
+/// Read the job conclusions and completion evidence from each attempt's own listing.
 #[test]
 fn the_recorded_listing_becomes_runs_with_their_attempts_and_tier() {
     let mut s = source(protected());
@@ -163,6 +173,9 @@ fn the_recorded_listing_becomes_runs_with_their_attempts_and_tier() {
             .as_deref(),
         Some("failure")
     );
+    for a in &runs[0].attempts {
+        assert_eq!(a.completion_times, [a.started + 600, a.started + 240]);
+    }
     assert_eq!(s.green_push_durations().unwrap(), vec![1200]);
 }
 
