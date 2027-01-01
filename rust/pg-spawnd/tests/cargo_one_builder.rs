@@ -19,6 +19,10 @@ const BUILDER: [&str; 2] = [
     "worker-core/src/rust_build.rs",
 ];
 
+/// The session start keeps its base placement until the session item
+/// (WRITER-SESSION-CARGO-SLOT-HANDOFF-AT-READY-STOP-AND-PROMOTION) moves it onto the builder.
+const SESSION_START: &str = "pg-spawnd/src/session/cargo_env.rs";
+
 /// Lines of `source` that set one of the settings: a `.env(` call, a tuple that names it, or a
 /// string that spells `NAME=` or `export NAME`. Reads, removals and test modules do not count.
 fn setters(source: &str) -> Vec<&str> {
@@ -79,6 +83,7 @@ fn no_code_outside_the_one_builder_sets_the_cargo_settings() {
     let spelled: Vec<String> = files
         .iter()
         .filter(|path| !BUILDER.iter().any(|own| path.ends_with(own)))
+        .filter(|path| !path.ends_with(SESSION_START))
         .flat_map(|path| {
             let text = fs::read_to_string(path).unwrap_or_default();
             setters(&text)
