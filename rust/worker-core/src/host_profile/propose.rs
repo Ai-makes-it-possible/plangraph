@@ -1,8 +1,16 @@
-//! A host profile proposed from the drives a computer really has, and the check that a profile
-//! still names the roomiest work drive.
+//! A host profile proposed from the drives a computer really has, fastest first, and the checks
+//! that a profile still names them. The measuring lives in [`super::measure`].
+use super::speed::Speed;
 use super::{home_form, HostProfile};
 use std::io;
 use std::path::{Path, PathBuf};
+
+pub use super::measure::{measure_local, measure_speeds, Evidence};
+
+/// What stays really free on a Windows drive behind a WSL disk, whatever the disk reports.
+pub const KEEP_REAL_GB: u64 = 40;
+/// The floor of a drive nothing is known to limit.
+pub const DEFAULT_FLOOR_GB: u64 = 50;
 
 /// What lies under a work mount: on WSL the Windows drive that holds its disk file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,30 +19,62 @@ pub enum Backing {
     Direct,
     /// The Windows drive `letter` holds the disk file and has `free_gb` GiB free.
     Windows { letter: char, free_gb: u64 },
+    /// The disk file the profile names and the free space that shrank when the disk was written
+    /// to point at different drives; `free_gb` is the smaller free space of the two.
+    Contradiction {
+        declared: char,
+        found: char,
+        free_gb: u64,
+    },
     /// WSL, and the Windows drive is not known: the Linux free space may promise too much.
     Unknown,
 }
 
-/// A work mount and its free space in GiB, as the guest sees it.
+/// A work mount, its free space in GiB as the guest sees it, and how fast it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measured {
     pub path: PathBuf,
     pub free_gb: u64,
     pub backing: Backing,
+    pub speed: Option<Speed>,
 }
 
 impl Measured {
+    /// A drive without a measured speed.
+    pub fn new(path: impl Into<PathBuf>, free_gb: u64, backing: Backing) -> Self {
+        Self {
+            path: path.into(),
+            free_gb,
+            backing,
+            speed: None,
+        }
+    }
+
     /// The space that is really there: the smaller of the guest and the Windows drive behind it.
     pub fn real_gb(&self) -> u64 {
         match self.backing {
-            Backing::Windows { free_gb, .. } => free_gb.min(self.free_gb),
+            Backing::Windows { free_gb, .. } | Backing::Contradiction { free_gb, .. } => {
+                free_gb.min(self.free_gb)
+            }
             _ => self.free_gb,
         }
     }
 
-    /// One line on how much room the drive has and how sure that is.
-    fn note(&self) -> String {
+    /// The floor that keeps [`KEEP_REAL_GB`] really free on the Windows drive: the space inside
+    /// the disk minus what the drive has beyond that.
+    pub fn floor_gb(&self) -> u64 {
         match self.backing {
+            Backing::Windows { free_gb, .. } | Backing::Contradiction { free_gb, .. } => self
+                .free_gb
+                .saturating_sub(free_gb.saturating_sub(KEEP_REAL_GB))
+                .max(DEFAULT_FLOOR_GB),
+            _ => DEFAULT_FLOOR_GB,
+        }
+    }
+
+    /// The comment of the drive's block: room, the drive behind it, speed.
+    fn note(&self) -> String {
+        let room = match self.backing {
             Backing::Direct => format!("{} GiB free when measured.", self.free_gb),
             Backing::Windows { letter, free_gb } => format!(
                 "{} GiB free when measured: {} GiB in Linux, {free_gb} GiB on Windows drive {}:.",
@@ -42,41 +82,93 @@ impl Measured {
                 self.free_gb,
                 letter.to_ascii_uppercase()
             ),
+            Backing::Contradiction {
+                declared, found, ..
+            } => format!(
+                "{} GiB free when measured, but the disk file says drive {}: and the free space says {}:; the smaller counts. Fix [drives.wsl].",
+                self.real_gb(),
+                declared.to_ascii_uppercase(),
+                found.to_ascii_uppercase()
+            ),
             Backing::Unknown => format!(
                 "{} GiB free in Linux; the Windows drive behind it is not known, so that is not a promise. Name its disk file in [drives.wsl].",
                 self.free_gb
             ),
+        };
+        match self.speed {
+            Some(speed) => format!(
+                "{room} Speed {} MiB/s write, {} MiB/s read.",
+                speed.write_mib_s, speed.read_mib_s
+            ),
+            None => format!("{room} Speed not measured."),
         }
     }
-}
 
-/// The Windows drive letter a WSL work mount is named for: `pgwork-e` and `pgworke` are on E:.
-pub fn backing_letter(mount: &Path) -> Option<char> {
-    let name = mount.file_name()?.to_str()?;
-    let tail = name.strip_prefix("pgwork")?;
-    let tail = tail.strip_prefix('-').unwrap_or(tail);
-    let mut chars = tail.chars();
-    match (chars.next(), chars.next()) {
-        (Some(letter), None) if letter.is_ascii_lowercase() => Some(letter),
-        _ => None,
+    /// The home-relative path the profile writes: the system disk is its cache folder.
+    fn profile_path(&self, home: &Path) -> String {
+        match self.path.strip_prefix(home) {
+            Ok(tail) => format!("$HOME/{}", tail.display()),
+            Err(_) => self.path.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// Whether this is the system disk rather than a work mount.
+    fn is_system(&self, home: &Path) -> bool {
+        self.path.starts_with(home)
+    }
+
+    fn block(&self, home: &Path, order: usize) -> String {
+        let roles = if self.is_system(home) {
+            "\"tmp\", \"cache\""
+        } else {
+            "\"build\", \"worktree\", \"tmp\", \"cache\""
+        };
+        format!(
+            "\n# {}\n[[drives]]\npath = \"{}\"\nroles = [{roles}]\norder = {order}\nmin_free_gb = {}\n",
+            self.note(),
+            self.profile_path(home),
+            self.floor_gb()
+        )
     }
 }
 
-/// Profile text for `host`: every measured drive, the one with the most free space first.
+/// The drives fastest first; the ones not measured go after, the roomiest first.
+fn fastest_first(measured: &[Measured]) -> Vec<&Measured> {
+    let mut drives: Vec<&Measured> = measured.iter().collect();
+    drives.sort_by(|a, b| {
+        let score = |drive: &Measured| drive.speed.map_or(0, Speed::score);
+        score(b)
+            .cmp(&score(a))
+            .then(b.real_gb().cmp(&a.real_gb()))
+            .then(a.path.cmp(&b.path))
+    });
+    drives
+}
+
+/// Profile text for `host`: every measured drive, the fastest first, each with the floor that
+/// keeps its real drive from filling, and every role picking its first drive with room.
 /// The text is parsed before it is returned, so it is always a valid profile.
-pub fn propose(host: &str, measured: &[Measured]) -> Result<String, String> {
-    let mut drives = measured.to_vec();
-    drives.sort_by(|a, b| b.real_gb().cmp(&a.real_gb()).then(a.path.cmp(&b.path)));
+pub fn propose(host: &str, home: &Path, measured: &[Measured]) -> Result<String, String> {
+    let drives = fastest_first(measured);
     let mut text = format!(
-        "# Proposed from the measured drives; the most free space first.\nhost = \"{host}\"\n"
+        "# Proposed from the measured drives; the fastest first. A role uses its first drive that\n# has room above min_free_gb, the next one when that is full, and the first again after cleanup.\nhost = \"{host}\"\n"
     );
+    let with = |system: bool| drives.iter().any(|drive| drive.is_system(home) == system);
+    if !drives.is_empty() {
+        text.push_str("\n[selection]\n");
+        for (role, any) in [
+            ("build", with(false)),
+            ("worktree", with(false)),
+            ("tmp", true),
+            ("cache", true),
+        ] {
+            if any {
+                text.push_str(&format!("{role} = \"ordered\"\n"));
+            }
+        }
+    }
     for (index, drive) in drives.iter().enumerate() {
-        let path = drive.path.to_string_lossy();
-        text.push_str(&format!(
-            "\n# {}\n[[drives]]\npath = \"{path}\"\nroles = [\"build\", \"worktree\"]\norder = {}\n",
-            drive.note(),
-            index + 1
-        ));
+        text.push_str(&drive.block(home, index + 1));
     }
     HostProfile::parse(&text)?;
     Ok(text)
@@ -84,8 +176,23 @@ pub fn propose(host: &str, measured: &[Measured]) -> Result<String, String> {
 
 /// Create `path` with the profile proposed from this computer's drives. A file that exists is
 /// never replaced: the result says whether a file was written.
-pub fn write_new(path: &Path, host: &str) -> io::Result<bool> {
-    let text = propose(host, &measure_local()).map_err(io::Error::other)?;
+pub fn write_new(path: &Path, host: &str, home: &Path, speed: bool) -> io::Result<bool> {
+    let mut drives = measure_local(
+        home,
+        Evidence {
+            profile: None,
+            probe: speed,
+        },
+    );
+    if speed {
+        measure_speeds(&mut drives, &|_| false);
+    }
+    let text = propose(host, home, &drives).map_err(io::Error::other)?;
+    write_proposed(path, &text)
+}
+
+/// Create `path` with `text`, unless a file is there: the result says whether it was written.
+pub fn write_proposed(path: &Path, text: &str) -> io::Result<bool> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -100,17 +207,71 @@ pub fn write_new(path: &Path, host: &str) -> io::Result<bool> {
     }
 }
 
+/// The path a listed drive stands for on this computer.
+pub fn listed_path(path: &str, home: &Path) -> PathBuf {
+    let path = home_form(path);
+    path.strip_prefix("$HOME/")
+        .map_or_else(|| PathBuf::from(&path), |tail| home.join(tail))
+}
+
+/// Lines on how a profile that exists differs from what the measuring would propose: drives it
+/// does not list (with the block to add) and a speed order unlike its own. The profile is never
+/// touched; these are proposals for its owner.
+pub fn differences(profile: &HostProfile, home: &Path, measured: &[Measured]) -> Vec<String> {
+    let listed: Vec<PathBuf> = profile
+        .drives
+        .iter()
+        .map(|drive| listed_path(&drive.path, home))
+        .collect();
+    let mut lines = Vec::new();
+    let next = profile.drives.iter().map(|d| d.order).max().unwrap_or(0) as usize;
+    for (index, drive) in fastest_first(measured)
+        .into_iter()
+        .filter(|drive| !listed.contains(&drive.path))
+        .enumerate()
+    {
+        lines.push(format!(
+            "unlisted drive {}; to use it add:{}",
+            drive.path.display(),
+            drive.block(home, next + index + 1)
+        ));
+    }
+    let by_speed: Vec<PathBuf> = fastest_first(measured)
+        .into_iter()
+        .filter(|drive| listed.contains(&drive.path) && drive.speed.is_some())
+        .map(|drive| drive.path.clone())
+        .collect();
+    let mut by_order: Vec<_> = profile.drives.iter().collect();
+    by_order.sort_by_key(|drive| drive.order);
+    let in_file: Vec<PathBuf> = by_order
+        .iter()
+        .map(|drive| listed_path(&drive.path, home))
+        .filter(|path| by_speed.contains(path))
+        .collect();
+    if by_speed != in_file {
+        let names = |paths: &[PathBuf]| {
+            paths
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        lines.push(format!(
+            "speed order is {} but the file orders {}; change one with `host-profile set`",
+            names(&by_speed),
+            names(&in_file)
+        ));
+    }
+    lines
+}
+
 /// Measured work mounts the profile does not list whose free space is more than twice the free
 /// space of the roomiest listed drive. A profile that lists none counts that space as one GiB.
 pub fn unlisted_larger(profile: &HostProfile, home: &Path, measured: &[Measured]) -> Vec<Measured> {
     let listed: Vec<PathBuf> = profile
         .drives
         .iter()
-        .map(|drive| {
-            let path = home_form(&drive.path);
-            path.strip_prefix("$HOME/")
-                .map_or_else(|| PathBuf::from(&path), |tail| home.join(tail))
-        })
+        .map(|drive| listed_path(&drive.path, home))
         .collect();
     let used = measured
         .iter()
@@ -125,165 +286,36 @@ pub fn unlisted_larger(profile: &HostProfile, home: &Path, measured: &[Measured]
         .collect()
 }
 
-/// The backing of `mount`: direct off WSL; on WSL the Windows drive its name gives, when that
-/// drive's free space can be read through `windows_free`, else unknown.
-pub fn backing_of(mount: &Path, wsl: bool, windows_free: impl Fn(char) -> Option<u64>) -> Backing {
+/// The backing of a disk: direct off WSL; on WSL the Windows drive its disk file names
+/// (`declared`) or the free space that shrank when it was written to (`found`), when that
+/// drive's free space can be read through `windows_free`. Two different answers are a
+/// contradiction. A name never counts.
+pub fn backing_of(
+    wsl: bool,
+    declared: Option<char>,
+    found: Option<char>,
+    windows_free: impl Fn(char) -> Option<u64>,
+) -> Backing {
     if !wsl {
         return Backing::Direct;
     }
-    backing_letter(mount)
-        .and_then(|letter| {
-            Some(Backing::Windows {
+    match (declared, found) {
+        (Some(declared), Some(found)) if declared != found => Backing::Contradiction {
+            declared,
+            found,
+            free_gb: windows_free(declared)
+                .unwrap_or(0)
+                .min(windows_free(found).unwrap_or(0)),
+        },
+        (Some(letter), _) | (None, Some(letter)) => {
+            windows_free(letter).map_or(Backing::Unknown, |free_gb| Backing::Windows {
                 letter,
-                free_gb: windows_free(letter)?,
+                free_gb,
             })
-        })
-        .unwrap_or(Backing::Unknown)
-}
-
-/// Every writable work mount of this computer with its free space.
-#[cfg(target_os = "linux")]
-pub fn measure_local() -> Vec<Measured> {
-    use crate::cargo_build_target::{verify, BuildMountProbe};
-    const DISKS: [&[u8]; 6] = [b"ext4", b"xfs", b"btrfs", b"f2fs", b"ext3", b"ext2"];
-    let Ok(table) = std::fs::read("/proc/self/mountinfo") else {
-        return Vec::new();
-    };
-    let points = crate::reap_journal::mount_points();
-    let Ok(rows) = crate::proc_mounts::mount_filesystems(&table) else {
-        return Vec::new();
-    };
-    let wsl = crate::wsl::mount_context().0;
-    let windows_free = |letter: char| {
-        let drive = PathBuf::from(format!("/mnt/{letter}"));
-        let mounted = points.as_ref().is_ok_and(|points| points.contains(&drive));
-        let space = crate::disk_runtime::disk_space(&drive).ok()?;
-        mounted.then_some(space.free >> 30)
-    };
-    let mut found: Vec<Measured> = Vec::new();
-    for row in rows {
-        let (mount, kind) = (row.mount.point, row.kind.unwrap_or_default());
-        if mount == Path::new("/")
-            || !DISKS.contains(&kind)
-            || found.iter().any(|seen| seen.path == mount)
-            || verify(&mount, &points, &BuildMountProbe, true).is_err()
-        {
-            continue;
         }
-        if let Ok(space) = crate::disk_runtime::disk_space(&mount) {
-            found.push(Measured {
-                free_gb: space.free >> 30,
-                backing: backing_of(&mount, wsl, windows_free),
-                path: mount,
-            });
-        }
+        (None, None) => Backing::Unknown,
     }
-    found
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn measure_local() -> Vec<Measured> {
-    Vec::new()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn drive(path: &str, free_gb: u64) -> Measured {
-        Measured {
-            path: path.into(),
-            free_gb,
-            backing: Backing::Direct,
-        }
-    }
-
-    #[test]
-    fn the_proposal_lists_the_roomiest_drive_first_and_is_a_valid_profile() {
-        let text = propose("fixture", &[drive("/mnt/a", 100), drive("/mnt/b", 400)]).unwrap();
-        let profile = HostProfile::parse(&text).unwrap();
-        let order: Vec<_> = profile.drives.iter().map(|d| (&*d.path, d.order)).collect();
-        assert_eq!(order, [("/mnt/b", 1), ("/mnt/a", 2)]);
-        assert!(text.contains("400 GiB free when measured"));
-        assert!(propose("not a host!", &[]).is_err());
-    }
-
-    #[test]
-    fn an_unlisted_drive_warns_only_above_twice_the_used_one() {
-        let profile = HostProfile::parse(
-            "host = \"fixture\"\n[[drives]]\npath = \"/mnt/a\"\nroles = [\"build\"]\norder = 1\n",
-        )
-        .unwrap();
-        let home = Path::new("/srv/fixture");
-        let measured = [
-            drive("/mnt/a", 100),
-            drive("/mnt/b", 200),
-            drive("/mnt/c", 201),
-        ];
-        assert_eq!(
-            unlisted_larger(&profile, home, &measured),
-            [drive("/mnt/c", 201)]
-        );
-        let none = HostProfile::parse("host = \"fixture\"\n").unwrap();
-        assert_eq!(unlisted_larger(&none, home, &measured).len(), 3);
-    }
-
-    #[test]
-    fn a_windows_drive_with_less_room_caps_the_free_space_of_the_disk_on_it() {
-        let table = |letter| match letter {
-            'c' => Some(78),
-            'e' => Some(300),
-            _ => None,
-        };
-        let on_e = backing_of(Path::new("/mnt/wsl/pgwork-e"), true, table);
-        assert_eq!(
-            on_e,
-            Backing::Windows {
-                letter: 'e',
-                free_gb: 300
-            }
-        );
-        for name in ["pgworkg", "pgwork"] {
-            let mount = Path::new("/mnt/wsl").join(name);
-            assert_eq!(backing_of(&mount, true, table), Backing::Unknown);
-        }
-        let off_wsl = backing_of(Path::new("/mnt/wsl/pgwork-e"), false, table);
-        assert_eq!(off_wsl, Backing::Direct);
-
-        let capped = Measured {
-            path: "/mnt/wsl/pgwork-e".into(),
-            free_gb: 150,
-            backing: on_e,
-        };
-        assert_eq!(capped.real_gb(), 150);
-        let tight = Measured {
-            backing: Backing::Windows {
-                letter: 'c',
-                free_gb: 78,
-            },
-            ..capped
-        };
-        assert_eq!(tight.real_gb(), 78);
-        let unknown = Measured {
-            path: "/mnt/wsl/pgworkg".into(),
-            free_gb: 746,
-            backing: Backing::Unknown,
-        };
-        let text = propose("fixture", &[unknown, tight]).unwrap();
-        assert!(text
-            .contains("78 GiB free when measured: 150 GiB in Linux, 78 GiB on Windows drive C:"));
-        assert!(text.contains("not known, so that is not a promise"));
-        assert!(HostProfile::parse(&text).is_ok());
-    }
-
-    #[test]
-    fn write_new_creates_a_missing_profile_and_keeps_an_existing_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hosts/fixture.toml");
-        assert!(write_new(&path, "fixture").unwrap());
-        assert!(HostProfile::load(&path).is_ok());
-        std::fs::write(&path, "host = \"fixture\"\n# mine\n").unwrap();
-        assert!(!write_new(&path, "fixture").unwrap());
-        assert!(std::fs::read_to_string(&path).unwrap().contains("# mine"));
-    }
-}
+mod tests;

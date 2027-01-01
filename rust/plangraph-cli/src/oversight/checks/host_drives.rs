@@ -8,12 +8,17 @@ use crate::{
 };
 use pg_worker_core::{
     host_profile::{
-        propose::{measure_local, unlisted_larger, Backing, Measured},
+        propose::{
+            listed_path, measure_local, unlisted_larger, Backing, Evidence, Measured, KEEP_REAL_GB,
+        },
         HostProfile,
     },
     hosts::HostRegistry,
 };
 use std::path::Path;
+
+/// How far below the computed floor a listed one may be before it is a finding.
+const FLOOR_SLACK_GB: u64 = 20;
 
 pub(super) const ID: &str = "host.drives";
 
@@ -35,6 +40,22 @@ fn findings(
         })
     };
     for drive in measured {
+        if let Backing::Contradiction {
+            declared: said,
+            found: real,
+            ..
+        } = drive.backing
+        {
+            let path = drive.path.display();
+            found.push((
+                format!("backing:{path}"),
+                format!(
+                    "{path} on {host}: its disk file says Windows drive {}: but the free space that shrank says {}:; fix [drives.wsl]",
+                    said.to_ascii_uppercase(),
+                    real.to_ascii_uppercase()
+                ),
+            ));
+        }
         if drive.backing == Backing::Unknown && !named(drive) {
             let path = drive.path.display();
             found.push((
@@ -55,6 +76,28 @@ fn findings(
         ));
         return found;
     };
+    for drive in measured {
+        let Some(listed) = profile
+            .drives
+            .iter()
+            .find(|listed| listed_path(&listed.path, home) == drive.path)
+        else {
+            continue;
+        };
+        let needed = drive.floor_gb();
+        if !matches!(drive.backing, Backing::Direct | Backing::Unknown)
+            && listed.min_free_gb + FLOOR_SLACK_GB < needed
+        {
+            let path = drive.path.display();
+            found.push((
+                format!("floor:{path}"),
+                format!(
+                    "min_free_gb of {path} on {host} is {}, but the drive behind it needs {needed} to keep {KEEP_REAL_GB} GiB free; run `plangraph host-profile set {host} {path} --min-free-gb {needed}`",
+                    listed.min_free_gb
+                ),
+            ));
+        }
+    }
     for drive in unlisted_larger(profile, home, measured) {
         let path = drive.path.display();
         found.push((
@@ -96,7 +139,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         id,
         profile.as_ref(),
         ctx.home,
-        &measure_local(),
+        &measure_local(ctx.home, Evidence::declared(profile.as_ref())),
     )))
 }
 
@@ -105,11 +148,7 @@ mod tests {
     use super::*;
 
     fn drive(path: &str, free_gb: u64) -> Measured {
-        Measured {
-            path: path.into(),
-            free_gb,
-            backing: Backing::Direct,
-        }
+        Measured::new(path, free_gb, Backing::Direct)
     }
 
     #[test]
@@ -147,5 +186,66 @@ mod tests {
         )
         .unwrap();
         assert!(findings("box", Some(&profile), home, &[wsl]).is_empty());
+    }
+
+    #[test]
+    fn a_floor_too_low_for_the_drive_behind_the_disk_and_a_contradiction_are_findings() {
+        let home = Path::new("/srv/fixture");
+        let profile = |floor: u64| {
+            HostProfile::parse(&format!(
+                "host = \"box\"\n[[drives]]\npath = \"/mnt/w\"\nroles = [\"build\"]\norder = 1\nmin_free_gb = {floor}\n"
+            ))
+            .unwrap()
+        };
+        let on_h = Measured::new(
+            "/mnt/w",
+            268,
+            Backing::Windows {
+                letter: 'h',
+                free_gb: 112,
+            },
+        );
+        assert_eq!(on_h.floor_gb(), 196);
+        let low = findings(
+            "box",
+            Some(&profile(100)),
+            home,
+            std::slice::from_ref(&on_h),
+        );
+        assert_eq!(low.len(), 1);
+        assert_eq!(low[0].0, "floor:/mnt/w");
+        assert!(low[0]
+            .1
+            .contains("host-profile set box /mnt/w --min-free-gb 196"));
+        assert!(findings(
+            "box",
+            Some(&profile(180)),
+            home,
+            std::slice::from_ref(&on_h)
+        )
+        .is_empty());
+        assert!(findings(
+            "box",
+            Some(&profile(231)),
+            home,
+            std::slice::from_ref(&on_h)
+        )
+        .is_empty());
+
+        let wrong = Measured::new(
+            "/mnt/w",
+            268,
+            Backing::Contradiction {
+                declared: 'c',
+                found: 'h',
+                free_gb: 112,
+            },
+        );
+        let found = findings("box", Some(&profile(300)), home, &[wrong]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "backing:/mnt/w");
+        assert!(found[0]
+            .1
+            .contains("says Windows drive C: but the free space that shrank says H:"));
     }
 }

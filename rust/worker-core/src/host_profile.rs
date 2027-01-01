@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod drive_drift;
+mod measure;
 pub mod propose;
+pub mod speed;
+pub mod wsl_backing;
 pub use drive_drift::{Drift, WslDisk};
 
 /// What a drive is used for.
@@ -56,6 +59,9 @@ pub struct Drive {
     pub ssd: bool,
     /// Backing file and logon task for a WSL-mounted drive.
     pub wsl: Option<WslDisk>,
+    /// Why this drive is left out: no role uses it, no speed test writes to it, drift ignores
+    /// it. The drive stays listed so it is known and not proposed again.
+    pub exclude: Option<String>,
 }
 
 /// Match the built-in free-space floor when a drive profile omits its own.
@@ -219,6 +225,16 @@ impl HostProfile {
             if drive.roles.is_empty() {
                 return Err(format!("host profile: drive {} has no role", drive.path));
             }
+            if drive
+                .exclude
+                .as_ref()
+                .is_some_and(|why| why.trim().is_empty() || why.chars().any(char::is_control))
+            {
+                return Err(format!(
+                    "host profile: drive {} is excluded without a reason",
+                    drive.path
+                ));
+            }
             if letter.is_none()
                 && drive.path.contains(':')
                 && drive
@@ -308,7 +324,7 @@ impl HostProfile {
         let mut drives: Vec<&Drive> = self
             .drives
             .iter()
-            .filter(|d| d.roles.contains(&role))
+            .filter(|d| d.roles.contains(&role) && d.exclude.is_none())
             .collect();
         drives.sort_by_key(|d| d.order);
         drives

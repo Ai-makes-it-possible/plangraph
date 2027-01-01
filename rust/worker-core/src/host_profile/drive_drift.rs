@@ -74,6 +74,7 @@ impl HostProfile {
         drives.sort_by_key(|d| d.order);
         drives
             .into_iter()
+            .filter(|d| d.exclude.is_none())
             .filter_map(|d| match free_gb(d) {
                 None => Some(d.wsl.as_ref().map_or_else(
                     || Drift::Missing(d.path.clone()),

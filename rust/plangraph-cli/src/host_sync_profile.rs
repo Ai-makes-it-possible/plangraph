@@ -252,7 +252,7 @@ fn apply_for_host_with(
         let drift = profile.drift(&crate::site::host_profile::free_gb(home));
         return Ok(Some(drift.iter().map(ToString::to_string).collect()));
     }
-    if pg_worker_core::host_profile::propose::write_new(&path, host)? {
+    if pg_worker_core::host_profile::propose::write_new(&path, host, home, true)? {
         eprintln!(
             "host profile {} proposed from the measured drives; review it, it applies at the next rollout",
             path.display()
