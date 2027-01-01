@@ -3,6 +3,7 @@ use crate::ci_watch::{github, open_heads};
 use crate::feeder::{SlowKeeper, Transport};
 use crate::oversight::{
     finding::{one_line, Severity, Signal},
+    handoff::{owner, owner_evidence, Owner},
     inbox::{entries, read_json},
 };
 use chrono::DateTime;
@@ -87,16 +88,18 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         .iter()
         .any(|(source, _)| matches!(*source, "keeper" | "lessons"));
     let signals = {
-        let mut grouped = BTreeMap::new();
-        for (reason, links) in incidents {
+        let mut grouped: BTreeMap<_, (u64, BTreeSet<_>)> = BTreeMap::new();
+        for (reason, links, owner) in incidents {
             let signature = signature(&reason);
             if !covered.contains(&signature) && links.iter().all(|key| !keys.contains(key)) {
-                *grouped.entry(signature).or_insert(0_u64) += 1;
+                let (count, owners) = grouped.entry(signature).or_default();
+                *count += 1;
+                owners.extend(owner);
             }
         }
         grouped
             .into_iter()
-            .map(|(signature, count)| {
+            .map(|(signature, (count, owners))| {
                 let mut signal = Signal::new(
                     &signature,
                     Severity::Warn,
@@ -110,7 +113,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                     ),
                 );
                 signal.window_count = Some(count);
-                signal.evidence = json!({"signature": signature, "links_verified": verified_links});
+                let owners = owner_evidence(owners);
+                signal.evidence = json!({"signature": signature, "links_verified": verified_links, "owners": owners});
                 signal
             })
             .collect()
@@ -129,7 +133,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     })
 }
 
-type Incident = (String, Vec<String>);
+type Incident = (String, Vec<String>, Option<Owner>);
 
 enum Source {
     Incidents(Vec<Incident>),
@@ -161,14 +165,16 @@ fn runs(root: &Path, now: i64) -> Result<(Vec<Incident>, usize), String> {
             }
         };
         match terminal_reason(&row, now) {
-            Ok(reason) => incidents.extend(reason.map(|reason| (reason.to_owned(), Vec::new()))),
+            Ok(reason) => {
+                incidents.extend(reason.map(|reason| (reason.to_owned(), Vec::new(), owner(&row))))
+            }
             Err(()) => gaps += 1,
         }
         for refusal in row["push_failures"].as_array().into_iter().flatten() {
             match event_time(&refusal["at"]) {
                 Ok(at) if !recent(now, at) => (),
                 Ok(_) => match refusal["output"].as_str() {
-                    Some(reason) => incidents.push((reason.to_owned(), Vec::new())),
+                    Some(reason) => incidents.push((reason.to_owned(), Vec::new(), owner(&row))),
                     None => gaps += 1,
                 },
                 Err(_) => gaps += 1,
@@ -224,7 +230,7 @@ fn push_refusals(state: &Path, now: i64) -> Result<Vec<Incident>, String> {
             let reason = row["reason"]
                 .as_str()
                 .ok_or("push refusal missing reason")?;
-            incidents.push((reason.into(), Vec::new()));
+            incidents.push((reason.into(), Vec::new(), owner(&row)));
         }
     }
     Ok(incidents)
@@ -236,7 +242,7 @@ fn units(env: BTreeMap<String, String>) -> Result<Vec<Incident>, String> {
     let names = super::units::failed_in_scope(&probe, crate::deploy_manifest::Scope::User)?;
     Ok(names
         .into_iter()
-        .map(|name| (format!("failed systemd unit {name}"), Vec::new()))
+        .map(|name| (format!("failed systemd unit {name}"), Vec::new(), None))
         .collect())
 }
 
@@ -245,6 +251,11 @@ fn ci(state: &Path, now: i64) -> Result<Vec<Incident>, String> {
     let mut gh = open_heads::github()?;
     open_heads::failed_jobs(&mut gh, &state.join("ci-watch"), |at| {
         event_time(at).map(|time| recent(now, time))
+    })
+    .map(|jobs| {
+        jobs.into_iter()
+            .map(|(reason, links)| (reason, links, None))
+            .collect()
     })
 }
 
@@ -378,7 +389,7 @@ mod run_record_tests {
         }
         let (incidents, gaps) = runs(root.path(), 1000).unwrap();
         assert_eq!(gaps, 4);
-        let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _)| reason).collect();
+        let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _, _)| reason).collect();
         assert_eq!(
             reasons,
             ["forge refused push".into(), "test failure".into()].into()

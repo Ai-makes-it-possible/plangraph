@@ -204,9 +204,10 @@ reason=done|idle ram_freed_mb=<MemAvailable delta or unknown> handle=<id>` (`sto
 `stop-failed` carry `why=` or `error=` instead of the last fields). A line that cannot be
 appended makes the run exit 2.
 
-Ready and boot relaunches run `plangraph oversight handoff-check` before
-claiming the handoff or launching a successor. A refusal leaves the session
-and its retry eligibility intact.
+Ready and boot relaunches run `plangraph oversight handoff-check --session ID --role ROLE`
+before claiming the handoff. The check refuses unresolved friction belonging to the
+outgoing session or role and warns about foreign or unattributed friction. A refusal
+leaves the session and its retry eligibility intact.
 
 The context guard's `ready` step also runs `plangraph handoff-form check <handoff>`
 (`rust/plangraph-cli/src/handoff_form.rs`): exit 1 prints one reason per line and refuses
@@ -276,6 +277,13 @@ For a session of this computer the pass:
   sessions under the handoff cap alone, and reports once a session it skips at the hard cap;
 - recycles a session whose ready marker names a handoff, when it has a launch record and its
   role was not stopped on purpose, through the successor step that `ready` runs.
+
+For opted-in [coordinating sessions](spawner-sessions.md#compaction-window-of-a-launched-claude-session),
+PostToolUse handles handover timing after compactions or elapsed session age. It writes the
+same attendance lease the watchdog reads. The watchdog can alert as soon as that lease
+expires if the existing hard-cap warning and the idle transcript meet its alert criteria.
+A resume keeps the session age. The ready marker
+starts the successor, whose new launch record starts a fresh age and compaction count.
 
 A recycle waits when the role is recorded on an unknown computer, or when a session of the role
 that is not older (higher counter, else later start, or named by the launch record) may live

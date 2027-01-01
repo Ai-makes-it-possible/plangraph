@@ -197,15 +197,35 @@ XML and reports Task Scheduler diagnostics when registration fails.
 
 ## Compaction window of a launched Claude session
 
-`pg-spawnd session` sets both compaction variables. A role in the host policy's `worker_roles`
-compacts at the handoff cap of its admitted caps and goes on in the same session: the settings file
-is `<state>/launch-settings/worker-<handoff>-<hard>.json` (`role-<role>.json` with a collector), and
-`FLEET_COMPACT_WINDOW` and the 400000 floor do not apply. After the session id is known the launcher
-writes `claude-hooks/ctx-guard-session/<id>.json` below `XDG_STATE_HOME` (else `~/.local/state`),
-mode 0600, with `"off": true`, so the installed guard wrapper gives no handover order; its ready lock
-stays. A failed write warns and keeps the session. A dry run writes nothing and prints the window.
-Every other role keeps the larger of the configured window and hard cap + 50000. A host whose
-settings call `context_guard.py` directly ignores the override.
+`pg-spawnd session` sets both compaction variables to the admitted handoff cap for roles in
+`worker_roles` in `ops/fleet-launch-policy.json`. Other roles keep the larger of the configured
+window and hard cap plus 50000. A dry run prints the window without writing a profile.
+
+When `FLEET_HOST_POLICY` selects a host policy file, use that file for role membership
+and compaction limits. Opt in by listing the role in `worker_roles` and adding an object under
+`compacting_roles` keyed by role. An empty object selects five compactions and 24 hours.
+Set positive integer `max_compactions` or `max_age_s` to override either limit.
+Set `handoff_update_percent` to an integer from 1 to 99 to change when the hook asks
+the coordinator to update the handoff before compaction. The default is 85 percent
+of the worker's compaction window.
+
+Set `state_file` in the policy or pass `--state-file PATH` to name the handoff the
+coordinator maintains and eventually marks ready. The explicit argument takes
+precedence, followed by the configured path saved on respawn, then the policy.
+Without an override the handoff is `<state>/launch/sessions/<session-name>.handoff.md`.
+Relative paths resolve against the session's working directory. Keep open orders
+under `### Now` in the handoff's `## Do now` section. The launcher accepts the flag
+for opted-in roles. A same-ID resume retains the original start time. A successor
+starts with a fresh start time and compaction count.
+
+The coordinator profile is `<state>/launch-settings/compacting-<role>.json`. It registers
+the [compaction hooks](guard-hooks.md#coordinator-compaction-hooks) and binds their private
+session override to the numbered launch record. Use `ctx_guard_session.py` for the existing
+ready lock. The session override suppresses that wrapper's PostToolUse guidance.
+Hosts that register `context_guard.py` directly ignore this override and still issue the legacy
+handover orders. Register `ctx_guard_session.py` to honor the override.
+Workers without a `compacting_roles` entry still compact in place with the wrapper off.
+A failed override write warns for those workers and fails the launch command for a coordinator.
 
 ## uv in WSL Windows checkouts
 

@@ -1,2 +1,14 @@
+["pg-hook session-compaction"]
+documentation = "docs/guard-hooks.md#coordinator-compaction-hooks"
+
+["pg-spawnd context-usage --compactions"]
+documentation = "docs/guard-hooks.md#coordinator-compaction-hooks"
+
+["pg-spawnd session --state-file"]
+documentation = "docs/spawner-sessions.md#compaction-window-of-a-launched-claude-session"
+
+["plangraph oversight handoff-check --session --role"]
+documentation = "docs/operations/oversight-inbox.md"
+
 ["pg-spawnd session-lifecycle successor"]
 documentation = "docs/SESSION-LIFECYCLE.md#context-watchdog-pass"

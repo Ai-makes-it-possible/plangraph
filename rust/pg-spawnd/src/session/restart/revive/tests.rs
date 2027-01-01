@@ -55,7 +55,7 @@ impl Host for Site {
             .is_ok_and(|text| text.contains("assistant"))
     }
     /// Unused by this pass.
-    fn handoff_check(&self) -> Result<(), String> {
+    fn handoff_check(&self, _sid: &str, _role: &str) -> Result<(), String> {
         Ok(())
     }
     /// Keep the line.

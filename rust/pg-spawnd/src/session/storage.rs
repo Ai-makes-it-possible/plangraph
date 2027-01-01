@@ -313,6 +313,29 @@ pub(super) fn publish(
     spec["settings_path"] = json!(settings.path);
     spec["disallowed_tools"] = json!(settings.disallowed_tools);
     spec["append_system_prompt"] = json!(settings.append_system_prompt);
+    if let Some(limits) = &request.compaction {
+        spec["compaction_limits"] = json!(limits);
+        let resumed = same_session;
+        let configured = limits.state_file(request);
+        spec["state_file_default"] = json!(configured.is_none());
+        spec["state_file"] = json!(configured.unwrap_or_else(|| {
+            resolve(&paths.session_spec(name).with_extension("handoff.md"))
+        }));
+        if !resumed {
+            spec["started_at_ms"] = json!(launched_ms as u64);
+        }
+        spec["started_at"] = if resumed {
+            request
+                .spec
+                .get("started_at")
+                .unwrap_or(&request.spec["ts"])
+                .clone()
+        } else {
+            json!((launched_ms / 1000) as u64)
+        };
+    } else {
+        spec.as_object_mut().unwrap().remove("compaction_limits");
+    }
     spec["ts"] = json!(timestamp());
     spec["name"] = json!(args.role);
     spec["session_name"] = json!(name);
@@ -344,6 +367,7 @@ pub(super) fn publish(
     Ok(spec)
 }
 
+/// Publish the session-local guard override and any OOM registration.
 pub(super) fn setup(
     paths: &Paths,
     spec: &Value,
@@ -376,19 +400,21 @@ pub(super) fn setup(
             )?;
         }
     }
-    let dir = var("CTX_GUARD_SESSION_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state_home.join("claude-hooks/ctx-guard-session"));
+    let dir = super::compaction::guard_dir(paths);
     let mut guard = json!({"handoff": cap.handoff, "hard": cap.hard,
         "attended_window_s": attended_window(spec.get("attended_window_s"))});
     if worker {
-        // A worker compacts and goes on, so the guard gives it no handover order.
+        // Workers compact in place. Opted-in workers get guidance from their launch hooks.
         guard["off"] = json!(true);
+    }
+    let managed = spec.get("compaction_limits").is_some();
+    if managed {
+        guard["compaction_record"] = json!(resolve(&paths.session_spec(name)));
     }
     let path = dir.join(format!("{sid}.json"));
     let written = atomic_write_private(&path, guard.to_string().as_bytes());
     if let Err(error) = &written {
-        if worker {
+        if worker && !managed {
             eprintln!(
                 "fleet-launch: warning: context guard override not written: {}",
                 io_text(error, &path)

@@ -100,7 +100,7 @@ impl Host for Machine {
         crate::session::is_attended_for_stop(&marker, window_s, self.now())
     }
 
-    fn handoff_check(&self) -> Result<(), String> {
+    fn handoff_check(&self, sid: &str, role: &str) -> Result<(), String> {
         let sibling = std::env::current_exe()
             .ok()
             .map(|path| path.with_file_name("plangraph"));
@@ -112,9 +112,16 @@ impl Host for Machine {
                 program.to_string_lossy().into_owned(),
                 "oversight".into(),
                 "handoff-check".into(),
+                "--session".into(),
+                sid.into(),
+                "--role".into(),
+                role.into(),
             ])
             .map_err(|e| format!("oversight handoff-check unavailable: {e}"))?;
         if rc == 0 {
+            if !output.trim().is_empty() {
+                eprintln!("{}", output.trim());
+            }
             return Ok(());
         }
         Err(format!(

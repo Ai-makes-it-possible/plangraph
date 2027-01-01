@@ -155,6 +155,9 @@ A question that is unanswered for an hour is reported with its file and line. Wi
 configured the check stays blind and names that.
 
 The inbox sources are kept in `rustfmt` form, which the format check of the pull request enforces.
+For an individual handoff, pass `--session ID --role ROLE` to `plangraph oversight handoff-check`.
+Friction linked to the outgoing session or to its role alone can refuse the handoff. Other and
+unattributed friction is printed as a warning.
 
 ## Queue runner offer
 

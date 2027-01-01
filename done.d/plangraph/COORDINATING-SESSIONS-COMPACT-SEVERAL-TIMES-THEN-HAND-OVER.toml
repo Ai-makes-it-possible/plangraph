@@ -1,0 +1,16 @@
+item = "plangraph:COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER"
+
+[[point]]
+text = "By test: a coordinating role compacts at the point of the policy file, the guard orders a handover after the fifth compaction and after 24 hours, not before, and the open orders are read again after each compaction."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::coordinator_guard_checks_limits_independently, rust/pg-hook/tests/session_compaction/rearming.rs::coordinator_orders_handover_on_the_fifth_summary_and_resets_for_the_successor, rust/pg-hook/tests/session_compaction.rs::coordinator_guard_repeats_pending_orders_after_compaction, rust/pg-hook/tests/session_compaction.rs::coordinator_recovers_brief_and_now_on_each_compaction, rust/pg-spawnd/tests/fleet_launch/compaction.rs::coordinator_uses_policy_and_installs_hooks"
+
+[[point]]
+text = "Live: over 24 hours the median of weighted tokens per call is at least 15 percent lower than in the 48 hours before (handover-cost.py), and a comparison of the open orders before and after each compaction finds none lost."
+state = "live"
+proof = "after the host release: handover-cost.py over 24 hours against the 48 hours before, median of weighted tokens per call at least 15 percent lower; the open orders in the handoff before and after each compaction match"
+
+[[point]]
+text = "Merged, CI green, review outside every writer family."
+state = "live"
+proof = "merged pull request with green CI and a review by a family that wrote none of its commits"

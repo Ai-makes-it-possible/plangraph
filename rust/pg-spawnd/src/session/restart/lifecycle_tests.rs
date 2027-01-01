@@ -128,7 +128,7 @@ impl Host for Fake {
         }
         self.run(argv).map(|(code, out)| (code, out, String::new()))
     }
-    fn handoff_check(&self) -> Result<(), String> {
+    fn handoff_check(&self, _sid: &str, _role: &str) -> Result<(), String> {
         self.handoff_refusal.map_or(Ok(()), |why| Err(why.into()))
     }
     fn assistant_turn(&self, id: &str) -> bool {

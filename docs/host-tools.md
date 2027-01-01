@@ -637,9 +637,9 @@ prints daily totals and per-host counts from the configured spawner records in t
 attach to the experiment's active Keeper goal. The same goal registration check is used for the standing main CI goal.
 See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md) for the Keeper item rules and
 measurement. CI Watch sends same-attempt Rust timeout advisories to this inbox after a successful CI run. The finding
-includes the run, attempt and test timings. Handoff checks can call `plangraph oversight handoff-check`, which exits 2
-and prints unresolved findings when friction is unacknowledged or coverage is incomplete. The status card of a session
-is checked by the separate release binary [`handoff-check`](fleet-sync.md#handoff-check), which `host-sync` puts on
+includes the run, attempt and test timings. Run `plangraph oversight handoff-check` to audit unresolved friction
+and incomplete coverage. Add `--session ID --role ROLE` to scope the refusal to an individual handoff.
+The separate release binary [`handoff-check`](fleet-sync.md#handoff-check) validates status cards. Host sync puts it on
 `PATH`. The inbox also holds a [live-page alarm](../deploy/README.md#live-page) that could not be delivered, as
 `live-page.alarm-command` or `live-page.keeper-incident`.
 

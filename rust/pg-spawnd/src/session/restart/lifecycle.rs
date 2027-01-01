@@ -41,7 +41,8 @@ pub trait Host {
     fn attended(&self, _session_id: &str, _window_s: u64) -> bool {
         false
     }
-    fn handoff_check(&self) -> Result<(), String>;
+    /// Admit the outgoing session against the current oversight inbox.
+    fn handoff_check(&self, sid: &str, role: &str) -> Result<(), String>;
     fn alert(&self, line: &str);
     fn now(&self) -> f64;
     fn wait(&self, seconds: f64);

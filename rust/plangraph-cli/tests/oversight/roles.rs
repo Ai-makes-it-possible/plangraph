@@ -249,3 +249,60 @@ fn a_forced_host_load_run_leaves_the_message_spool_alone() {
         assert_eq!(message.exists(), !delivered, "{check}");
     }
 }
+
+/// A scoped handoff only refuses findings attributable to its outgoing session or role.
+#[test]
+fn friction_handoff_warns_for_foreign_and_unattributed_findings() {
+    let home = tempfile::tempdir().unwrap();
+    let inbox = home
+        .path()
+        .join(".local/state/plangraph/oversight/inbox/overseer/open");
+    fs::create_dir_all(&inbox).unwrap();
+    let command = || {
+        oversight_command(home.path())
+            .args(["handoff-check", "--session", "current", "--role", "routing"])
+            .output()
+            .unwrap()
+    };
+    for (index, evidence, summary) in [
+        (
+            1,
+            json!({"session_id": "other", "role": "routing"}),
+            "foreign session",
+        ),
+        (2, json!({"role": "build"}), "foreign role"),
+        (3, json!({}), "unknown owner"),
+        (
+            4,
+            json!({"owners": [{"session_id": "current", "role": "routing"}]}),
+            "current session",
+        ),
+        (5, json!({"role": "routing"}), "current role"),
+    ] {
+        let id = format!("F-20261211T060400Z-friction.untracked-{index:012x}");
+        let row = json!({
+            "schema": 1, "id": id, "check": "friction.untracked", "key": summary,
+            "host": "fixture", "to": ["overseer"], "severity": "WARN", "state": "open",
+            "first_seen": "2026-12-11T06:04:00Z", "last_seen": "2026-12-11T06:04:00Z",
+            "count": 1, "reopened": 0, "summary": summary, "evidence": evidence, "suggest": ""
+        });
+        let path = inbox.join(format!("{id}.json"));
+        fs::write(&path, row.to_string()).unwrap();
+        let result = command();
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(if index <= 3 { 0 } else { 2 }),
+            "{stdout}"
+        );
+        if index <= 3 {
+            assert!(
+                stdout.contains(&format!("WARNING {id} {summary}")),
+                "{stdout}"
+            );
+        } else {
+            assert!(stdout.contains(&format!("{id} {summary}")), "{stdout}");
+            fs::remove_file(path).unwrap();
+        }
+    }
+}

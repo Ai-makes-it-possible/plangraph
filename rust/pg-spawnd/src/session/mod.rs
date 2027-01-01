@@ -2,6 +2,7 @@
 
 mod arguments;
 mod cargo_env;
+mod compaction;
 mod external_run;
 mod identity;
 #[cfg(test)]

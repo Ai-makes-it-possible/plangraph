@@ -36,8 +36,8 @@ impl Host for DuringScan {
     fn assistant_turn(&self, id: &str) -> bool {
         self.host.assistant_turn(id)
     }
-    fn handoff_check(&self) -> Result<(), String> {
-        self.host.handoff_check()
+    fn handoff_check(&self, sid: &str, role: &str) -> Result<(), String> {
+        self.host.handoff_check(sid, role)
     }
     fn alert(&self, line: &str) {
         self.host.alert(line);

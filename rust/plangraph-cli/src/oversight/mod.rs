@@ -5,6 +5,7 @@ mod clock;
 mod collect;
 mod config;
 mod finding;
+mod handoff;
 mod inbox;
 mod inbox_ack;
 mod inbox_view;
@@ -53,7 +54,7 @@ pub(crate) use release::live_page_alarm;
 pub(crate) use release::release_set;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID [--host HOST] --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID [--host HOST] --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check [--session ID --role ROLE] | writers";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -163,26 +164,7 @@ fn command(
             println!("BASELINE accepted {} failed units", failed.len());
         }
         "inbox" => inbox_view::command(&store, &config_dir, env, host, args, clock)?,
-        "handoff-check" if args.is_empty() => {
-            let inbox = store.read()?;
-            let mut blocked = false;
-            for row in inbox.list("overseer", clock.now()) {
-                let unacknowledged =
-                    row.is_open() && row.check == checks::friction::ID && row.ack.is_none();
-                let blind = row.is_open()
-                    && (row.probe.as_deref() == Some(checks::friction::ID)
-                        || row.check == "oversight.flood");
-                if unacknowledged || blind {
-                    println!("{} {}", row.id, row.summary);
-                    blocked = true;
-                }
-            }
-            if blocked {
-                return Err(
-                    "handoff blocked by unacknowledged friction or incomplete oversight".into(),
-                );
-            }
-        }
+        "handoff-check" => handoff::check(&store, args, clock.now())?,
         "writers" if args.is_empty() => writers::print(home, env)?,
         "ack" => {
             let (id, args) = args.split_first().ok_or(USAGE)?;

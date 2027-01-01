@@ -73,11 +73,13 @@ pub(super) fn effective_window(cap: Caps, worker: bool) -> String {
 /// Resolve and optionally write the profile, checking any collector seed before launch.
 pub(super) fn prepare(
     paths: &Paths,
-    role: &str,
+    request: &super::Request,
     cap: Caps,
-    worker: bool,
-    write: bool,
 ) -> Result<Settings, String> {
+    let role = &request.args.role;
+    let worker = request.worker;
+    let managed = request.compaction.is_some();
+    let write = !request.args.dry;
     let lean = paths.ops.join("fleet-settings.json");
     let compact = effective_window(cap, worker);
     let fits = worker || required_window(cap.hard) <= configured_window().1;
@@ -97,7 +99,7 @@ pub(super) fn prepare(
             && env[WINDOW] == compact
             && env[IDLE] == compact
     });
-    if fits && pinned && !shadow && !cleaned_shared {
+    if fits && pinned && !shadow && !managed && !cleaned_shared {
         return Ok(Settings {
             path: lean,
             compact,
@@ -107,7 +109,9 @@ pub(super) fn prepare(
     }
     // A role with a collector gets its own file, rewritten at every launch, so
     // its hook neither leaks to roles with the same caps nor is lost on recycle.
-    let name = if shadow {
+    let name = if managed {
+        format!("compacting-{role}.json")
+    } else if shadow {
         format!("role-{role}.json")
     } else if worker {
         format!("worker-{handoff}-{hard}.json")
@@ -142,6 +146,9 @@ pub(super) fn prepare(
         if shadow {
             pg_worker_core::shadow_follow::register_measure_hook(&mut doc)
                 .map_err(|e| e.to_string())?;
+        }
+        if managed {
+            super::compaction::register_hooks(&mut doc, paths)?;
         }
         let parent = path.parent().unwrap();
         fs::create_dir_all(parent).map_err(|e| io_text(&e, parent))?;

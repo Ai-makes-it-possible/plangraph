@@ -4,6 +4,7 @@ mod message_route;
 mod message_time;
 mod secret_read;
 mod secret_watchdog;
+mod session_compaction;
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -61,6 +62,7 @@ fn finish(
         0
     })
 }
+/// Dispatch the registered Rust hooks and the shadow harness.
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // Shadow panics belong in JSONL, not Python stderr.
     let args: Vec<_> = std::env::args_os().collect();
@@ -107,6 +109,21 @@ fn main() {
             std::process::exit(1);
         }
         std::process::exit(message_time::check(&text, &mut std::io::stderr()));
+    }
+    if let [_, command, directory] = args.as_slice() {
+        if command == "session-compaction" {
+            std::process::exit(finish(
+                || {
+                    session_compaction::run(
+                        Path::new(directory),
+                        std::io::stdin().lock(),
+                        std::io::stdout().lock(),
+                    )
+                },
+                None,
+                &mut std::io::stderr().lock(),
+            ));
+        }
     }
     let fault = fault_target(&args);
     std::process::exit(finish(|| run(&args), fault, &mut std::io::stderr()));

@@ -53,8 +53,8 @@ impl Host for Guarded {
     fn assistant_turn(&self, id: &str) -> bool {
         self.fake.assistant_turn(id)
     }
-    fn handoff_check(&self) -> Result<(), String> {
-        self.fake.handoff_check()
+    fn handoff_check(&self, sid: &str, role: &str) -> Result<(), String> {
+        self.fake.handoff_check(sid, role)
     }
     fn alert(&self, line: &str) {
         self.fake.alert(line);
