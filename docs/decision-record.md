@@ -50,10 +50,20 @@ to numeric decision IDs. A withdrawal, duplicate or missing row, incomplete
 document, unreadable source or scope mismatch exits nonzero with a reason on
 stderr. The command writes no decision text to stdout.
 
+The standalone Store uses `plangraph decision oversight-store-grant` to verify the decision ID
+and scope. For a log source it supplies the configured file so the reader checks the protected version.
+For a claimed item with Git evidence, `plangraph decision check-claimed-close` returns the protected
+main commit and the matching row together. Use the exact ID from the log. An unreadable or ambiguous
+row cannot prove closure.
+
 The Rust test `decision_port_invocations` checks all six Python calls against
 the same invocation parser that runs during publication. Run it when changing
-a decision command or its arguments.
+a decision command or its arguments. Include the decision row authority tests
+in `cargo fmt --check` alongside the production code.
 
+Install the new `plangraph` before using the updated checkout. A missing or failing command stops
+delivery before any send. Both `saved-seat-order` and `ready-seat-order` require a binding object
+that matches the seat record. First delivery also checks the head, item key and review run.
 Before sending a verdict, including a first delivery from a saved payload,
 verify the operator order again for the actual Keeper endpoint. When the
 review command supplies only a Keeper URL, its configured router profile

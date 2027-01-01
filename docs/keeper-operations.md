@@ -324,12 +324,11 @@ found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
 The batch fixtures use the explicit test DSN and claim each fresh PostgreSQL
-schema in its migration transaction. The oversight cases mint against an
-operator grant in an isolated protected Git repository. Local mint fixtures
-replace the synthetic config between preparation and rotation to verify both
-phases keep using the issuer's loaded authority. The commit-race tests
-require one full item read when another client commits during the early read and check the exact
-order of the item lookups that reconcile a commit before the lock. HTTP tests
+schema in its migration transaction. The oversight cases mint against an operator grant in an
+isolated protected Git repository. Local mint fixtures replace the synthetic config between
+preparation and rotation to verify both phases keep using the issuer's loaded authority. The
+commit-race tests require one full item read when another client commits during the early read
+and check the exact order of the item lookups that reconcile a commit before the lock. HTTP tests
 check that committed graph reads happen outside the request lock. The 400-change
 fixture requires one full item-table read. `BATCH_FIXTURE_PROFILE` sets the output
 path for an optional profile of the ignored lock-budget benchmark.
@@ -401,20 +400,18 @@ its Traceback.
 
 ## Decisions reads of a write request
 
-The [Rust decision reader rules](decision-record.md#read-decision-text) apply to
-writes that use the native decision reader. With the `log` source, verbs outside
-the shared reader, including `claim` and `reconfirm`, still read raw text through
-Python. That parser can miss live rows or read quoted rows as live.
+The [Rust decision reader rules](decision-record.md#read-decision-text) apply to native writes,
+including `reconfirm`. With the `log` source, verbs outside the shared reader, such as `claim`,
+still use Python, which can miss live rows or treat quoted rows as live.
 
 The native daemon reads the decisions document (`origin/main` of its repository) once per write
 request. It reads before it takes the request lock when the request names a D-id or holds a
 `close_on_decision` or an `add_evidence` of kind `decision` (`apply_ops` and its dry run,
-`add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `answer`,
+`add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `reconfirm`, `answer`,
 `withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
-needs the document. Batch closes and merged closes check the decision rows
-they consume, including evidence discovered during the request. An unrelated
-quoted table can differ between readers while those rows still agree.
-A row that reaches `main` after that read is not seen by the request's checks.
+needs the document. Batch closes and merged closes check the decision rows they consume, including
+evidence discovered during the request. An unrelated quoted table can differ between readers while
+those rows still agree. A row that reaches `main` after that read is not seen by the request's checks.
 So before a request that used the document commits, the Keeper asks the remote for the head of
 `main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with

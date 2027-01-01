@@ -101,29 +101,23 @@ table state, never an event-sourced cache — read it from the table, not from t
 
 ## Oversight principal (RT-OVERSIGHT-KEEPER-SCOPE)
 
-An `oversight` principal is a short-lived, scoped identity for a human/agent that
-may only *refine* the plan, never restructure it. It is provisioned with the local
-`auth.add_oversight_principal(conn, name, projects)` (non-empty `projects`; empty
-means nothing, R5) and its token is minted only by the local admin CLI:
+An `oversight` principal can refine the plan but cannot restructure it. Provision it locally with
+`auth.add_oversight_principal(conn, name, projects)`. Give it at least one project. An empty list
+grants nothing (R5). Only the local admin CLI can mint a token (R2).
 
     pg admin mint-oversight-token NAME --go D-NNN [--reason TEXT] --token-out FILE
 
-Minting requires `PG_OVERSIGHT_LIVE=1` on the host **and** an active, unique
-`D-NNN` in the configured decision source with `operator` in its `By` column
-and the whole `Waives: oversight-live` scope in its decision cell (R2: no
-HTTP/MCP verb, and the default deployment has no live token). There is
-no extension: the token expires after 3600 s; minting again revokes every live
-token of the principal and starts generation N+1. The plaintext is returned once,
-written 0600 to `--token-out`, and never stored, logged or printed.
+Minting requires `PG_OVERSIGHT_LIVE=1` on the host and one active `D-NNN` in the
+[configured decision source](decision-record.md#read-decision-text). Its `By` column must name
+`operator` and its decision cell must contain the whole `Waives: oversight-live` scope.
+The default deployment has no live token. Neither HTTP nor MCP exposes minting.
 
-The standalone Store asks `plangraph decision oversight-store-grant` to check
-the decision ID and scope. With the log source, it passes the configured file
-so the check reads its protected version.
+Tokens expire after 3600 seconds without extension. Minting again revokes every live token for
+the principal and starts generation N+1. The CLI writes the plaintext once to `--token-out`
+with mode 0600. The Store never saves, logs or prints the plaintext.
 
-The verb seam (`Store._run`) lets an oversight principal call reads and exactly
-one write verb, `apply_ops`; every other write verb is `403
-oversight:verb_denied`. Inside `apply_ops` (batch_ref is required) the pure
-policy allows only:
+`Store._run` allows reads and one write verb, `apply_ops`. Other writes return `403 oversight:verb_denied`.
+Each batch requires `batch_ref`. The policy allows only these operations.
 
 * `create` a `lane`/`question` with explicit `review_tier` (`standard`, or
   `none` only for `question`), non-empty `done_criteria`, and the closed
@@ -318,9 +312,7 @@ failure. Proposed, not applied: `docs/proposals/keeper-ci-config.md`. The decisi
 
 ## Legacy and decision closes
 
-For a claimed item with Git evidence, `plangraph decision check-claimed-close`
-returns the protected main commit and the matching row together. Use the exact
-decision ID from the log. An unreadable or ambiguous row cannot prove closure.
+For a claimed item, [verify the exact decision ID](decision-record.md#read-decision-text) against protected main.
 
 X7b covers the two ways work leaves the system without ever going through a review: a
 historical commit as proof, and a router decision that closes a whole batch.  Both are
