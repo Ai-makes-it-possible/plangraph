@@ -99,6 +99,69 @@ fn number(number: &Value) -> Option<f64> {
     number.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskForecast {
+    Unmeasured,
+    Reached,
+    ShortHistory,
+    NotFilling,
+    BeyondYear,
+    Date(i64),
+}
+
+/// Estimate when the measured headroom runs out using the median daily growth in the last week.
+pub fn disk_forecast(
+    now: i64,
+    headroom: Option<f64>,
+    samples: impl IntoIterator<Item = (i64, f64)>,
+) -> DiskForecast {
+    let Some(headroom) = headroom.filter(|n| n.is_finite()) else {
+        return DiskForecast::Unmeasured;
+    };
+    if headroom <= 0.0 {
+        return DiskForecast::Reached;
+    }
+    let mut first = now;
+    let mut last = i64::MIN;
+    let mut days = BTreeMap::<i64, (f64, u32)>::new();
+    for (at, used) in samples {
+        if !(now.saturating_sub(7 * DAY)..=now).contains(&at) || !used.is_finite() || used < 0.0 {
+            continue;
+        }
+        first = first.min(at);
+        last = last.max(at);
+        let (sum, count) = days.entry(at.div_euclid(DAY)).or_default();
+        *sum += used;
+        *count += 1;
+    }
+    if last.saturating_sub(first) < 3 * DAY || days.len() < 2 {
+        return DiskForecast::ShortHistory;
+    }
+    let means: Vec<_> = days
+        .into_iter()
+        .map(|(day, (sum, count))| (day, sum / f64::from(count)))
+        .collect();
+    let mut rates: Vec<_> = means
+        .windows(2)
+        .map(|pair| (pair[1].1 - pair[0].1) / (pair[1].0 - pair[0].0) as f64)
+        .collect();
+    rates.sort_by(f64::total_cmp);
+    let middle = rates.len() / 2;
+    let growth = if rates.len().is_multiple_of(2) {
+        f64::midpoint(rates[middle - 1], rates[middle])
+    } else {
+        rates[middle]
+    };
+    if !growth.is_finite() || growth <= 0.0 {
+        return DiskForecast::NotFilling;
+    }
+    let days_left = headroom / growth;
+    if days_left > 365.0 {
+        return DiskForecast::BeyondYear;
+    }
+    DiskForecast::Date(now.saturating_add((days_left * DAY as f64).ceil() as i64))
+}
+
 /// Read one atomically replaced version without allocating past the store budget.
 pub fn read(path: &Path) -> io::Result<Vec<Frame>> {
     let mut options = File::options();

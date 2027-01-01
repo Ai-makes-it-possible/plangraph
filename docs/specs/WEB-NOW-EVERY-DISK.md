@@ -46,3 +46,15 @@ Alarms on a full disk; changing what admission watches.
 A computer with five disks shows five rows and the number; temporary mounts are left out; an unreadable disk says so.
 
 Written by the implementer before the code; no separate design review ran.
+
+## Drive limits for Telemetry
+
+The disk section sends the measured rows before reading the trusted host profile so the rows survive a profile timeout. It expands `~/` and `$HOME/` with the collector's home. An existing home folder contributes its reserve to the mount that holds it, including `/`. The deepest mount takes precedence and each disk uses the largest `min_free_gb` from the profiles that match it. A leftover mount directory outside the home stays unmounted when its profile path has no matching data mount. Unmounted profiled drives and failed measurements keep their rows with null numeric readings. Without a profile, the collector lists the measured disks with null reserves. Older collectors also leave the reserve unknown.
+
+For a WSL guest filesystem, the collector first uses an explicit profile VHDX. For `/` it next looks up the distribution's root VHDX in the Windows Lxss registry, and then uses the same `pgwork` mount-name rule as for other guest filesystems. The registry lookup uses `WSL_DISTRO_NAME` when set and accepts a sole distribution record when the name is absent. The collector hands over the initial disk readings before the lookup, tries at most three of the newest listening interop sockets with up to two seconds per call within the disk deadline, and keeps a successful drive letter in its state until the next boot.
+
+The distinct `usable_free_gb` field is the smaller of guest and Windows available space. A missing Windows measurement leaves usable space unknown, even when its letter is known. The guest reports unknown backing explicitly when the mapping is unavailable. Windows drive letters are limited to the form `E:`, and names use the existing mount and publication masks.
+
+The `profiled` field identifies disks and missing drive rows associated with a host profile. The Telemetry card uses it to retain unmounted profile drives while hiding missing folders without a profile entry.
+
+The collector test `section_reads_the_trusted_host_profile` supplies a registry checkout and profile file to the disk section. It checks home-relative reserves on the root mount, VHDX precedence and the masked unmounted row. It also measures the same fixture before the profile file exists.

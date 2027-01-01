@@ -1,6 +1,41 @@
 //! WSL defaults that affect attempt confinement.
 
-use std::path::Path;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[cfg(target_os = "linux")]
+mod root_disk;
+#[cfg(target_os = "linux")]
+pub use root_disk::root_drive;
+#[cfg(not(target_os = "linux"))]
+pub fn root_drive(_: &Path, _: std::time::Instant) -> Option<char> {
+    None
+}
+
+/// Order listening WSL stream sockets from newest to oldest, ignoring abandoned files.
+pub fn interop_sockets(dir: &Path, sockets: &str) -> Vec<PathBuf> {
+    let mut listeners: Vec<_> = sockets
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.nth(3)? != "00010000" || fields.next()? != "0001" {
+                return None;
+            }
+            let path = Path::new(fields.nth(2)?);
+            if path.parent() != Some(dir) || !path.file_name()?.to_str()?.ends_with("_interop") {
+                return None;
+            }
+            Some((fs::metadata(path).ok()?.modified().ok()?, path))
+        })
+        .collect();
+    listeners.sort_unstable_by(|a, b| b.cmp(a));
+    listeners
+        .into_iter()
+        .map(|(_, path)| path.to_owned())
+        .collect()
+}
 pub const CACHE_GUARD_FLOOR_MB: u64 = 20_480;
 
 fn strip_comment(line: &str) -> &str {

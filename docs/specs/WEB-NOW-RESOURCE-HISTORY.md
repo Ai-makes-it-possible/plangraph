@@ -42,3 +42,5 @@ New host probes or synthetic readings. Legacy numbers carried for the current ca
 
 ## Acceptance
 At four computers and four disks each the projected file is under 300 KB. CPU, memory and disk tracks visibly break at missing slots and statistics use observed values. UI-FLOW-SCALE holds.
+
+Telemetry also uses the trailing seven days of the existing used-space series for its drive limit dates. The date calculation leaves both the stored frames and the public five-minute file unchanged. See [Drive capacity and limit dates](WEB-TELEMETRY-PAGE.md#drive-capacity-and-limit-dates).

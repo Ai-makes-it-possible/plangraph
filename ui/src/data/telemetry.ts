@@ -1,5 +1,5 @@
 import { GIB } from "@/lib/format"
-import { need, num, raw, str, table } from "./check"
+import { list, need, num, raw, str, table } from "./check"
 
 export const DAY = 86_400
 export const HOUR = 3600
@@ -37,6 +37,35 @@ export interface Chart {
   series: Series[]
 }
 
+export interface DriveForecast {
+  index: number
+  status: string
+  full: boolean
+  at: number | null
+}
+
+/** Read estimates keyed to the same inventory generation and disk ordinals. */
+function readDriveForecasts(value: unknown) {
+  const forecast = raw(value)
+  const inventoryAt = str(forecast.inventory_at)
+  if (!inventoryAt) return null
+  const hosts = list(forecast.hosts).flatMap((host) => {
+    const entry = raw(host)
+    const name = str(entry.host)
+    if (!name) return []
+    const disks = list(entry.disks).flatMap((value): DriveForecast[] => {
+      const disk = raw(value)
+      const index = num(disk.index)
+      const status = str(disk.status)
+      const at = num(disk.at)
+      if (index === null || !Number.isSafeInteger(index) || index < 0 || !status) return []
+      return [{ index, status, full: disk.full === true, at: at !== null && Math.abs(at) <= 8.64e12 ? at : null }]
+    })
+    return [{ host: name, disks }]
+  })
+  return { inventoryAt, hosts }
+}
+
 /** Read only bounded telemetry points and series dimensions. */
 export function readTelemetry(value: unknown) {
   const file = need(value, "charts")
@@ -65,7 +94,7 @@ export function readTelemetry(value: unknown) {
     const step = num(row.step) === HOUR ? HOUR : DAY
     return [{ id, title, unit, source, series, step, reason: str(row.reason), average: row.average === true, through: num(row.through), missing: str(row.missing) ?? "Coverage unknown." }]
   })
-  return { today, generatedAt: num(file.generated_at), charts }
+  return { today, generatedAt: num(file.generated_at), charts, driveForecasts: readDriveForecasts(file.drive_forecasts) }
 }
 
 /** Offer filters only for dimensions supplied by the published data. */

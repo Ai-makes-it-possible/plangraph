@@ -859,8 +859,8 @@ drive is writable and prints a path in the native spelling that Git accepts.
 
 `host-sync run` applies the registered local profile during rollout. A computer without a profile gets a proposed one (`plangraph host-profile propose HOST --write`, see docs/host-classes.md).
 `plangraph host-sync --install-host-profile PROFILE` applies a specific file.
-The generated environment carries the ordered build and worktree mount lists,
-the drive policies, and the configured writer cap. An eligible build drive
+Drive paths starting with `~/` or `$HOME/` use the host's home in both the unit environment and the disk collector.
+The generated environment carries ordered build and worktree mounts, drive policies and the writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
 An assignment in an environment file that a shipped unit reads, including

@@ -15,6 +15,9 @@ export interface Track {
   computer: string | null
   exportLabel?: string
   capacity?: number
+  freeGb?: number | null
+  limitGb?: number | null
+  insideLinux?: boolean
   colour: MetricColour
   rows: TrendRow[]
 }
@@ -118,7 +121,7 @@ function chartColours(series: Series[], slots: ReadonlyMap<string, number>) {
   }))
 }
 
-type DiskDetails = { name?: string; capacity?: number }
+type DiskDetails = { name?: string; capacity?: number; freeGb?: number | null; limitGb?: number | null; insideLinux?: boolean }
 
 /** Retain published disk slots and assign legacy labels to unused slots within their plot. */
 function diskColours(chart: Chart, details: ReadonlyMap<Series, DiskDetails>) {
@@ -170,7 +173,8 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
       if (!cards.has(section)) cards.set(section, tracks)
       const exportLabel = chart.id === "disk" && series.computer ? `${series.computer} · ${label}`
         : grouping === "computer" ? seriesName(series, chart, "kind") : label
-      tracks.push({ id, series, label, exportLabel, computer: series.computer, colour: colours.get(id)!, rows, capacity: disk.capacity })
+      tracks.push({ id, series, label, exportLabel, computer: series.computer, colour: colours.get(id)!, rows,
+        capacity: disk.capacity, freeGb: disk.freeGb, limitGb: disk.limitGb, insideLinux: disk.insideLinux })
     })
     if (!cards.size) {
       const explanation = unsupported.length

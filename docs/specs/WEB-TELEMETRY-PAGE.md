@@ -54,3 +54,15 @@ Polling GitHub or a database from the browser, per-day estimates from weekly val
 
 ## Acceptance
 The route fetches a bounded file only on entry. Failed sources yield a reason, and all charts expose their observed dates and missing coverage.
+
+## Drive capacity and limit dates
+
+The Drives card comes before the charts and lists each computer even when the chart filters are active. Unread computers keep their heading and collection reason. Unmounted profile drives keep a row and missing, unprofiled folders are omitted. At 1,150 pixels and wider, each computer gets a full-width group whose drive rows share one set of columns. On narrower screens, the name and day sit above the bar and four labeled readings.
+
+Free shows the smaller of Windows and Linux free space for a backed WSL disk. Keep free subtracts the same difference from the Linux reserve, with a minimum of zero. The bar mark and the row's reached state use that reserve. A zero reserve has no mark. The smaller line under the bar gives the original Linux free space and reserve. When Windows space is unknown, the card labels the Linux readings as such. Keep free reads “not set” when unset.
+
+Disk used plots the filesystem's historical used space. Its details use the matching filesystem's current free reading and profile reserve, labeled “Inside Linux” for a WSL disk. Converting the Drives reserve leaves the forecast date on the original history and thresholds.
+
+The controller uses the last seven days of stored used-space observations to estimate the UTC day a drive will reach its reserve or fill up. A series needs at least three days between its first and last readings. The median difference per day between successive daily means limits the effects of short spikes and accounts for gaps between days. The estimate starts at the current measured free space above the reserve, or above zero when no reserve is configured. For backed disks, including WSL root, the earlier constraint governs, including when the Windows drive has no reserve. Unknown backing space gets no estimate. Short history, no growth and an estimate beyond 365 days have separate messages. A reserve date reads “Reaches it on about DATE”. “Keep-free mark reached” and an estimate within 30 days have visible warning text.
+
+The bounded telemetry publication carries the disk ordinal, forecast status, whether the target is full capacity, and the estimated date when available. The page joins it to the matching inventory generation. The existing inventory mask and unique name checks govern the history join.

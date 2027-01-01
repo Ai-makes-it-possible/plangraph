@@ -5,6 +5,7 @@ import { DAY, type Chart, type TelemetryRange } from "@/data/telemetry"
 import { compactStorage, GIB, secondsSince } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { plotKey, telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
+import { driveAmount } from "@/model/telemetryResources"
 import { TelemetryExport } from "./TelemetryExport"
 
 type Formats = ReturnType<typeof useFormats>
@@ -124,9 +125,15 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
           <summary aria-label={`About ${chart.title}`} className="flex size-10 cursor-pointer list-none items-center justify-center rounded-md hover:bg-muted">
             <Info className="size-4" aria-hidden />
           </summary>
-          <div className="absolute right-0 z-10 grid w-56 gap-1 rounded-xl border bg-card p-3 text-xs wrap-anywhere">
+          <div className="absolute right-0 z-10 grid max-h-64 w-56 gap-1 overflow-auto rounded-xl border bg-card p-3 text-xs wrap-anywhere">
             <p>{chart.source} · {age === null ? "Source age unknown" : `Last observation ${formats.duration(age)} ago`}</p>
             <p>{chart.missing}</p>
+            {chart.id === "disk" && <ul className="mt-1 divide-y">
+              {tracks.map((track) => <li key={track.id} className="py-1">
+                <span className="block font-medium">{[track.computer, track.label].filter(Boolean).join(" · ")}</span>
+                {track.insideLinux && "Inside Linux · "}Free {driveAmount(track.freeGb, formats.storageNumber)} · Keep free {driveAmount(track.limitGb, formats.storageNumber, "not set")}
+              </li>)}
+            </ul>}
           </div>
         </details>
         <TelemetryExport {...{ chart, tracks: visible, pageRange: range, today }} />

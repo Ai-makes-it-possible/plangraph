@@ -104,3 +104,57 @@ fn resource_history_counts_writers_only_where_the_agents_were_read() {
             .unwrap();
     assert_eq!(old.hosts["a"].writers, None);
 }
+
+/// The median ignores a spike and observations outside the trailing seven days.
+#[test]
+fn disk_forecast_uses_a_robust_daily_growth_rate() {
+    use super::{disk_forecast, DiskForecast, DAY};
+    let now = 20 * DAY;
+    let points = [
+        (-8, 900.),
+        (-6, 10.),
+        (-5, 12.),
+        (-4, 14.),
+        (-3, 45.),
+        (-2, 18.),
+        (-1, 20.),
+        (0, 22.),
+        (1, 900.),
+    ];
+    assert_eq!(
+        disk_forecast(
+            now,
+            Some(11.),
+            points.map(|(day, used)| (now + day * DAY, used))
+        ),
+        DiskForecast::Date(now + 5 * DAY + DAY / 2)
+    );
+}
+
+/// Short coverage, shrinking disks and distant limits give different outcomes.
+#[test]
+fn disk_forecast_distinguishes_limit_and_no_date_outcomes() {
+    use super::{disk_forecast, DiskForecast, DAY};
+    let now = 20 * DAY;
+    let falling = [(now - 3 * DAY, 4.), (now, 1.)];
+    let rising = [(now - 3 * DAY, 1.), (now, 4.)];
+    assert_eq!(disk_forecast(now, Some(0.), []), DiskForecast::Reached);
+    assert_eq!(disk_forecast(now, Some(-1.), []), DiskForecast::Reached);
+    assert_eq!(disk_forecast(now, None, rising), DiskForecast::Unmeasured);
+    assert_eq!(
+        disk_forecast(now, Some(10.), [(now - 3 * DAY + 1, 1.), (now, 4.)]),
+        DiskForecast::ShortHistory
+    );
+    assert_eq!(
+        disk_forecast(now, Some(10.), falling),
+        DiskForecast::NotFilling
+    );
+    assert_eq!(
+        disk_forecast(now, Some(366.), rising),
+        DiskForecast::BeyondYear
+    );
+    assert_eq!(
+        disk_forecast(now, Some(365.), rising),
+        DiskForecast::Date(now + 365 * DAY)
+    );
+}

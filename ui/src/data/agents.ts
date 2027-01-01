@@ -46,6 +46,12 @@ export interface Disk {
   usedGb: number | null
   freeGb: number | null
   totalGb: number | null
+  /** GiB reserved by the drive profile. */
+  limitGb: number | null
+  backingDrive: string | null
+  backingUnknown: boolean
+  usableFreeGb: number | null
+  profiled: boolean
   /** Admission writes its work there. */
   watched: boolean
   reason: string | null
@@ -91,6 +97,7 @@ function resources(value: unknown): Resources | null {
   return { cores: amount(value.cores), memoryGb: amount(value.memory_gb), diskGb: amount(value.disk_gb), places: amount(value.places) }
 }
 
+/** Read the agent inventory, including disk rows from collectors without drive limits. */
 export function readAgents(value: unknown): AgentsFile {
   const file = need(value, "hosts")
   let unreadable = 0
@@ -120,7 +127,10 @@ export function readAgents(value: unknown): AgentsFile {
         ? entries(h.disks, (d, index) => {
             const name = str(d.name)
             const numbers = { usedGb: measured(d.used_gb), freeGb: measured(d.free_gb), totalGb: measured(d.total_gb) }
-            return name ? { name, index, ...numbers, watched: d.watched === true, reason: str(d.reason) } : null
+            const drive = str(d.backing_drive)
+            return name ? { name, index, ...numbers, watched: d.watched === true, reason: str(d.reason), profiled: d.profiled === true,
+              limitGb: measured(d.limit_gb), usableFreeGb: measured(d.usable_free_gb),
+              backingDrive: drive && /^[A-Z]:$/.test(drive) ? drive : null, backingUnknown: d.backing_unknown === true } : null
           })
         : null,
       agents:

@@ -240,7 +240,7 @@ comes from `PLANGRAPH_HOST_NAME` or the host registry.
 On WSL, Windows free physical memory above its floor caps `MemAvailable`. The
 15-second probe prefers PowerShell in `PATH` and falls back to the stock
 executable under `/mnt/c/Windows/System32`. Either executable uses the newest
-listening socket in `/run/WSL` when `WSL_INTEROP` is absent. A failed probe emits
+listening socket in `/run/WSL` when `WSL_INTEROP` is absent, using the same socket discovery as the WSL root disk collector. A failed probe emits
 `windows_ram_live_probe` and uses WSL memory above its normal floor. Fresh cached Windows RAM
 stays visible in readback. When `.exe` fails with an exec format error, check
 [`wsl-interop`](setup-components.md#wsl-executable-interop) on that computer.
