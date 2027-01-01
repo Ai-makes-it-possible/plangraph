@@ -199,3 +199,53 @@ fn a_reuse_of_an_entry_beyond_the_number_is_refused() {
     }
     assert_eq!(bytes(&old), None);
 }
+
+/// A root that is a link is never listed or emptied: the folders it leads to stay.
+#[test]
+fn a_linked_root_removes_nothing() {
+    let parent = tempfile::tempdir().unwrap();
+    let elsewhere = parent.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+    let old = elsewhere.join(format!("{COMMIT}-0000000000000000"));
+    fs::create_dir(&old).unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::File::open(&old)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(40 * 86_400))
+        .unwrap();
+    symlink(&elsewhere, parent.path().join(FOLDER)).unwrap();
+    kept(parent.path(), OTHER);
+    assert!(old.exists());
+}
+
+/// Only folders named like an entry are removed; a private folder of another name stays.
+#[test]
+fn a_folder_that_is_no_entry_is_not_removed() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join(FOLDER);
+    kept(parent.path(), COMMIT);
+    let other = root.join("notes");
+    fs::create_dir(&other).unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::File::open(&other)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(40 * 86_400))
+        .unwrap();
+    kept(parent.path(), OTHER);
+    assert!(other.exists());
+}
+
+/// A reuse of a warm key removes what is past the age, as a build does.
+#[test]
+fn a_reuse_removes_the_entries_past_the_age() {
+    let parent = tempfile::tempdir().unwrap();
+    let old = kept(parent.path(), COMMIT);
+    let warm = kept(parent.path(), OTHER);
+    fs::File::open(&old.dir)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(21 * 86_400))
+        .unwrap();
+    assert!(bytes(&warm).is_some());
+    assert!(!old.dir.exists());
+}

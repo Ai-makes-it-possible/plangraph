@@ -94,6 +94,9 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
             "fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();"
                 | "fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();"
                 | "fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();"
+                | "fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();"
+                | "fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();"
+                | "fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();"
         ),
         // The oversight inbox creates private directories, not executables.
         "plangraph-cli/src/oversight/inbox.rs" => line.trim() == "builder.mode(0o700);",

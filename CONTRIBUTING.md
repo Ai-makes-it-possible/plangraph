@@ -60,7 +60,7 @@ tree cannot change the result. SQLite-only tests stay in the general suite.
 
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 
-The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, and fast-checks stamp gate.
+The changelog and docs step of pre-push only warns, in Rust, and never refuses a push, not even when its time limit runs out. The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, and fast-checks stamp gate.
 After `plangraph fast-checks --owned-worktree` reports green for the exact head, run the brief's `PUSH:` command once.
 Owned checks verify the reserved checkout's Git identity, detached HEAD and clean tree before and after execution. An existing checkout at a Cargo slot's source path must have been registered by fast checks before it can be refreshed.
 A Cargo preparation timeout emits `stage="cargo_prepare"` and `tests_started=0`

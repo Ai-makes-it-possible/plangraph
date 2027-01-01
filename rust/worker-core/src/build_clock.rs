@@ -34,7 +34,7 @@ pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let target = target_dir(command);
+    let target = build_folders(command);
     let mut child = crate::stall::spawn_retrying_with(|| command.spawn(), std::thread::sleep)?;
     let started = Instant::now();
     let mut seen = Stamp::default();
@@ -52,7 +52,7 @@ pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<
             }
         }
         let now = Instant::now();
-        let stamp = Stamp::of(&child, target.as_deref(), &stdout, &stderr);
+        let stamp = Stamp::of(&child, &target, &stdout, &stderr);
         if stamp != seen {
             seen = stamp;
             moved = now;
@@ -91,7 +91,7 @@ struct Stamp {
 impl Stamp {
     fn of(
         child: &Child,
-        target: Option<&Path>,
+        target: &[PathBuf],
         stdout: &std::fs::File,
         stderr: &std::fs::File,
     ) -> Self {
@@ -104,31 +104,36 @@ impl Stamp {
     }
 }
 
-/// The target folder the command builds into: its own setting, else this process's.
-fn target_dir(command: &Command) -> Option<PathBuf> {
-    let named = match command
-        .get_envs()
-        .find(|(key, _)| *key == "CARGO_TARGET_DIR")
-    {
-        Some((_, value)) => value.map(PathBuf::from),
-        None => std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
-    }?;
-    // A compiler names its output folder by an absolute path: a relative target is made one
-    // from the command's folder.
-    if named.is_absolute() {
-        return Some(named);
-    }
+/// The folders the command builds into: the target and the build folder, each by its own
+/// setting, else this process's.
+fn build_folders(command: &Command) -> Vec<PathBuf> {
+    // A compiler names its output folder by an absolute path: a relative folder is made one
+    // from the command's folder, itself made absolute.
     let base = command
         .get_current_dir()
         .map(Path::to_owned)
-        .or_else(|| std::env::current_dir().ok())?;
-    Some(base.join(named))
+        .or_else(|| std::env::current_dir().ok())
+        .and_then(|dir| std::path::absolute(dir).ok());
+    ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"]
+        .into_iter()
+        .filter_map(|name| {
+            let named = match command.get_envs().find(|(key, _)| *key == name) {
+                Some((_, value)) => value.map(PathBuf::from),
+                None => std::env::var_os(name).map(PathBuf::from),
+            }?;
+            if named.is_absolute() {
+                Some(named)
+            } else {
+                Some(base.as_ref()?.join(named))
+            }
+        })
+        .collect()
 }
 
 /// Processor time, in clock ticks, of every process of the command's group and of every
 /// compiler of this user that writes under `target`, counting the children already waited for.
 #[cfg(target_os = "linux")]
-fn processor_ticks(group: u32, target: Option<&Path>) -> u64 {
+fn processor_ticks(group: u32, target: &[PathBuf]) -> u64 {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return 0;
     };
@@ -148,7 +153,9 @@ fn processor_ticks(group: u32, target: Option<&Path>) -> u64 {
             let fields: Vec<&str> = text.rsplit_once(')')?.1.split_whitespace().collect();
             let number = |index: usize| fields.get(index)?.parse::<u64>().ok();
             let counts = number(2)? == u64::from(group)
-                || target.is_some_and(|target| compiles_into(&entry.path(), target));
+                || target
+                    .iter()
+                    .any(|folder| compiles_into(&entry.path(), folder));
             counts.then(|| (11..=14).filter_map(number).sum::<u64>())
         })
         .sum()
@@ -177,7 +184,7 @@ fn compiles_into(proc_dir: &Path, target: &Path) -> bool {
 
 /// Off Linux no processor time is read: only output counts as progress.
 #[cfg(not(target_os = "linux"))]
-fn processor_ticks(_group: u32, _target: Option<&Path>) -> u64 {
+fn processor_ticks(_group: u32, _target: &[PathBuf]) -> u64 {
     0
 }
 

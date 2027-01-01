@@ -1,4 +1,4 @@
-use super::run;
+use super::{build_folders, run};
 use std::{
     io::ErrorKind,
     path::Path,
@@ -91,6 +91,33 @@ fn a_compiler_outside_the_group_for_another_target_is_not_progress() {
     let _ = outside.kill();
     let _ = outside.wait();
     assert_eq!(error.kind(), ErrorKind::TimedOut);
+}
+
+/// The separate build folder counts like the target, and a relative folder is taken from the
+/// command's own working folder even when that is relative itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_build_folder_and_relative_folders_name_the_compiler_output() {
+    let folder = tempfile::tempdir().unwrap();
+    let build = folder.path().join("build");
+    let mut outside = compiler_outside(&build.join("deps"), 7);
+    let mut command = shell("sleep 4; echo done");
+    command.env("CARGO_BUILD_BUILD_DIR", &build);
+    let result = run(&mut command, SECOND, FAR);
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert!(String::from_utf8_lossy(&result.unwrap().stdout).contains("done"));
+    let mut relative = Command::new("true");
+    relative
+        .current_dir(".")
+        .env("CARGO_TARGET_DIR", "t")
+        .env_remove("CARGO_BUILD_BUILD_DIR");
+    let folders = build_folders(&relative);
+    assert!(folders.iter().all(|path| path.is_absolute()), "{folders:?}");
+    assert!(
+        folders.iter().any(|path| path.ends_with("t")),
+        "{folders:?}"
+    );
 }
 
 /// A process of its own group that computes for `seconds` and carries `--out-dir <dir>`.

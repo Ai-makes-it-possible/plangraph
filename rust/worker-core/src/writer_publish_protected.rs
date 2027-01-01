@@ -633,6 +633,16 @@ pub fn check_prepared(
     Ok(runner.finish())
 }
 
+/// The staged policy program of a preparation, after the checks of `check_prepared` on its record
+/// (digest, base, repository). A caller's own program is never named here.
+pub fn prepared_policy(
+    repository: &Path,
+    base: &str,
+    preparation: &Path,
+) -> Result<PathBuf, String> {
+    verify_preparation(repository, base, preparation).map(|record| record.executable)
+}
+
 /// Check the record against this repository, the pinned base and the staged executable.
 fn verify_preparation(repository: &Path, base: &str, path: &Path) -> Result<Record, String> {
     verify_preparation_within(repository, base, path, STATUS_LIMIT)

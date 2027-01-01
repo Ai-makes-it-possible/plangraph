@@ -1,5 +1,6 @@
 //! Check merged parents against the writer launch and current open PRs.
 mod ancestry;
+mod changelog;
 mod parts;
 mod snapshot;
 
@@ -177,6 +178,7 @@ fn check(
             Path::new(&preparation),
         )?;
     }
+    changelog::warn(&repo, base, head);
     let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or_default();
     let launch = std::env::var_os("PLANGRAPH_WRITER_LAUNCH_BASE");
     let launch = launch

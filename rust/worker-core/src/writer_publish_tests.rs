@@ -289,7 +289,8 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         serde_json::json!({
             "reason": "compiler-artifact",
             "target": {"name": name, "kind": ["bin"]},
-            "executable": executable
+            "executable": executable,
+            "fresh": true
         })
         .to_string()
     };
@@ -298,10 +299,16 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         artifact_row("pg-policy", &artifact),
         artifact_row("plangraph", &ci_artifact)
     );
-    let wrapper = fixture.join("cargo-fixture");
+    // Windows cannot start a shell script: there Git itself is the Cargo, and no version is read.
+    let wrapper = if cfg!(unix) {
+        fixture.join("cargo-fixture")
+    } else {
+        PathBuf::from("git")
+    };
+    #[cfg(unix)]
     crate::executable_test_support::write_executable(
         &wrapper,
-        "#!/bin/sh\nif [ \"$1\" = -vV ]; then test -z \"$FIXTURE_VV_FAILS\" && echo 'cargo 1.0.0 (fixture)'; exit $?; fi\nexec git \"$@\"\n",
+        "#!/bin/sh\nif [ \"$1\" = -vV ]; then echo 'cargo 1.0.0 (fixture)'; test -z \"$FIXTURE_VV_FAILS\"; exit $?; fi\nexec git \"$@\"\n",
     );
     let cargo = || {
         let mut command = Command::new(&wrapper);
@@ -363,7 +370,8 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         .lines()
         .map(PathBuf::from)
         .collect();
-    assert_eq!(built_in.len(), 2);
+    // Each program is built and then confirmed by a second, fresh run of the same command.
+    assert_eq!(built_in.len(), 4);
     for dir in &built_in {
         assert_eq!(dir, &record.checkout.canonicalize().unwrap());
     }
@@ -378,7 +386,7 @@ fn writer_provenance_prepares_origin_relative_to_source() {
                 .unwrap()
                 .lines()
                 .count(),
-            2
+            4
         );
         assert_eq!(
             fs::read(again.ci_cli().unwrap()).unwrap(),

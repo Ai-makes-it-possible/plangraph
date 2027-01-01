@@ -1,5 +1,5 @@
 //! Shared execution of writer checks and staging of the language-policy executable.
-use serde_json::Value;
+use build::build_bin;
 use std::{
     fs,
     path::Path,
@@ -7,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "writer_publish_build.rs"]
+mod build;
 #[path = "writer_publish_items.rs"]
 mod items;
 #[path = "writer_publish_protected.rs"]
@@ -17,7 +19,7 @@ pub use items::TRAILER_SEPARATOR_CONFIG;
 pub(crate) use protected::native_preparation_home;
 pub use protected::{
     check, check_prepared, check_with, default_scrub_words, is_managed_repository,
-    prepare_publication, private_remote, publication_git, python_interpreter,
+    prepare_publication, prepared_policy, private_remote, publication_git, python_interpreter,
     resolve_protected_base, PROTECTED_BASE_CHANGED,
 };
 #[cfg(target_os = "linux")]
@@ -66,66 +68,6 @@ fn build_policy(
     stage: Option<&Path>,
 ) -> Result<tempfile::TempPath, String> {
     build_bin(cargo, cwd, MANIFEST, "pg-policy", stage)
-}
-
-/// Build one binary of a manifest and stage a private copy of the executable Cargo reports.
-fn build_bin(
-    cargo: &mut Command,
-    cwd: &Path,
-    manifest: &str,
-    bin: &str,
-    stage: Option<&Path>,
-) -> Result<tempfile::TempPath, String> {
-    crate::rust_build::configure_policy_probe(cargo);
-    // The clock counts a build that stands still, not the wait for the lease or the compiling.
-    let output = crate::build_clock::run(
-        cargo.current_dir(cwd).args([
-            "build",
-            "--quiet",
-            "--locked",
-            "--manifest-path",
-            manifest,
-            "--bin",
-            bin,
-            "--message-format=json",
-        ]),
-        crate::build_clock::IDLE,
-        crate::build_clock::HARD,
-    )
-    .map_err(|e| format!("build {bin}: {e}"))?;
-    let messages = || {
-        output
-            .stdout
-            .split(|byte| *byte == b'\n')
-            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-    };
-    if !output.status.success() {
-        let diagnostics: String = messages()
-            .filter(|row| row["reason"] == "compiler-message")
-            .filter_map(|row| row["message"]["rendered"].as_str().map(str::to_owned))
-            .collect();
-        return Err(format!(
-            "build {bin} ({}):\n{diagnostics}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let executable = messages()
-        .find(|row| {
-            row["reason"] == "compiler-artifact"
-                && row["target"]["name"] == bin
-                && row["target"]["kind"]
-                    .as_array()
-                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
-                && row["executable"].is_string()
-        })
-        .ok_or_else(|| format!("Cargo did not report the {bin} executable"))?;
-    let source = Path::new(
-        executable["executable"]
-            .as_str()
-            .expect("checked executable"),
-    );
-    stage_executable(source, stage).map_err(|e| format!("stage {bin}: {e}"))
 }
 
 /// Copy the admitted executable into an independently owned temporary file.

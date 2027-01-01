@@ -87,6 +87,8 @@ impl Cache {
         if let Ok(folder) = fs::File::open(&self.dir) {
             let _ = folder.set_modified(SystemTime::now());
         }
+        // A warm key is reused again and again: the limits hold on a reuse as on a build.
+        self.prune();
         Some(staged.into_temp_path())
     }
 
@@ -165,12 +167,21 @@ impl Cache {
     /// (this one counts) and every one not used within `MAX_AGE`.
     #[cfg(unix)]
     fn prune(&self) {
+        // Nothing is listed or removed below a root that is a link, another user's or open.
+        if fs::symlink_metadata(&self.root)
+            .ok()
+            .filter(own_folder)
+            .is_none()
+        {
+            return;
+        }
         let Ok(entries) = fs::read_dir(&self.root) else {
             return;
         };
         let mut others: Vec<(SystemTime, PathBuf)> = entries
             .flatten()
             .filter(|entry| entry.path() != self.dir)
+            .filter(|entry| entry.file_name().to_str().is_some_and(is_entry_name))
             .filter_map(|entry| {
                 let meta = fs::symlink_metadata(entry.path()).ok().filter(own_folder)?;
                 Some((meta.modified().ok()?, entry.path()))
@@ -193,6 +204,16 @@ impl Cache {
 
     #[cfg(not(unix))]
     pub(super) fn keep(&self, _name: &str, _program: &Path) {}
+}
+
+/// The name of an entry this cache made: a commit, a dash and 16 hexadecimal digits of the
+/// toolchain hash. Anything else in the folder is not ours to remove.
+#[cfg(unix)]
+fn is_entry_name(name: &str) -> bool {
+    let hex = |text: &str| text.bytes().all(|b| b.is_ascii_hexdigit());
+    name.split_once('-').is_some_and(|(commit, toolchain)| {
+        matches!(commit.len(), 40 | 64) && hex(commit) && toolchain.len() == 16 && hex(toolchain)
+    })
 }
 
 /// A real folder (no link) of this user that nobody else can enter or change.

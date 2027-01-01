@@ -1,0 +1,21 @@
+item = "plangraph:PRE-PUSH-WARN-ONLY-CHANGELOG-CHECK-REFUSES-ON-A-COLD-BUILD"
+
+[[point]]
+text = "By Rust test on the installed path: with managed policy prepared, the changelog docs step of the pre-push uses the prepared, digest-checked policy binary and starts no Cargo."
+state = "proved"
+proof = "rust/pg-hook/src/pre_push/changelog_tests.rs::the_step_runs_the_prepared_program_on_the_pushed_range"
+
+[[point]]
+text = "A time limit in this warn-only step prints a warning and never refuses the push; a time limit in a refusing step still refuses."
+state = "proved"
+proof = "rust/pg-hook/src/pre_push/changelog_tests.rs::a_time_limit_or_a_failed_run_of_the_step_is_a_line_of_text"
+
+[[point]]
+text = "A policy binary named by the caller's environment is still ignored."
+state = "proved"
+proof = "rust/pg-hook/src/pre_push/changelog_tests.rs::without_a_prepared_policy_the_step_starts_no_program"
+
+[[point]]
+text = "Live: one push of a text-only branch on coding-vm at a load above 10 passes, its log shows no cargo child of the docs step."
+state = "live"
+proof = "the open items after the next push of a text-only branch on coding-vm at load above 10"
