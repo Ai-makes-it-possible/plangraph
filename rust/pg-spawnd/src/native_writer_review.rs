@@ -97,6 +97,7 @@ impl Host {
         )
     }
     /// Bound the post-check change against the accepted commit and its protected paths.
+    #[cfg(test)]
     pub(super) fn check_fix_within_review(
         &self,
         accepted: &str,

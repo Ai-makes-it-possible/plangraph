@@ -40,11 +40,18 @@ pub fn require(evidence: Evidence) -> Result<(), String> {
 /// A `Plan-Item-Part` opens nothing. Every open item the range names must be complete.
 pub fn proof(root: &Path, base: &str, head: &str) -> Result<(), String> {
     let until = Instant::now() + std::time::Duration::from_secs(600);
+    // A base that never adopted the proof rule leaves proof checking off, as in the policy gate.
+    if !done_proofs::adopted(root, base, until)? {
+        return Ok(());
+    }
+    if !done_proofs::claimed(root, base, head, "Plan-Item-Part", until)?.is_empty() {
+        return Err("a Plan-Item-Part in the range opens no pull request".into());
+    }
     let keys = done_proofs::claimed(root, base, head, "Plan-Item", until)?;
     if keys.is_empty() {
         return Err("no commit of the range carries a Plan-Item trailer".into());
     }
-    let (items, _) = done_proofs::snapshot()?;
+    let (items, warning) = done_proofs::snapshot()?;
     let mut judged = 0_usize;
     let mut faults = Vec::new();
     for key in keys {
@@ -58,7 +65,16 @@ pub fn proof(root: &Path, base: &str, head: &str) -> Result<(), String> {
         {
             Some(item) if matches!(item["state"].as_str(), Some("done" | "cancelled")) => continue,
             Some(item) => done_proofs::points(item["done_criteria"].as_str().unwrap_or_default()),
-            None => Vec::new(),
+            None => {
+                // The proof file is no checklist of its own: without the done text, nothing is complete.
+                faults.push(format!(
+                    "{key}: the done text is not in the Keeper snapshot{}",
+                    warning
+                        .as_ref()
+                        .map_or(String::new(), |w| format!(" ({w})"))
+                ));
+                continue;
+            }
         };
         judged += 1;
         faults.extend(done_proofs::read(root, head, &key, until)?.faults(&done));

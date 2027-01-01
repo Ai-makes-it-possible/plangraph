@@ -155,7 +155,7 @@ impl<'a, R: CommandRunner> Forge<'a, R> {
             body.lines()
                 .map(str::trim)
                 .filter(|line| {
-                    ["Plan-Item:", "Review-Run:"]
+                    ["Plan-Item:", "Plan-Item-Part:", "Review-Run:"]
                         .iter()
                         .any(|prefix| line.starts_with(*prefix))
                 })

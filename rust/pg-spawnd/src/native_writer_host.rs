@@ -794,9 +794,10 @@ impl Driver for Host {
         }
         self.review_run(head, previous, None)
     }
-    fn small_check_fix(&self, accepted: &str, fixed: &str) -> bool {
-        self.check_fix_within_review(accepted, fixed)
-            .unwrap_or(false)
+    /// A published head needs a vote on exactly that head, so a fix after the review is reviewed
+    /// again and never counts as accepted through its ancestor.
+    fn small_check_fix(&self, _accepted: &str, _fixed: &str) -> bool {
+        false
     }
 
     fn pre_review_gates(&mut self) -> Result<(), String> {
