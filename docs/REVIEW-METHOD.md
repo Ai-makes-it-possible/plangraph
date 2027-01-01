@@ -369,3 +369,5 @@ Checked result sealing uses the same Markdown field parser as the review
 evaluator. A scoped item receives passing credit only from witnessed PASS
 sources that cover its parts. A dissent for a different item is not a
 passing source.
+
+`plangraph review` refuses a claim of a done point that has no proof file on the base; no seat runs for it.
