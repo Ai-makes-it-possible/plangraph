@@ -384,5 +384,7 @@ impl HostProfile {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod fill_tests;
 #[cfg(test)]
 mod tests;

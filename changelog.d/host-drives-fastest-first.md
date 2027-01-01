@@ -1,0 +1,1 @@
+Order a host's drives by a short measured speed test, find the Windows drive behind a WSL disk from evidence instead of its name, let the owner change order, floor and exclusion of a drive with `host-profile set` (a stale change is refused), and alarm on a contradicting disk file or a floor too low for the real drive.

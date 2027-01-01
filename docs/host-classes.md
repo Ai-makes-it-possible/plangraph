@@ -18,14 +18,33 @@ entry limits what its spawner's [readiness](../deploy/systemd/README.md) require
 ## Host profile from measured drives
 
 `plangraph host-profile propose HOST` prints a profile built from the work mounts of this computer
-(ext4, xfs, btrfs or f2fs mounts that pass the build mount checks), the one with the most free
-space first. `--write` creates `configuration/hosts/HOST.toml` and never replaces an existing
-file; the host-profile step of every rollout does the same when the computer has no profile, and
-the new profile applies at the next rollout. On WSL a drive named for its Windows drive
-(`pgwork-e` is on E:) is shown with the smaller of its Linux free space and the free space of that
-Windows drive, read from the Windows mount `/mnt/e`. A drive whose Windows drive is not known is
-marked in the proposal and by the `host.drives` finding, because its Linux free space may promise
-more than is there; name its disk file in `[drives.wsl]`.
+(ext4, xfs, btrfs or f2fs mounts that pass the build mount checks) and its system disk (the
+`$HOME/.cache` folder, roles `tmp` and `cache`). Each drive gets a short speed test, a sequential
+write and a read of a 128 MiB file bounded to four seconds each, never on a drive the profile
+excludes; the drives are listed fastest first, the ones without a speed after them, the roomiest
+first. Every role is `ordered`, so it uses its first drive that has room above `min_free_gb`, the
+next one when that is full, and the first again after cleanup. `min_free_gb` is the space inside
+the disk minus what its Windows drive has beyond 40 GiB, so that drive keeps 40 GiB free (50 when
+nothing limits it). `--write` creates `configuration/hosts/HOST.toml`; the host-profile step of
+every rollout does the same when the computer has none, and the new profile applies at the next
+rollout. `--no-speed` measures without writing anything.
+
+A profile that exists is never replaced. `propose` then prints `PROPOSE` lines: drives it does not
+list (with the block to add) and a speed order unlike the file's.
+
+On WSL the Windows drive behind a disk comes from evidence, never from a name: the `vhdx` of
+`[drives.wsl]`, the registry entry (`Lxss` `BasePath`) of this distribution for the system disk, or
+the free space of a Windows drive that shrinks when the disk is written to. The smaller free space
+of the disk and that drive counts. Two different answers are a contradiction, and a drive with no
+answer is unknown; the `host.drives` finding names both, and names a listed `min_free_gb` that is
+more than 20 GiB below what its Windows drive needs.
+
+The owner changes a drive in place: `host-profile show HOST` prints the drives and a reading of the
+file, and `host-profile set HOST DRIVE_PATH [--order N] [--min-free-gb N] [--exclude REASON |
+--include] [--expect READING]` moves the drive to position N, sets its floor, or excludes it with a
+reason (no role uses an excluded drive, no speed test writes to it, drift ignores it). Comments and
+other lines stay, the old file is kept beside it as `HOST.toml.before-set-READING`, and a change
+quoting an older reading is refused.
 
 ## Migration
 

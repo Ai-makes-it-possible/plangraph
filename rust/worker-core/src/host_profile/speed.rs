@@ -27,7 +27,7 @@ impl Speed {
 
 fn mib_per_second(bytes: u64, taken: Duration) -> u64 {
     let seconds = taken.as_secs_f64().max(0.000_001);
-    ((bytes >> 20) as f64 / seconds) as u64
+    (((bytes >> 20) as f64 / seconds) as u64).max(1)
 }
 
 /// Incompressible filler, so a drive that compresses is not flattered.

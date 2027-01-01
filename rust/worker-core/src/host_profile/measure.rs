@@ -1,9 +1,12 @@
 //! Measuring this computer's drives for a profile: the writable work mounts and the system disk,
 //! their free space, the Windows drive behind each WSL disk, and their speed.
-use super::propose::{backing_of, Backing, Measured};
+use super::propose::{backing_of, Measured};
 use super::speed::{measure, TEST_BYTES, TEST_LIMIT};
 use super::HostProfile;
 use std::path::{Path, PathBuf};
+
+/// A drive with less room than this is not written to at all.
+const MIN_FREE_TO_TEST_GB: u64 = 2;
 
 /// What the measuring may look at and do beyond reading free space.
 #[derive(Clone, Copy)]
@@ -37,7 +40,7 @@ impl<'a> Evidence<'a> {
 /// never written to). A drive that cannot be written keeps no speed.
 pub fn measure_speeds(drives: &mut [Measured], skip: &dyn Fn(&Path) -> bool) {
     for drive in drives.iter_mut().filter(|drive| !skip(&drive.path)) {
-        if drive.free_gb >= 4 * (TEST_BYTES >> 30).max(1) {
+        if drive.free_gb >= MIN_FREE_TO_TEST_GB {
             drive.speed = measure(&drive.path, TEST_BYTES, TEST_LIMIT).ok();
         }
     }
@@ -129,6 +132,7 @@ pub fn measure_local(_home: &Path, _evidence: Evidence<'_>) -> Vec<Measured> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_profile::propose::Backing;
 
     #[test]
     fn an_excluded_drive_is_never_written_to_and_a_free_one_gets_a_speed() {

@@ -64,10 +64,11 @@ impl Measured {
     /// the disk minus what the drive has beyond that.
     pub fn floor_gb(&self) -> u64 {
         match self.backing {
-            Backing::Windows { free_gb, .. } | Backing::Contradiction { free_gb, .. } => self
-                .free_gb
-                .saturating_sub(free_gb.saturating_sub(KEEP_REAL_GB))
-                .max(DEFAULT_FLOOR_GB),
+            Backing::Windows { free_gb, .. } | Backing::Contradiction { free_gb, .. } => {
+                (self.free_gb + KEEP_REAL_GB)
+                    .saturating_sub(free_gb)
+                    .max(DEFAULT_FLOOR_GB)
+            }
             _ => DEFAULT_FLOOR_GB,
         }
     }
