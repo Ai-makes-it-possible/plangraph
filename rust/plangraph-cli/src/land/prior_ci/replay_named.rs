@@ -127,21 +127,33 @@ pub(super) fn checked(log: &str, guard: bool) -> Result<BTreeSet<Check>, String>
         }
         let mut hints = target.hints.iter();
         let (Some(hint), None) = (hints.next(), hints.next()) else {
-            return Err(refuse("a failed test target has no single rerun hint of its own"));
+            return Err(refuse(
+                "a failed test target has no single rerun hint of its own",
+            ));
         };
-        if target.stem.as_ref().is_some_and(|stem| !hint.ends_with(stem.as_str())) {
+        if target
+            .stem
+            .as_ref()
+            .is_some_and(|stem| !hint.ends_with(stem.as_str()))
+        {
             return Err(refuse(format!(
                 "the rerun hint {} does not match its test target",
                 logs::scrub(hint)
             )));
         }
         if target.names.is_empty() {
-            return Err(refuse(format!("{} failed with no named test", logs::scrub(hint))));
+            return Err(refuse(format!(
+                "{} failed with no named test",
+                logs::scrub(hint)
+            )));
         }
         for name in &target.names {
             let selector = format!("{} {name}", binary_id(hint));
             if train_reds::rust_case(&selector).is_none() {
-                return Err(refuse(format!("failed test {} has no exact selector", logs::scrub(name))));
+                return Err(refuse(format!(
+                    "failed test {} has no exact selector",
+                    logs::scrub(name)
+                )));
             }
             checks.insert(Check::Rust(selector));
         }

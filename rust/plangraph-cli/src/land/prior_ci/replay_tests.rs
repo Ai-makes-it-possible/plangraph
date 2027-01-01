@@ -107,13 +107,17 @@ fn routed_windows_replay_budgets_every_check_and_the_routing() {
     assert_eq!(seen, Some(("host-run".into(), BUDGET * 3)));
 }
 
-const HINT: &str = "error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`\n";
+const HINT: &str =
+    "error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`\n";
 const RUNNING: &str = "     Running tests/executable_fixtures.rs (rust/target/debug/x-1)\n";
 const FAILED: &str = "running 2 tests\ntest writer ... FAILED\ntest other ... ok\n\nfailures:\n    writer\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored\n";
 
 fn refused(log: &str, guard: bool) -> String {
     let error = named_failures::checked(log, guard).unwrap_err();
-    assert!(error.contains("a new green CI run of this branch"), "{error}");
+    assert!(
+        error.contains("a new green CI run of this branch"),
+        "{error}"
+    );
     error
 }
 
@@ -121,7 +125,9 @@ fn refused(log: &str, guard: bool) -> String {
 /// package and binary of their own `Running` section.
 #[test]
 fn cargo_hints_bind_only_inside_one_target() {
-    let want = BTreeSet::from([Check::Rust("pg-worker-core::executable_fixtures writer".into())]);
+    let want = BTreeSet::from([Check::Rust(
+        "pg-worker-core::executable_fixtures writer".into(),
+    )]);
     assert_eq!(named(&format!("{RUNNING}{HINT}{FAILED}")), want);
     assert_eq!(named(&format!("{RUNNING}{FAILED}{HINT}")), want);
 }
@@ -131,16 +137,31 @@ fn cargo_hints_bind_only_inside_one_target() {
 fn a_failure_that_binds_to_no_package_binary_and_name_refuses() {
     // a name without a hint of its own, even when another target of the log is hinted
     let hinted = format!("{RUNNING}{HINT}{FAILED}");
-    refused(&format!("{hinted}     Running tests/other.rs (x)\nrunning 1 test\ntest lost ... FAILED\n"), false);
+    refused(
+        &format!("{hinted}     Running tests/other.rs (x)\nrunning 1 test\ntest lost ... FAILED\n"),
+        false,
+    );
     // a hint that names another binary than the Running line, or a second hint for the target
-    refused(&format!("     Running tests/fleet_share.rs (x)\n{HINT}{FAILED}"), false);
+    refused(
+        &format!("     Running tests/fleet_share.rs (x)\n{HINT}{FAILED}"),
+        false,
+    );
     let second = "error: test failed, to rerun pass `-p pg-worker-core --test fleet_share`\n";
     refused(&format!("{RUNNING}{HINT}{second}{FAILED}"), false);
     // a hint or a FAILED summary without any named test, and a failed doc test
-    refused(&format!("{RUNNING}{HINT}test result: FAILED. 0 passed; 1 failed\n"), false);
-    refused("   Doc-tests demo\nrunning 1 test\ntest src/lib.rs - f (line 3) ... FAILED\n", false);
+    refused(
+        &format!("{RUNNING}{HINT}test result: FAILED. 0 passed; 1 failed\n"),
+        false,
+    );
+    refused(
+        "   Doc-tests demo\nrunning 1 test\ntest src/lib.rs - f (line 3) ... FAILED\n",
+        false,
+    );
     // one bound target does not clear a second failure that has no hint
-    refused(&format!("{hinted}     Running tests/b.rs (x)\ntest result: FAILED. 0 passed; 1 failed\n"), false);
+    refused(
+        &format!("{hinted}     Running tests/b.rs (x)\ntest result: FAILED. 0 passed; 1 failed\n"),
+        false,
+    );
 }
 
 /// Child test output is no failure of this step: an indented record or a nextest case of the
@@ -150,7 +171,9 @@ fn output_of_a_child_test_binds_nothing() {
     let log = "        FAIL [ 0.1s] plangraph-cli::keeper_storage_schema outer_case\n      test child_case ... FAILED\n    test other_child ... FAILED\n";
     assert_eq!(
         named(log),
-        BTreeSet::from([Check::Rust("plangraph-cli::keeper_storage_schema outer_case".into())])
+        BTreeSet::from([Check::Rust(
+            "plangraph-cli::keeper_storage_schema outer_case".into()
+        )])
     );
 }
 
@@ -159,7 +182,8 @@ fn output_of_a_child_test_binds_nothing() {
 #[test]
 fn a_guard_step_clears_named_tests_only() {
     let guard = serde_json::json!({"steps":[{"name":"Run if [ -n \"$DOCS_ONLY_BASE\" ]; then","conclusion":"failure"}]});
-    let other = serde_json::json!({"steps":[{"name":"Affected Rust tests","conclusion":"failure"}]});
+    let other =
+        serde_json::json!({"steps":[{"name":"Affected Rust tests","conclusion":"failure"}]});
     assert!(guard_step(&guard) && !guard_step(&other));
     let log = format!("{RUNNING}{HINT}{FAILED}repository guard: --check-changelog-docs\n");
     assert_eq!(named_failures::checked(&log, true).unwrap().len(), 1);
