@@ -201,12 +201,21 @@ pub(crate) fn stop_saved(
         return Ok(());
     };
     let mut stopped = record.clone();
-    if stopped["replan"] != "queued" {
-        stopped["replan"] = json!(handoff(state, &stopped, &reason)?);
+    // The stop and a pending handoff are saved first: a busy lock or a failed enqueue leaves the
+    // handoff pending for the next resume, and the refusal is never lost.
+    let queued = stopped["replan"] == "queued";
+    if !queued {
+        stopped["replan"] = json!("pending");
     }
     stopped["round_stop"] = json!(reason);
     pg_worker_core::run::lifecycle::publish(state, record_path, &stopped)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if !queued {
+        stopped["replan"] = json!(handoff(state, &stopped, &reason)?);
+        pg_worker_core::run::lifecycle::publish(state, record_path, &stopped)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// The handoff state a queue attempt leaves in the record.

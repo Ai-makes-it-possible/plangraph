@@ -51,18 +51,20 @@ fn ceiling() -> u64 {
 
 /// Why the next writer round (`next`) must not start, given the confirmed HIGH+MED count of
 /// every round so far.
+#[cfg(test)]
 pub(crate) fn stop_reason(counts: &[u64], next: u64, used_exception: bool) -> Option<&'static str> {
     stop_reason_since(counts, next, used_exception, 0)
 }
 
 /// Apply the same ceiling after an acknowledged replan resets the stall window.
+#[cfg(test)]
 pub(crate) fn stop_reason_since(
     counts: &[u64],
     next: u64,
     used_exception: bool,
     since: usize,
 ) -> Option<&'static str> {
-    stop_reason_within(counts, next, used_exception, since, MAX_ROUNDS)
+    stop_reason_within(counts, next, used_exception, since, ceiling())
 }
 
 /// The stop rule under the ceiling of the run's own start record.
