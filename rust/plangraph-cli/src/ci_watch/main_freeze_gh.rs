@@ -4,7 +4,8 @@ use super::github::Github;
 use super::main_freeze::{self, Alert, Diagnosis, Effects, FreezeState, Kind};
 use super::{fix_key, logs, Result, Task};
 use crate::atomic;
-use crate::land::main_state::{Answer, State};
+use crate::land::main_gh::GhSource;
+use crate::land::main_state::{stalled, Answer, State};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -26,21 +27,34 @@ pub struct GhEffects<
 impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bool>> Effects
     for GhEffects<'_, G, F, C>
 {
+    /// Read the attempt number and workflow status from the same response.
     fn attempts(&mut self, run: u64) -> Result<(u32, bool)> {
-        let latest = self.gh.value(&format!("actions/runs/{run}"))?["run_attempt"]
+        let workflow = self.gh.value(&format!("actions/runs/{run}"))?;
+        let latest = workflow["run_attempt"]
             .as_u64()
-            .ok_or("run without attempt")? as u32;
-        let info = self
-            .gh
-            .value(&format!("actions/runs/{run}/attempts/{latest}"))?;
-        Ok((latest, info["status"] == "completed"))
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or("run without valid attempt")?;
+        let status = workflow["status"].as_str().ok_or("run without status")?;
+        Ok((latest, status == "completed"))
     }
+    /// Verify workflow identity around the stall decision and sample jobs again at the boundary.
+    fn still_stalled(&mut self, run: u64, number: u32, bound_t: i64) -> Result<bool> {
+        let attempt = GhSource::attempt(self.gh, run, number)?;
+        if self.attempts(run)? != (number, false) || !stalled(&attempt, system_now(), bound_t) {
+            return Ok(false);
+        }
+        let attempt = GhSource::attempt(self.gh, run, number)?;
+        if self.attempts(run)? != (number, false) || !stalled(&attempt, system_now(), bound_t) {
+            return Ok(false);
+        }
+        // Observe progress during the last identity read, then verify that this pinned
+        // sample still belongs to the live attempt. Cancellation itself is run-scoped.
+        let final_sample = GhSource::attempt(self.gh, run, number)?;
+        Ok(stalled(&final_sample, system_now(), bound_t) && self.attempts(run)? == (number, false))
+    }
+    /// Use the workflow's latest conclusion without consulting a separately pinned attempt.
     fn latest_conclusion(&mut self, run: u64) -> Option<String> {
-        let latest = self.attempts(run).ok()?.0;
-        let info = self
-            .gh
-            .value(&format!("actions/runs/{run}/attempts/{latest}"))
-            .ok()?;
+        let info = self.gh.value(&format!("actions/runs/{run}")).ok()?;
         info["conclusion"].as_str().map(str::to_owned)
     }
     fn diagnose(&mut self, run: u64, attempt: u32) -> Diagnosis {
