@@ -13,8 +13,16 @@ pub(super) unsafe extern "C" fn named(payload: Raw, args: Raw, kwargs: Raw) -> R
         let Some(result) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
-        // The proof stays with the close it justified, in the same write transaction, for the
-        // pass that watches for faults. A failed insert rolls the close back.
+        record(
+            py,
+            &store,
+            &args.tuple_at(1)?,
+            &args.tuple_at(7)?,
+            &classification,
+        )?;
+        // The proof stays with the close it justified, in the same write transaction and after the
+        // deployment row it is stored beside, for the pass that watches for faults. A failed
+        // insert rolls the close back.
         if !proof.is_null() && installed(py, &store)? {
             query(
                 py,
@@ -26,13 +34,6 @@ pub(super) unsafe extern "C" fn named(payload: Raw, args: Raw, kwargs: Raw) -> R
                 ],
             )?;
         }
-        record(
-            py,
-            &store,
-            &args.tuple_at(1)?,
-            &args.tuple_at(7)?,
-            &classification,
-        )?;
         Ok(Some(result))
     })
 }
