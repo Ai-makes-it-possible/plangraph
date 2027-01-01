@@ -467,7 +467,19 @@ pub fn claimed(
     }
     keys.sort();
     keys.dedup();
-    Ok(keys)
+    Ok(without_bare_twins(keys))
+}
+
+/// Drops a bare item ID when the same range also names it as `project:ID`: one item, one claim.
+fn without_bare_twins(keys: Vec<String>) -> Vec<String> {
+    let qualified: Vec<&str> = keys
+        .iter()
+        .filter_map(|key| key.split_once(':').map(|(_, id)| id))
+        .collect();
+    keys.iter()
+        .filter(|key| key.contains(':') || !qualified.contains(&key.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// The verdict of the rule on a range.
@@ -493,7 +505,7 @@ pub fn check(root: &Path, base: &str, head: &str) -> Result<Report, String> {
     for part in claimed(root, base, head, "Plan-Item-Part", until)? {
         if !keys.contains(&part) {
             report.refusals.push(format!(
-                "{part}: the range names only a part of the item; a pull request completes its item"
+                "{part}: the range names only a part of the item; a pull request completes its item. Stay on the item's branch until the item is complete, or name the whole item with Plan-Item and its done.d file"
             ));
         }
     }
@@ -664,6 +676,16 @@ mod tests {
     fn an_unknown_state_is_an_error_that_names_the_point() {
         let error = parse("item=\"demo:A\"\n[[point]]\ntext=\"p\"\nstate=\"done\"\n").unwrap_err();
         assert!(error.contains("\"p\""), "{error}");
+    }
+
+    #[test]
+    fn a_bare_id_beside_its_qualified_form_is_one_claim() {
+        let keys = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            without_bare_twins(keys(&["A", "demo:A", "B"])),
+            keys(&["demo:A", "B"])
+        );
+        assert_eq!(without_bare_twins(keys(&["A", "B"])), keys(&["A", "B"]));
     }
 
     #[test]
