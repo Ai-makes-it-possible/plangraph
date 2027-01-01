@@ -673,7 +673,9 @@ jobs:
           else
             target="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")/target"
           fi
-          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
+          jobs=$(( $(nproc) / ${CI_POOL_RUNNERS:-3} ))
+          echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
@@ -2180,7 +2182,9 @@ jobs:
           else
             target=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")
           fi
-          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
+          jobs=$(( $(nproc) / ${CI_POOL_RUNNERS:-3} ))
+          echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           printf '%s\n' 'RUST_TEST_THREADS=8' 'NEXTEST_TEST_THREADS=8' >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
@@ -2322,7 +2326,9 @@ jobs:
           else
             target=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cargo-target.XXXXXX")
           fi
-          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          # The pool runners share one computer: each job starts its share of the threads, so the runners together stay within the machine.
+          jobs=$(( $(nproc) / ${CI_POOL_RUNNERS:-3} ))
+          echo "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))" >> "$GITHUB_ENV"
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"

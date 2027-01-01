@@ -117,6 +117,10 @@ The refresh joins each pinned successful canary attempt and job to the current r
 
 Enable `CI_SELF_HOSTED=1` after the first refresh. Clear the stale `CI_LINUX_RUNNER_LABELS` setting before enabling the pilot so legacy Linux jobs stay hosted. The comparison-base program resolves placement from the record and the exact same-repository candidate. Unverified queue membership, expired or invalid records, and an unavailable pool select `ubuntu-24.04`. GitHub's attempt jobs endpoint records which runner executed the job, when it was created and when it started and finished. Join those timestamps with the placement reason in the hosted selector log. If a runner vanishes after scheduling, its job fails; revoke its eligibility and retry through the merge queue with a new selection.
 
+### Compile jobs per pool runner
+
+The pool's runners share one computer, so a pool job starts `nproc / CI_POOL_RUNNERS` Cargo jobs (at least one; `CI_POOL_RUNNERS` defaults to 3, the number of queue runners, and a runner's own environment file can set it). The runners together then start no more compile jobs than the computer has threads. Test threads stay at 8.
+
 ### Which jobs use the pool
 
 Only merge-group runs use it, and only the jobs `postgres-fixtures-build`, `helper`, `rust` and `rust-spike` may. The `rust-test` shards may not: their tests read `/proc` of other processes and start user scopes, and a pool runner mounts `/proc` with `hidepid=invisible` and its service has no user systemd bus.

@@ -108,7 +108,8 @@ pub(super) fn assert_rust_runner_setup() {
         );
         let script = prep["run"].as_str().unwrap();
         for snippet in [
-            "CARGO_BUILD_JOBS=$(nproc)",
+            "jobs=$(( $(nproc) / ${CI_POOL_RUNNERS:-3} ))",
+            "CARGO_BUILD_JOBS=$(( jobs > 0 ? jobs : 1 ))",
             "CARGO_TARGET_DIR=$target",
             "$HOME/cargo-target/$GITHUB_REPOSITORY/",
             "RUST_TEST_THREADS=8",
