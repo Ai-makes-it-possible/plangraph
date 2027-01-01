@@ -193,10 +193,12 @@ fn a_computer_with_a_limiting_drive_has_only_fields_of_the_schema() {
 fn disk_projection_keeps_floor_and_safe_backing_metadata() {
     let result = super::disks(&serde_json::json!([
         {"name":"old", "free_gb":8},
-        {"name":"guest","limit_gb":3,"backing_drive":"E:","usable_free_gb":4,"backing_unknown":false},
+        {"name":"guest","limit_gb":3,"backing_drive":"E:","usable_free_gb":4,"backing_unknown":false,"profiled":true},
         {"name":"invalid","limit_gb":-1,"backing_drive":"fixture.vhdx","usable_free_gb":"private"}
     ]));
     assert_eq!(result[0].get("limit_gb"), Some(&serde_json::Value::Null));
+    assert_eq!(result[0]["profiled"], false);
+    assert_eq!(result[1]["profiled"], true);
     assert_eq!(result[1]["limit_gb"], 3.0);
     assert_eq!(result[1]["backing_drive"], "E:");
     assert_eq!(result[1]["usable_free_gb"], 4.0);

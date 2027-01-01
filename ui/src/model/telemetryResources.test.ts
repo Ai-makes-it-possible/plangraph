@@ -25,3 +25,25 @@ test("drive presentation distinguishes a missing reading, a reserve, and Windows
   expect(driveForecastText(guest!, data.driveForecasts?.hosts[0]?.disks[1])).toBe("Estimated limit date 1970-01-03 UTC")
   expect(driveForecastText(old!)).toBeNull()
 })
+
+test("full-capacity forecasts give the limiting outcome its own wording", () => {
+  const [drive, guest] = readAgents({ hosts: [{ host: "tower-1", disks: [
+    { name: "E:", free_gb: 39 },
+    { name: "/guest", free_gb: 50, limit_gb: 10, backing_drive: "E:", usable_free_gb: 39 },
+  ] }] }).hosts[0]!.disks!
+  const { driveForecasts } = readTelemetry({ today: 0, charts: [], drive_forecasts: { inventory_at: "fixture", hosts: [
+    { host: "tower-1", disks: [
+      { index: 0, status: "date", at: 172800, full: true },
+      { index: 1, status: "reached", full: true },
+      { index: 2, status: "beyond_year", full: true },
+      { index: 3, status: "not_filling", full: true },
+    ] },
+  ] } })
+  const [date, reached, beyond, flat] = driveForecasts!.hosts[0]!.disks
+  expect(driveForecastText(drive!, date)).toBe("Full on about 1970-01-03")
+  expect(driveForecastText(guest!, date)).toBe("Full on about 1970-01-03")
+  expect(driveForecastText({ ...drive!, freeGb: 0 }, reached)).toBe("Full")
+  expect(driveForecastText(drive!, beyond)).toBe("Full in more than a year")
+  expect(driveForecastText(drive!, flat)).toBe("Not filling")
+  expect(driveForecastText({ ...drive!, backingUnknown: true })).toBe("Space on its Windows drive not known")
+})

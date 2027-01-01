@@ -41,12 +41,13 @@ export function driveForecastText(disk: Disk, forecast?: DriveForecast) {
   if (disk.freeGb === null) return null
   switch (forecast?.status) {
     case "date":
-      if (forecast.at !== null) return `Estimated limit date ${utcDay(forecast.at)} UTC`
+      if (forecast.at !== null) return forecast.full
+        ? `Full on about ${utcDay(forecast.at)}` : `Estimated limit date ${utcDay(forecast.at)} UTC`
       break
-    case "reached": return "limit reached"
+    case "reached": return forecast.full ? "Full" : "limit reached"
     case "short_history": return "Less than three days of history"
-    case "not_filling": return "Drive is not filling"
-    case "beyond_year": return "Estimated limit is more than 365 days away"
+    case "not_filling": return "Not filling"
+    case "beyond_year": return forecast.full ? "Full in more than a year" : "Estimated limit is more than 365 days away"
     case "unknown_backing": return unknownBacking(disk) ?? "Windows limit date not measured"
   }
   return unknownBacking(disk) ?? (disk.limitGb === null ? null : "Limit date not measured")
@@ -55,7 +56,7 @@ export function driveForecastText(disk: Disk, forecast?: DriveForecast) {
 /** Distinguish a missing Windows reading from a disk whose Windows drive is unknown. */
 export function unknownBacking(disk: Disk) {
   if (disk.backingDrive && disk.usableFreeGb === null) return `Windows drive ${disk.backingDrive} free space not measured`
-  return disk.backingUnknown ? "Windows backing space is unknown" : null
+  return disk.backingUnknown ? "Space on its Windows drive not known" : null
 }
 
 /** Use the same localized storage reading in the drive card and chart details. */

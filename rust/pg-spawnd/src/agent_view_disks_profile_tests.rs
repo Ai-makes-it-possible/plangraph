@@ -63,6 +63,7 @@ min_free_gb = 24
     assert_eq!(configured["rows"][5]["backing_drive"], "D:");
     assert_eq!(configured["used"], 7);
     let missing = &configured["rows"][6];
+    assert_eq!(missing["profiled"], true);
     assert_eq!(missing["name"], "media");
     assert_eq!(missing["reason"], "missing");
     for field in [

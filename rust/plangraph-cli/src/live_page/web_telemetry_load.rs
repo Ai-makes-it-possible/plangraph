@@ -146,9 +146,10 @@ pub(super) fn drive_forecasts(inventory: &Value, frames: &[Frame], now: i64) -> 
                 .filter_map(|(index, name)| {
                     let disk = &row["disks"][index];
                     let free = disk["free_gb"].as_f64()?;
-                    let own = estimate(name, disk["limit_gb"].as_f64().map(|floor| free - floor));
-                    let result = if own == DiskForecast::Reached {
-                        own
+                    let floor = disk["limit_gb"].as_f64();
+                    let own = estimate(name, Some(free - floor.unwrap_or(0.0)));
+                    let (result, full) = if own == DiskForecast::Reached {
+                        (own, floor.is_none())
                     } else if let Some(letter) = disk["backing_drive"].as_str() {
                         let mut matching = web_history::disks(row)
                             .filter(|(i, _)| row["disks"][*i]["windows_drive"] == letter);
@@ -159,14 +160,23 @@ pub(super) fn drive_forecasts(inventory: &Value, frames: &[Frame], now: i64) -> 
                             return Some(json!({"index":index,"status":"unknown_backing"}));
                         };
                         let windows = &row["disks"][i];
+                        let windows_floor = windows["limit_gb"].as_f64();
                         let headroom = windows["free_gb"]
                             .as_f64()
-                            .map(|free| free - windows["limit_gb"].as_f64().unwrap_or(0.0));
-                        earlier(own, estimate(backing_name, headroom))
+                            .map(|free| free - windows_floor.unwrap_or(0.0));
+                        let first = earlier(own, estimate(backing_name, headroom));
+                        (
+                            first,
+                            if first == own {
+                                floor.is_none()
+                            } else {
+                                windows_floor.is_none()
+                            },
+                        )
                     } else if disk["backing_unknown"] == true {
                         return Some(json!({"index":index,"status":"unknown_backing"}));
                     } else {
-                        own
+                        (own, floor.is_none())
                     };
                     let status = match result {
                         DiskForecast::Unmeasured => return None,
@@ -175,10 +185,10 @@ pub(super) fn drive_forecasts(inventory: &Value, frames: &[Frame], now: i64) -> 
                         DiskForecast::NotFilling => "not_filling",
                         DiskForecast::BeyondYear => "beyond_year",
                         DiskForecast::Date(at) => {
-                            return Some(json!({"index":index,"status":"date","at":at}))
+                            return Some(json!({"index":index,"status":"date","at":at,"full":full}))
                         }
                     };
-                    Some(json!({"index":index,"status":status}))
+                    Some(json!({"index":index,"status":status,"full":full}))
                 })
                 .collect();
             json!({"host":host,"disks":disks})
@@ -206,6 +216,46 @@ mod drive_tests {
     use super::*;
     use serde_json::json;
 
+    /// Physical capacity is a forecast target even without a configured reserve.
+    #[test]
+    fn drives_forecast_full_capacity_and_keep_the_earlier_windows_target() {
+        let now = 20 * DAY;
+        let mut inventory = json!({"generated_at":"fixture-release","hosts":[{
+            "host":"tower-1","readable":true,"last_contact_at":"fixture",
+            "disks":[
+                {"name":"E:","windows_drive":"E:","free_gb":39},
+                {"name":"/guest","limit_gb":10,"free_gb":50,"backing_drive":"E:","usable_free_gb":39},
+                {"name":"/full","free_gb":0},
+                {"name":"/later","free_gb":400},
+                {"name":"/flat","free_gb":8},
+                {"name":"/new","free_gb":9}
+            ]
+        }]});
+        let frames: Vec<_> = (0..=4)
+            .map(|day| {
+                for (index, used) in [10 + 3 * day, 10 + day, 30, 10 + day, 20]
+                    .into_iter()
+                    .enumerate()
+                {
+                    inventory["hosts"][0]["disks"][index]["used_gb"] = json!(used);
+                }
+                Frame::capture(now + (day - 4) * DAY, &inventory)
+            })
+            .collect();
+        let page = drive_forecasts(&inventory, &frames, now);
+        assert_eq!(
+            page["hosts"][0]["disks"],
+            json!([
+                {"index":0,"status":"date","at":now + 13 * DAY,"full":true},
+                {"index":1,"status":"date","at":now + 13 * DAY,"full":true},
+                {"index":2,"status":"reached","full":true},
+                {"index":3,"status":"beyond_year","full":true},
+                {"index":4,"status":"not_filling","full":true},
+                {"index":5,"status":"short_history","full":true}
+            ])
+        );
+    }
+
     /// The Windows drive can reach its limit first, and an unknown backing has no countdown.
     #[test]
     fn drives_publish_the_earlier_limit_through_the_masked_inventory() {
@@ -232,6 +282,7 @@ mod drive_tests {
         let rows = &found["hosts"][0]["disks"];
         assert_eq!(rows[0]["at"], now + 2 * DAY);
         assert_eq!(rows[0]["status"], "date");
+        assert_eq!(rows[0]["full"], false);
         assert_eq!(rows[1]["at"], now + 2 * DAY);
         assert_eq!(rows[2]["status"], "unknown_backing");
         assert_eq!(rows[3]["index"], 4);

@@ -53,4 +53,6 @@ The disk section sends the measured rows before reading the trusted host profile
 
 For a WSL guest filesystem, an explicit profile VHDX takes precedence over the `pgwork` mount-name rule. The distinct `usable_free_gb` field is the smaller of guest and Windows available space. A missing Windows measurement leaves usable space unknown, even when its letter is known. The guest reports unknown backing explicitly when the mapping is unavailable. Windows drive letters are limited to the form `E:`, and names use the existing mount and publication masks.
 
+The `profiled` field identifies disks and missing drive rows associated with a host profile. The Telemetry card uses it to retain unmounted profile drives while hiding missing folders without a profile entry.
+
 The collector test `section_reads_the_trusted_host_profile` supplies a registry checkout and profile file to the disk section. It checks the reserve, VHDX precedence and the masked unmounted row. It also measures the same fixture before the profile file exists.

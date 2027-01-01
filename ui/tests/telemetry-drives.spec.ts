@@ -42,3 +42,73 @@ test("Drives keeps all computers and reports Windows caps and missing values in 
     await noSidewaysOverflow(page)
   }
 })
+
+test("drive rows align on wide screens and fit four labeled readings on phones", async ({ app, page }) => {
+  const today = 1798156800
+  const stamp = "2026-12-25T00:00:00Z"
+  const disk = { used_gb: 28, free_gb: 57.6, total_gb: 100, limit_gb: 4 }
+  app.files["agents.json"] = { generated_at: stamp, hosts: [
+    { host: "tower-1", readable: true, disks: [
+      { name: "soon", ...disk, backing_drive: "G:", usable_free_gb: 57.6 },
+      { name: ".cache", watched: true, reason: "missing" },
+      { name: "offline", profiled: true, reason: "missing" },
+    ] },
+    { host: "ws-build", readable: true, disks: [{ name: "later", ...disk }] },
+  ] }
+  app.files["telemetry.json"] = { today, generated_at: today, charts: [],
+    drive_forecasts: { inventory_at: stamp, hosts: [
+      { host: "tower-1", disks: [{ index: 0, status: "date", at: today + 30 * 86400 }] },
+      { host: "ws-build", disks: [{ index: 0, status: "date", at: today + 31 * 86400 }] },
+    ] } }
+
+  await page.clock.setFixedTime(new Date(stamp))
+  await app.open("#/telemetry")
+  const drives = page.getByRole("region", { name: "Drives", exact: true })
+  const row = (name: string) => drives.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) })
+  await expect(row("soon")).toBeVisible()
+  await expect(row(".cache")).toHaveCount(0)
+  await expect(row("offline")).toContainText("A file or folder")
+  const warning = row("soon").getByText("Within 30 days", { exact: true })
+  await expect(warning).toBeVisible()
+  expect(await warning.evaluate((label) => label.closest(".text-warn") !== null)).toBe(true)
+  await expect(row("later").getByText("Within 30 days", { exact: true })).toHaveCount(0)
+  expect(await row("soon").getByRole("term").allTextContents()).toEqual(["Used", "Free", "Size", "Limit"])
+
+  const boxes = async (name: string) => {
+    const entry = row(name)
+    const cells = [
+      entry.getByRole("heading", { name, exact: true }),
+      entry.locator("[aria-hidden=true]").first(),
+      ...(await entry.locator("dd").all()),
+      entry.getByText(/Estimated limit date/),
+    ]
+    return Promise.all(cells.map(async (cell) => (await cell.boundingBox())!))
+  }
+  if (page.viewportSize()!.width >= 1150) {
+    const wideRows = async () => {
+      for (const drive of ["soon", "offline", "later"]) {
+        expect((await row(drive).boundingBox())!.height, drive).toBeLessThanOrEqual(32)
+      }
+      const starts = (await boxes("soon")).map(({ x }) => x)
+      expect(starts).toEqual([...new Set(starts)].sort((a, b) => a - b))
+      expect((await boxes("later")).map(({ x }) => x)).toEqual(starts)
+      await expect(drives.locator("[aria-hidden=true]").getByText("Free", { exact: true })).toBeVisible()
+    }
+    await wideRows()
+    await page.setViewportSize({ width: 1150, height: 900 })
+    await wideRows()
+  } else {
+    const [name, bar, used, free, size, limit, day] = await boxes("soon")
+    expect(Math.abs(name!.y - day!.y)).toBeLessThanOrEqual(3)
+    expect(bar!.y).toBeGreaterThan(day!.y)
+    expect(used!.y).toBeGreaterThan(bar!.y)
+    expect([free!.y, size!.y, limit!.y]).toEqual([used!.y, used!.y, used!.y])
+    expect([used!.x, free!.x, size!.x, limit!.x]).toEqual([used!.x, free!.x, size!.x, limit!.x].sort((a, b) => a - b))
+    const cap = row("soon").getByText("57.6 GiB usable with Windows drive G:", { exact: true })
+    expect((await cap.boundingBox())!.y).toBeGreaterThan(used!.y)
+    for (const cell of await row("soon").locator("h4, dd, p").all()) {
+      expect(await cell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
+    await noSidewaysOverflow(page)
+  }
+})

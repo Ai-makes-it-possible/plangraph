@@ -279,6 +279,7 @@ fn read_early(
                     "windows_drive":disk.windows.map(letter),
                     "backing_drive":limit.backing.map(letter),
                     "backing_unknown":limit.unknown,
+                    "profiled":limit.floor.is_some(),
                     "watched":false,
                     "reason":size.as_ref().err().map(why)});
                     Some((index, row))
@@ -289,7 +290,7 @@ fn read_early(
                 rows.push(
                     json!({"name":unique(&mut named, &name), "used_gb":null, "free_gb":null,
                 "total_gb":null, "limit_gb":null, "usable_free_gb":null, "windows_drive":null,
-                "backing_drive":null, "backing_unknown":false, "watched":false, "reason":reason}),
+                "backing_drive":null, "backing_unknown":false, "profiled":true, "watched":false, "reason":reason}),
                 );
             }
             (points, rows)

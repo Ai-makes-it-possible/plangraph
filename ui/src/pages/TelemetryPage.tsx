@@ -57,7 +57,7 @@ export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?:
       {(data || project || computer || model) && (
         <TelemetryFilters charts={data?.charts ?? []} grouping={grouping} filters={{ project, computer, model }} select={setOptions} />
       )}
-      <TelemetryDrives agents={agents} forecasts={data?.driveForecasts} />
+      <TelemetryDrives agents={agents} forecasts={data?.driveForecasts} now={now / 1000} />
       {data && measured && (
         <>
           {!(measured.range.from < measured.range.to) ? <p className="text-sm text-warn">Enter a start and an end after it.</p> : (

@@ -40,6 +40,7 @@ export interface Chart {
 export interface DriveForecast {
   index: number
   status: string
+  full: boolean
   at: number | null
 }
 
@@ -58,7 +59,7 @@ function readDriveForecasts(value: unknown) {
       const status = str(disk.status)
       const at = num(disk.at)
       if (index === null || !Number.isSafeInteger(index) || index < 0 || !status) return []
-      return [{ index, status, at: at !== null && Math.abs(at) <= 8.64e12 ? at : null }]
+      return [{ index, status, full: disk.full === true, at: at !== null && Math.abs(at) <= 8.64e12 ? at : null }]
     })
     return [{ host: name, disks }]
   })
