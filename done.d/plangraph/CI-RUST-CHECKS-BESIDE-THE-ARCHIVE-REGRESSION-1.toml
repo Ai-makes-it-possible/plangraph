@@ -1,0 +1,6 @@
+item = "plangraph:CI-RUST-CHECKS-BESIDE-THE-ARCHIVE-REGRESSION-1"
+
+[[point]]
+text = "A test reproduces the incident and fails without the fix, and the fix is merged."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::a_push_without_an_exact_cache_warms_it_with_the_whole_workspace_archive"

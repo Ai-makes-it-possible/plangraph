@@ -1,0 +1,6 @@
+item = "plangraph:CI-RUST-CHECKS-BESIDE-THE-ARCHIVE"
+
+[[point]]
+text = "By test: the job list of the gate names the new jobs and refuses a run without one of them."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules.rs::ci_gate_needs_every_always_job_and_passes_the_ratchet_bases"

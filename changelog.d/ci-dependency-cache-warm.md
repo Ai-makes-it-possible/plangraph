@@ -1,0 +1,1 @@
+The Rust archive job warms a whole-workspace dependency cache under a new name when a push finds no exact entry, the cross check cache is warmed with the doc tests of the whole workspace under a new name, the routing library is built inside the archive namespace, and every archive run reports third-party crates it compiled although the cache key hit.
