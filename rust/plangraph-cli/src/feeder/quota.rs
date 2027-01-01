@@ -5,6 +5,8 @@ use std::path::Path;
 
 pub(super) mod booked;
 mod center;
+mod reset;
+pub(crate) use reset::{reset_after, weekly_rows, windows, Window};
 pub(super) mod native_merge;
 pub(super) mod native_observation;
 pub(super) use center::{native_reads_local, rows_for_host, StaleQuota};
@@ -182,8 +184,7 @@ pub(super) fn remaining(rows: &Value, now: i64, max_age: i64) -> Option<f64> {
 pub(crate) fn remaining_for(rows: &Value, target: &str, now: i64, max_age: i64) -> Option<f64> {
     account_quota(rows, target, now, max_age)
         .into_values()
-        .filter(|account| !account.incomplete)
-        .filter_map(|account| account.fresh)
+        .filter_map(|account| account.usable())
         .reduce(f64::max)
 }
 
@@ -192,6 +193,14 @@ pub(super) struct AccountQuota {
     pub fresh: Option<f64>,
     pub incomplete: bool,
     pub stale: bool,
+}
+
+impl AccountQuota {
+    /// The lowest window of an account that is complete and fresh; the one rule that decides
+    /// whether an account counts, for headroom and for dating a reset alike.
+    pub(super) fn usable(&self) -> Option<f64> {
+        self.fresh.filter(|_| !self.incomplete)
+    }
 }
 
 /// Keep the lowest fresh window and track incomplete data separately for each account.
@@ -239,45 +248,6 @@ pub(super) fn account_quota(
         }
     }
     accounts
-}
-
-/// Latest snapshot of one provider, account and window, with the reset the snapshot names.
-pub(crate) struct Window {
-    pub provider: String,
-    pub account: String,
-    pub window: String,
-    /// Unix seconds of `next_reset_at`, unknown when the snapshot names none.
-    pub reset: Option<i64>,
-    /// Remaining percent; `None` when the snapshot is stale at `now` or carries no percentage.
-    pub remaining: Option<f64>,
-}
-
-/// One row per provider, account and window: the newest snapshot observed no later than `now`.
-pub(crate) fn windows(rows: &Value, now: i64, max_age: i64) -> Vec<Window> {
-    let mut latest: BTreeMap<(String, String, String), (i64, &Value)> = BTreeMap::new();
-    for row in rows.as_array().into_iter().flatten() {
-        let (Some((provider, account)), Some(window)) = (identity(row), window(row)) else {
-            continue;
-        };
-        let Some(at) = observed(row).and_then(stamp).filter(|at| *at <= now) else {
-            continue;
-        };
-        let key = (provider.to_owned(), account.to_owned(), window.to_owned());
-        let entry = latest.entry(key).or_insert((at, row));
-        if at >= entry.0 {
-            *entry = (at, row);
-        }
-    }
-    latest
-        .into_iter()
-        .map(|((provider, account, window), (at, row))| Window {
-            provider,
-            account,
-            window,
-            reset: field(row, &["next_reset_at", "nextResetAt", "resetAt"]).and_then(stamp),
-            remaining: remaining_percent(row).filter(|_| now.saturating_sub(at) <= max_age),
-        })
-        .collect()
 }
 
 /// Read the live quota snapshots under the collector's deadline.

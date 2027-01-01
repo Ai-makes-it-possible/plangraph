@@ -191,6 +191,9 @@ impl Policy {
             !entry.model.trim().is_empty()
                 && !entry.quota_provider.trim().is_empty()
                 && (0.0..100.0).contains(&entry.remaining_floor_percent)
+                && entry
+                    .weekly_floor_percent
+                    .is_none_or(|floor| (0.0..100.0).contains(&floor))
                 && models.insert(&entry.model)
         }) {
             return Err("invalid writer model order".into());
