@@ -1,6 +1,7 @@
 //! Verify exact Plan-Item trailers against a bounded, pinned set of lane tips.
 use super::{hold::Hold, Claim, Object, Python, Result};
-use crate::keeper_policy::{deploy_snapshot::objects::trailer_values, is_commit_id};
+use crate::keeper_policy::is_commit_id;
+use pg_worker_core::done_proofs::trailer_values;
 use pg_worker_core::host_command::capture_with_stdout_limit;
 use std::{
     collections::{BTreeMap, BTreeSet},

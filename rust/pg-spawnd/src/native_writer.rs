@@ -19,7 +19,7 @@ pub(crate) mod quota;
 mod review_record;
 #[path = "native_writer_round.rs"]
 pub(crate) mod rounds;
-pub(crate) use review_record::{record_head_acceptance, record_review};
+pub(crate) use review_record::{head_accepted, record_head_acceptance, record_review};
 #[path = "native_writer_stage.rs"]
 pub(crate) mod stage;
 #[path = "native_writer_timing.rs"]

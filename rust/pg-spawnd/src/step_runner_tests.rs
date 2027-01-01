@@ -474,11 +474,41 @@ fn shell(dir: &Path, fake: Fake) -> ShellSteps<Fake> {
         checks: vec![vec!["check-a".into()], vec!["check-b".into()]],
         pr_title: "title".into(),
         pr_body: "body".into(),
+        base: "adopted".into(),
     };
     ShellSteps {
         config,
         runner: fake,
     }
+}
+
+/// One commit that adopts the proof folder (tagged `adopted`) and one that completes `demo:ITEM`.
+///
+/// `trailer` is the claim of the second commit and `proof` whether it carries the proof file.
+fn lane_head(root: &Path, trailer: &str, proof: bool) -> String {
+    let git = |args: &[&str]| {
+        let out = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    std::fs::create_dir_all(root.join("done.d/demo")).unwrap();
+    std::fs::write(root.join("done.d/README.md"), "rule\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "adopt"]);
+    git(&["tag", "adopted"]);
+    std::fs::write(root.join("check.rs"), "#[test]\nfn refuses() {}\n").unwrap();
+    if proof {
+        std::fs::write(
+            root.join("done.d/demo/ITEM.toml"),
+            "item = \"demo:ITEM\"\n[[point]]\ntext = \"the head is refused\"\nstate = \"proved\"\nproof = \"check.rs::refuses\"\n",
+        )
+        .unwrap();
+    }
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", &format!("work\n\n{trailer}: demo:ITEM")]);
+    pg_worker_core::git::git(root, &["rev-parse", "HEAD"]).unwrap()
 }
 
 fn stamp_of(steps: &ShellSteps<Fake>, head: &str) -> std::path::PathBuf {
@@ -490,12 +520,7 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
     let dir = tempfile::tempdir().unwrap();
     let mut steps = shell(dir.path(), Fake::default());
     let root = &steps.config.worktree_dir;
-    let commit = pg_worker_core::git_test_support::command(root)
-        .args(["commit", "--allow-empty", "-qm", "fixture"])
-        .output()
-        .unwrap();
-    assert!(commit.status.success(), "{commit:?}");
-    let head = pg_worker_core::git::git(root, &["rev-parse", "HEAD"]).unwrap();
+    let head = lane_head(root, "Plan-Item", true);
     steps.runner.head = head.clone();
     let created = steps.worktree(BASE).unwrap();
     assert_eq!(created.worktree, dir.path().join("wt").to_string_lossy());
@@ -512,7 +537,7 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
     );
     assert!(Path::new(&checked.stamp).is_file());
     let pushed = steps
-        .push_checked(&head, &checked.stamp, || Ok(()))
+        .push_checked(&head, &checked.stamp, Ok(()), || Ok(()))
         .unwrap();
     assert_eq!(pushed.pr, 42);
     let log = steps.runner.log.join("\n");
@@ -534,6 +559,41 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
         log.contains("gh pr create --draft --head lane/x"),
         "view failed first, so the PR is created"
     );
+}
+
+/// Each missing proof, review or part claim stops the create of the draft pull request.
+#[test]
+fn a_draft_pull_request_is_created_only_with_proof_and_review() {
+    for (trailer, proof, review, named) in [
+        ("Plan-Item", false, Ok(()), "done-point proof"),
+        ("Plan-Item-Part", true, Ok(()), "done-point proof"),
+        (
+            "Plan-Item",
+            true,
+            Err("no accepted review of another family".to_owned()),
+            "independent review",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut steps = shell(dir.path(), Fake::default());
+        let root = steps.config.worktree_dir.clone();
+        let head = lane_head(&root, trailer, proof);
+        steps.runner.head = head.clone();
+        let checked = steps.fast_checks(&head).unwrap();
+        let refused = steps
+            .push_checked(&head, &checked.stamp, review, || Ok(()))
+            .unwrap_err();
+        assert!(refused.contains(named), "{refused}");
+        assert!(
+            steps
+                .runner
+                .log
+                .iter()
+                .all(|line| !line.starts_with("gh pr create")),
+            "{:?}",
+            steps.runner.log
+        );
+    }
 }
 
 #[test]
@@ -562,7 +622,7 @@ fn a_stale_head_a_dirty_tree_or_a_failing_check_leaves_no_stamp_and_blocks_the_p
     let stamp = stamp_of(&red, HEAD);
     assert!(!stamp.exists());
     let err = red
-        .push_checked(HEAD, &stamp.to_string_lossy(), || {
+        .push_checked(HEAD, &stamp.to_string_lossy(), Ok(()), || {
             panic!("red checks cannot reach publication")
         })
         .unwrap_err();

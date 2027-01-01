@@ -54,7 +54,7 @@ pub(super) fn publication(
         || admission.detail.branch.strip_prefix("refs/heads/") != Some(scope.branch)
         || !scope.branch.starts_with("lane/")
         || scope.basis["base"] != admission.detail.base_commit
-        || scope.basis["head"] != scope.head
+        || scope.basis["head"] != scope.read
         || scope.basis["already_on_main"] == true
         || !matches!(scope.basis["mode"].as_str(), Some("current" | "clean"))
         || admission.detail.base_commit == scope.head
@@ -64,8 +64,7 @@ pub(super) fn publication(
     let mut lines = BTreeSet::new();
     for line in scope.trailers {
         let admitted = line.split_once(": ").is_some_and(|(trailer, key)| {
-            matches!(trailer, "Plan-Item" | "Plan-Item-Part")
-                && admission.common.items.iter().any(|item| item.key == key)
+            trailer == "Plan-Item" && admission.common.items.iter().any(|item| item.key == key)
         });
         if !admitted {
             return Err("publication trailer is outside the admitted roster".into());
@@ -81,7 +80,7 @@ pub(super) fn publication(
             || !known_identity(&seat.served_family)
             || !seats.insert(&seat.run_id)
             || seat.from != delta
-            || seat.through != scope.head
+            || seat.through != scope.read
             || seat.verdict != "ACCEPT"
             || seat.high != 0
         {
@@ -90,7 +89,7 @@ pub(super) fn publication(
         for item in &vote.common.items {
             lines.insert(format!(
                 "Review-Run: {} {} {}",
-                item.key, seat.run_id, scope.head
+                item.key, seat.run_id, scope.read
             ));
         }
     }

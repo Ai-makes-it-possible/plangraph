@@ -18,8 +18,8 @@ reached the planning limit, split the batch into smaller requests.
 ## Merge hints
 
 Keeper shows `trailer only SHA` when the item's `Plan-Item` commit has an empty
-diff or changes only `docs/specs/`, `changelog.d/` or direct `.map` files in
-`docs-map.d/`. A contributing commit with that trailer and a qualifying changed
+diff or changes only `docs/specs/`, `changelog.d/`, `.toml` files in `done.d/` or
+direct `.map` files in `docs-map.d/`. A contributing commit with that trailer and a qualifying changed
 path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
@@ -44,9 +44,13 @@ The full show response includes the persisted `note` field, including a recorded
 
 ## Commit trailers
 
-A commit that delivers an item uses `Plan-Item`. A preparatory contribution uses
-`Plan-Item-Part`. Keeper records a landed part in the item note and preserves the
-item's lifecycle state.
+A commit that delivers an item uses `Plan-Item`. Since the base holds `done.d/README.md`, a
+landing delivers the item only when its proof file at the merge commit covers every point of the
+current done text ([done-point proofs](ci-gate.md#done-point-proofs)); with a point unproved the
+item stays open, the refusal is `done_points_unproved: <points>` and the note reads
+`Missing after PR #n: <point>`. A `Plan-Item-Part` no longer passes the gate; landed parts of
+earlier merges keep their reading: Keeper records them in the item note and preserves the item's
+lifecycle state.
 
 ### Named merge-only close
 

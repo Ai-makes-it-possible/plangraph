@@ -44,7 +44,7 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
    summary line it prints, not only the last. Leave out `--head`: with it the selector
    sees only commits, so staged, unstaged and new files are not checked.
 5. One commit per item. Put all trailers in one final paragraph exactly as given. Never push after a single item commit.
-   Use `Plan-Item` for each item key fixed and `Plan-Item-Part` to cite an item in preparatory or adjacent work.
+   Use `Plan-Item` for each item key fixed (its `done.d/<project>/<ID>.toml` names the proof of every done point: `pg-policy --done-proofs-draft <key>`). A pull request completes its items: `Plan-Item-Part` no longer passes the gate, several branches of one item become one, and a review of another family and green tests come before the pull request.
 6. If an item still fails after two attempts, discard its uncommitted edits with
    `git restore` and remove its new files. Write `SKIPPED <key> <reason>` and move on.
    Skip dependent items and continue the batch.

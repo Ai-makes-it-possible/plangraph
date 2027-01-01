@@ -246,6 +246,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::reconcile::install(py, &server)?;
         super::feeder_backoff::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
+        super::part_note::install(py)?;
         super::review_return::install(py)?;
         super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;

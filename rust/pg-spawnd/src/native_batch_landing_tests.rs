@@ -91,7 +91,7 @@ fn fixture() -> (Publication, FakeForge) {
         vote,
         branch: "lane/fixture".into(),
         head: head.clone(),
-        body: "Plan-Item-Part: demo:ONE\nReview-Run: demo:ONE run-review ".to_owned() + &head,
+        body: "Plan-Item: demo:ONE\nReview-Run: demo:ONE run-review ".to_owned() + &head,
     };
     let pull = json!({"number":7,"draft":false,"state":"open","body":publication.body,
         "base":{"ref":"main","repo":{"full_name":"demo/repo"}},
@@ -181,13 +181,30 @@ fn open(state: &Path, publication: &Publication) -> Result<NativeBatchLanding, S
             repo: "demo/repo",
             branch: "lane/fixture",
             head: &publication.head,
+            read: &publication.head,
+            root: Path::new("."),
             basis: &basis(publication),
-            trailers: &["Plan-Item-Part: demo:ONE"],
+            trailers: &["Plan-Item: demo:ONE"],
         },
     )
 }
 
-struct FixtureAuthority(bool);
+/// Synthetic verdicts on the three facts a publication needs.
+struct FixtureAuthority {
+    review: bool,
+    proof: bool,
+    tests: bool,
+}
+
+impl FixtureAuthority {
+    fn new(review: bool) -> Self {
+        Self {
+            review,
+            proof: true,
+            tests: true,
+        }
+    }
+}
 
 impl LandingAuthority for FixtureAuthority {
     /// Check the admitted run identity without making a Keeper call.
@@ -200,12 +217,97 @@ impl LandingAuthority for FixtureAuthority {
     /// Supply an explicit synthetic witness decision for the counted vote.
     fn confirm_independent_vote(&mut self, vote: &Receipt<Vote>) -> Result<(), String> {
         assert_eq!(vote.detail.seats[0].run_id, "run-review");
-        if self.0 {
+        if self.review {
             Ok(())
         } else {
             Err("fixture independence refused".into())
         }
     }
+
+    fn confirm_proof(&mut self, _: &Receipt<Admission>, _: &str) -> Result<(), String> {
+        self.proof
+            .then_some(())
+            .ok_or_else(|| "fixture proof file incomplete".into())
+    }
+
+    fn confirm_tests(&mut self, _: &str) -> Result<(), String> {
+        self.tests
+            .then_some(())
+            .ok_or_else(|| "fixture tests not green".into())
+    }
+}
+
+/// A pull request is opened only with proof, review and tests; each gap has its own reason.
+#[test]
+fn native_batch_landing_creates_nothing_without_proof_review_and_tests() {
+    for (review, proof, tests, named) in [
+        (
+            true,
+            false,
+            true,
+            "done-point proof: fixture proof file incomplete",
+        ),
+        (
+            false,
+            true,
+            true,
+            "independent review: fixture independence refused",
+        ),
+        (true, true, false, "green tests: fixture tests not green"),
+    ] {
+        let (publication, mut runner) = fixture();
+        let root = tempfile::tempdir().unwrap();
+        seed(root.path(), &publication);
+        let action = open(root.path(), &publication).unwrap();
+        let mut authority = FixtureAuthority {
+            review,
+            proof,
+            tests,
+        };
+        let refused = action
+            .publish_ready(root.path(), &mut runner, &mut authority)
+            .unwrap_err();
+        assert!(refused.contains(named), "{refused}");
+        assert_eq!(runner.creates, 0);
+    }
+    let (publication, mut runner) = fixture();
+    let root = tempfile::tempdir().unwrap();
+    seed(root.path(), &publication);
+    let action = open(root.path(), &publication).unwrap();
+    let mut none = FixtureAuthority {
+        review: false,
+        proof: false,
+        tests: false,
+    };
+    let refused = action
+        .publish_ready(root.path(), &mut runner, &mut none)
+        .unwrap_err();
+    for named in ["done-point proof", "independent review", "green tests"] {
+        assert!(refused.contains(named), "{refused}");
+    }
+    assert_eq!(runner.creates, 0);
+}
+
+/// A publication that only names a part of its item is outside the admitted trailers.
+#[test]
+fn native_batch_landing_refuses_a_part_trailer() {
+    let (publication, _) = fixture();
+    let root = tempfile::tempdir().unwrap();
+    seed(root.path(), &publication);
+    let refused = NativeBatchLanding::open(
+        root.path(),
+        &Scope {
+            run: "run-fixture",
+            repo: "demo/repo",
+            branch: "lane/fixture",
+            head: &publication.head,
+            read: &publication.head,
+            root: Path::new("."),
+            basis: &basis(&publication),
+            trailers: &["Plan-Item-Part: demo:ONE"],
+        },
+    );
+    assert!(refused.is_err());
 }
 
 /// An unanswered create is reconciled by observation, including across an empty listing.
@@ -215,19 +317,19 @@ fn native_batch_landing_replays_ambiguous_publication_once() {
     let root = tempfile::tempdir().unwrap();
     seed(root.path(), &publication);
     let first = open(root.path(), &publication).unwrap();
-    let opened = first.publish_ready(root.path(), &mut runner, &mut FixtureAuthority(true));
+    let opened = first.publish_ready(root.path(), &mut runner, &mut FixtureAuthority::new(true));
     assert!(opened.unwrap_err().contains("lost reply"));
     drop(first);
     let second = open(root.path(), &publication).unwrap();
     let pending = second.ready().unwrap().unwrap().detail;
     assert_eq!(pending.pr, None);
     assert!(second
-        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority(true))
+        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority::new(true))
         .is_err());
     runner.visible = true;
     assert_eq!(
         second
-            .publish_ready(root.path(), &mut runner, &mut FixtureAuthority(true))
+            .publish_ready(root.path(), &mut runner, &mut FixtureAuthority::new(true))
             .unwrap()
             .pr,
         7
@@ -328,7 +430,7 @@ fn native_batch_landing_requires_exact_accepted_vote() {
     seed(root.path(), &publication);
     let action = open(root.path(), &publication).unwrap();
     assert!(action
-        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority(false))
+        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority::new(false))
         .is_err());
     assert_eq!(runner.creates, 0);
     let mut replaced = chain_record::read::<Vote>(root.path(), "run-fixture")
@@ -339,7 +441,7 @@ fn native_batch_landing_requires_exact_accepted_vote() {
     replaced.common.reason = Some("fixture vote revoked".into());
     save_exact(root.path(), &replaced).unwrap();
     assert!(action
-        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority(true))
+        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority::new(true))
         .is_err());
     assert!(open(root.path(), &publication).is_err());
     assert_eq!(runner.creates, 0);
@@ -378,4 +480,60 @@ fn native_batch_landing_requires_exact_accepted_vote() {
             "{field}"
         );
     }
+}
+
+/// A vote on the read commit stands for a head that only adds `done.d/` files, and for no other.
+#[test]
+fn native_batch_landing_carries_a_vote_over_proof_files_only() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = pg_worker_core::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.path().join("a.rs"), "fn a() {}\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "read"]);
+    let read = git(&["rev-parse", "HEAD"]);
+    std::fs::create_dir_all(repo.path().join("done.d/demo")).unwrap();
+    std::fs::write(
+        repo.path().join("done.d/demo/ONE.toml"),
+        "item = \"demo:ONE\"\n",
+    )
+    .unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "proof"]);
+    let proof = git(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.path().join("a.rs"), "fn b() {}\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "code"]);
+    let code = git(&["rev-parse", "HEAD"]);
+
+    let (mut publication, _) = fixture();
+    publication.head = read.clone();
+    let root = tempfile::tempdir().unwrap();
+    seed(root.path(), &publication);
+    let open_at = |head: &str| {
+        NativeBatchLanding::open(
+            root.path(),
+            &Scope {
+                run: "run-fixture",
+                repo: "demo/repo",
+                branch: "lane/fixture",
+                head,
+                read: &read,
+                root: repo.path(),
+                basis: &basis(&publication),
+                trailers: &["Plan-Item: demo:ONE"],
+            },
+        )
+    };
+    assert_eq!(open_at(&proof).unwrap().publication.head, proof);
+    assert!(open_at(&read).is_ok());
+    let refused = open_at(&code).err().unwrap();
+    assert!(refused.contains("a.rs"), "{refused}");
 }

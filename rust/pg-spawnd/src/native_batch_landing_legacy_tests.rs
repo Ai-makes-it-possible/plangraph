@@ -21,7 +21,7 @@ fn native_batch_landing_rereads_the_exact_handover() {
     let first = open(root.path(), &publication).unwrap();
     runner.visible = true;
     first
-        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority(true))
+        .publish_ready(root.path(), &mut runner, &mut FixtureAuthority::new(true))
         .unwrap();
     let proof = Handoff::bind(publication.clone(), 7, &green, None).unwrap();
     let receipt = proof.receipt();
@@ -50,7 +50,7 @@ fn native_batch_landing_rereads_the_exact_handover() {
             .handover(
                 root.path(),
                 &mut runner,
-                &mut FixtureAuthority(true),
+                &mut FixtureAuthority::new(true),
                 7,
                 &green
             )
@@ -69,7 +69,7 @@ fn native_batch_landing_rereads_the_exact_handover() {
         .handover(
             root.path(),
             &mut runner,
-            &mut FixtureAuthority(true),
+            &mut FixtureAuthority::new(true),
             7,
             &superseded
         )
@@ -152,13 +152,13 @@ fn native_batch_landing_preserves_legacy_train_after_durable_handoff() {
         attempt: 2,
     };
     writer
-        .publish_ready(state.path(), &mut forge, &mut FixtureAuthority(true))
+        .publish_ready(state.path(), &mut forge, &mut FixtureAuthority::new(true))
         .unwrap();
     writer
         .handover(
             state.path(),
             &mut forge,
-            &mut FixtureAuthority(true),
+            &mut FixtureAuthority::new(true),
             7,
             &ci,
         )
