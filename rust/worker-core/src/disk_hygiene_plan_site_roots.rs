@@ -266,6 +266,21 @@ pub(super) fn legacy_scratch(
     permit: &mut impl FnMut() -> bool,
     now: SystemTime,
 ) -> io::Result<()> {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    legacy_scratch_for(uid, boundary, excluded, report, found, permit, now)
+}
+
+/// [`legacy_scratch`] for the user `uid`: a folder of another user is kept, never a candidate.
+pub(super) fn legacy_scratch_for(
+    uid: u32,
+    boundary: &Path,
+    excluded: &[PathBuf],
+    report: &mut HygieneReport,
+    found: &mut Vec<Candidate>,
+    permit: &mut impl FnMut() -> bool,
+    now: SystemTime,
+) -> io::Result<()> {
     let existing = found
         .iter()
         .map(|item| item.path.clone())
@@ -296,6 +311,10 @@ pub(super) fn legacy_scratch(
             }
             continue;
         };
+        if !crate::private_targets::owned_by(&path, uid).unwrap_or(false) {
+            keep(&path, "foreign_owner");
+            continue;
+        }
         let item = Candidate::new(path.clone(), boundary.to_owned(), now - age);
         if let Some(mut item) = discovery_probe(item, &path, &mut keep)? {
             item.legacy_scratch = true;

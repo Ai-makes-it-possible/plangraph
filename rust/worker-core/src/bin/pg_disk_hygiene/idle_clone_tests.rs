@@ -113,6 +113,44 @@ fn a_stray_target_in_scratch_goes_after_a_day_above_the_floor() {
     );
 }
 
+/// Leftover test folders of both generated forms go after a day; a younger one and one with an
+/// open file stay.
+#[test]
+fn leftover_test_folders_go_after_a_day_and_a_young_or_open_one_stays() {
+    if !in_child("leftover_test_folders_go_after_a_day_and_a_young_or_open_one_stays") {
+        return;
+    }
+    let (_dir, state, repo) = scratch();
+    let tmp = state.join("tmp");
+    let leftover = |name: &str, minutes: u64| {
+        let dir = tmp.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("output"), [0; 512]).unwrap();
+        super::pressure_tests::age_tree(
+            &dir,
+            SystemTime::now() - Duration::from_secs(minutes * 60),
+        );
+        dir
+    };
+    let old_rust = leftover(".tmpOld0Ab", 2 * DAY);
+    let old_python = leftover("tmpOld0Ab12", 2 * DAY);
+    let young = leftover(".tmpYng0Ab", DAY - 60);
+    let open = leftover(".tmpOpn0Ab", 2 * DAY);
+    let references = serde_json::json!({
+        "version": 1, "cwds": [state.join("elsewhere").as_os_str().as_encoded_bytes()],
+        "open_paths": [open.join("output").as_os_str().as_encoded_bytes()],
+        "cargo_targets": [], "own_processes_complete": true
+    });
+    let report = pass_in(&state, &repo, &[], vec![tmp], &references, |_| {
+        Ok(disk_runtime::DiskSpace {
+            free: 40 << 30,
+            total: 100 << 30,
+        })
+    });
+    assert!(!old_rust.exists() && !old_python.exists(), "{report:?}");
+    assert!(young.exists() && open.exists(), "{report:?}");
+}
+
 #[test]
 fn an_idle_clone_target_goes_above_the_floor_oldest_first_and_nothing_in_use_does() {
     const PASS: &str = "PG_TEST_IDLE_CLONE_PASS";

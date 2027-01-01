@@ -28,3 +28,34 @@ fn generated_test_folders_are_scratch_after_a_day_and_a_checkout_is_not() {
     assert!(!generated_tempdir(".tmpZz99Yy", &checkout));
     assert_eq!(scratch_age(&checkout), None);
 }
+
+/// A leftover of the current user is a candidate; the same folder seen as another user's is kept.
+#[test]
+fn a_leftover_of_another_user_is_kept_and_one_of_ours_is_a_candidate() {
+    let root = tempfile::tempdir().unwrap();
+    let leftover = root.path().join(".tmpAb12Cd");
+    fs::create_dir(&leftover).unwrap();
+    let now = std::time::SystemTime::now();
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let mut run = |uid: u32| {
+        let mut report = crate::disk_hygiene::HygieneReport::new(std::time::Duration::ZERO, false);
+        let mut found = vec![];
+        super::legacy_scratch_for(
+            uid,
+            root.path(),
+            &[],
+            &mut report,
+            &mut found,
+            &mut || true,
+            now,
+        )
+        .unwrap();
+        (
+            found.len(),
+            report.kept.iter().map(|row| row.reason).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(run(uid), (1, vec![]));
+    assert_eq!(run(uid + 1), (0, vec!["foreign_owner"]));
+}
