@@ -638,7 +638,7 @@ jobs:
   helper:
     name: 'Fleet projection helper (one release build)'
     needs: select
-    if: needs.select.outputs.full == 'true' && (needs.select.outputs.pytest == 'true' || needs.select.outputs.pytest-postgres == 'true')
+    if: needs.select.outputs.pytest == 'true' || needs.select.outputs.pytest-postgres == 'true'
     runs-on: ${{ github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' helper ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
@@ -842,7 +842,7 @@ jobs:
         id: fleet
         uses: ./.github/actions/fleet-helper
         with:
-          shared: ${{ needs.select.outputs.full == 'true' }}
+          shared: 'true'
           saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
       - name: Build the language policy before pytest workers start
         timeout-minutes: 9
@@ -1619,7 +1619,7 @@ jobs:
         id: fleet
         uses: ./.github/actions/fleet-helper
         with:
-          shared: ${{ needs.select.outputs.full == 'true' }}
+          shared: 'true'
           saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
       - uses: ./.github/actions/cache-save
         timeout-minutes: 3

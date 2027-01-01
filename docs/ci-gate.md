@@ -817,9 +817,10 @@ The clean README container imports the candidate directly from its checkout
 after installing the same locked dependencies.
 
 The Python integration jobs use `pg-spawnd`, `plangraph`, `pg-policy` and
-`pg-placement-rules` from the workflow's exact-tree helper artifact. If the
-artifact is unavailable, each job builds the same binaries from its checkout
-before running pytest. The `fleet-helper` action installs `pg-placement-rules`
+`pg-placement-rules` from the workflow's exact-tree helper artifact. The `helper` job builds it once
+in every run that selects Python shards, full or not, and the shards wait for
+that job. A shard that finds the artifact missing, of another tree or unable to
+run fails; it does not build the binaries itself. The `fleet-helper` action installs `pg-placement-rules`
 as `debug/pg-placement-rules` in the Cargo target folder, newer than the sources,
 so the Python placement fixture starts no build of its own.
 

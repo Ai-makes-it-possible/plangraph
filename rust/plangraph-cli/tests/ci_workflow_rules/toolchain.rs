@@ -341,7 +341,21 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
     }
     std::fs::rename(&aside, &staged).unwrap();
     std::fs::remove_file(staged.join(PLACEMENT)).unwrap();
-    assert_eq!(taken("incomplete"), "");
+    // A helper that did not arrive whole fails the job: nothing builds in its place.
+    let refused = Command::new("bash")
+        .args(["-c", &take])
+        .current_dir(root())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("RUNNER_TEMP", dir)
+        .env("GITHUB_OUTPUT", dir.join("incomplete"))
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("incomplete")).unwrap_or_default(),
+        ""
+    );
 
     // The Python fixture runs what the action exposed and starts no cargo build of its own.
     run(

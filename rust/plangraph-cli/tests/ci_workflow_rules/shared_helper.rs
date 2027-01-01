@@ -219,3 +219,30 @@ fn the_test_cache_is_saved_without_the_workspace_crates() {
     );
     assert_eq!(steps[clean + 1]["uses"], "actions/cache/save@v4");
 }
+
+/// Every run that selects Python shards builds the helper once, and a shard never builds it itself: one
+/// that finds no whole helper of its tree fails instead of compiling for up to eight minutes on a slow runner.
+#[test]
+fn every_python_shard_takes_the_one_helper_build_and_never_builds_its_own() {
+    let workflow = workflow();
+    let condition = workflow["jobs"]["helper"]["if"].as_str().unwrap();
+    assert_eq!(
+        condition,
+        "needs.select.outputs.pytest == 'true' || needs.select.outputs.pytest-postgres == 'true'"
+    );
+    for job in ["pytest", "pytest-postgres"] {
+        let steps = super::steps(&workflow["jobs"][job]);
+        let uses: Vec<_> = steps
+            .iter()
+            .filter(|step| step["uses"] == "./.github/actions/fleet-helper")
+            .collect();
+        assert_eq!(uses.len(), 1, "{job}");
+        assert_eq!(uses[0]["with"]["shared"], "true", "{job}");
+    }
+    let action = super::load(".github/actions/fleet-helper/action.yml");
+    let take = step_named(&action["runs"], "Take the shared helper").unwrap();
+    let script = take["run"].as_str().unwrap();
+    assert!(!script.contains("building here"), "{script}");
+    assert_eq!(script.matches("::error::").count(), 3, "{script}");
+    assert_eq!(script.matches("exit 1").count(), 3, "{script}");
+}
