@@ -292,7 +292,7 @@ impl Selection {
         closed: &BTreeSet<String>,
         pending: &BTreeSet<String>,
         bootstrap: bool,
-    ) -> Result<()> {
+    ) -> Result<BTreeSet<String>> {
         let mut pins = self.pins;
         for (project, (_, _, scope)) in &mut pins {
             let initializing = bootstrap && !ledger.repositories().contains_key(project);
@@ -304,7 +304,12 @@ impl Selection {
             path,
             pins.iter()
                 .map(|(project, (_, _, scope))| (project.as_str(), scope)),
-        )
+        )?;
+        // Every key the ledger now keeps open, whichever portion left it so.
+        Ok(pins
+            .values()
+            .flat_map(|(_, _, scope)| scope.keys.iter().cloned())
+            .collect())
     }
 
     /// The selected keys that sort after `after` and so have not had their turn yet.

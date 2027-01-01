@@ -60,7 +60,7 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
     let snapshot = export.snapshot;
     let mut items = BTreeMap::new();
     let mut findings = Vec::new();
-    for item in &snapshot.items {
+    for (row, item) in snapshot.items.iter().enumerate() {
         let known_state = matches!(
             item.state.as_str(),
             "open" | "claimed" | "in_review" | "done" | "cancelled"
@@ -68,8 +68,12 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
         let bad_dependency = item.depends_on.iter().any(|dep| !valid_key(dep));
         if !valid_key(&item.key) || !known_state || bad_dependency {
             // A masked or malformed row is a finding of its own; the rest is still reported.
-            let key: String = item.key.chars().take(80).collect();
-            findings.push(json!({"key": key, "reason": "invalid_keeper_row"}));
+            // A key that failed validation may be masked or arbitrary text: name only the row.
+            findings.push(if valid_key(&item.key) {
+                json!({"key": item.key, "reason": "invalid_keeper_row"})
+            } else {
+                json!({"row": row + 1, "reason": "invalid_keeper_row"})
+            });
             if !valid_key(&item.key) || !known_state {
                 continue;
             }

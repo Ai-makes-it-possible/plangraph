@@ -1,6 +1,7 @@
 //! Walk the close pages in bounded portions and keep the position between passes.
 use super::Result;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -9,7 +10,8 @@ use std::{
 /// Time one applying pass spends on pages; the request limit stays far above it.
 pub(super) const PORTION: Duration = Duration::from_secs(90);
 
-/// The last key whose page finished, stored beside the cursor state.
+/// The last key of the portion the pass settled, stored beside the cursor state. It moves only
+/// after the ledger took the pass's refusals, so a pass cut before that looks at the same pages again.
 pub(super) struct Position(PathBuf);
 
 impl Position {
@@ -25,6 +27,18 @@ impl Position {
         let text = fs::read_to_string(&self.0).ok()?;
         let key = text.trim();
         (!key.is_empty()).then(|| key.to_owned())
+    }
+
+    /// Record where the next pass goes on, or clear it when the list was looked at whole.
+    /// Call it only once the ledger holds what the pass left open.
+    pub(super) fn advance(&self, next: Option<&str>) -> Result<()> {
+        match next {
+            Some(key) => self.store(key),
+            None => {
+                self.clear();
+                Ok(())
+            }
+        }
     }
 
     fn store(&self, key: &str) -> Result<()> {
@@ -45,12 +59,12 @@ pub(super) struct Walk {
     pub(super) next: Option<String>,
 }
 
-/// Call `page` with the cursor until the list ends or the portion is used up. The position is
-/// stored after every page, so a pass that is cut loses no page.
+/// Call `page` with the cursor until the list ends or the portion is used up. Nothing is stored
+/// here: the caller stores the position after the ledger settled, so a failing page or a failing
+/// settlement repeats the portion and loses no refusal.
 pub(super) fn walk(
     start: Option<String>,
     budget: Duration,
-    position: &Position,
     now: impl Fn() -> Instant,
     mut page: impl FnMut(Option<&str>) -> Result<Option<String>>,
 ) -> Result<Walk> {
@@ -58,13 +72,11 @@ pub(super) fn walk(
     let mut after = start;
     loop {
         let Some(next) = page(after.as_deref())? else {
-            position.clear();
             return Ok(Walk { next: None });
         };
         if next.is_empty() || after.as_deref().is_some_and(|prior| prior >= next.as_str()) {
             return Err("Keeper close cursor did not advance".into());
         }
-        position.store(&next)?;
         if now().saturating_duration_since(begun) >= budget {
             return Ok(Walk { next: Some(next) });
         }
@@ -86,6 +98,11 @@ pub(super) fn walk_all(
     Ok(())
 }
 
+/// What a pass leaves open: its own refusals and every key the ledger keeps from earlier portions.
+pub(super) fn owed(pending: &BTreeSet<String>, retained: &BTreeSet<String>) -> usize {
+    pending.union(retained).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,7 +115,6 @@ mod tests {
         walk(
             start,
             Duration::from_secs(90),
-            position,
             || origin + clock.get(),
             |after| {
                 let first = after.map_or(0, |key| key.parse::<usize>().unwrap() + 1);
@@ -124,6 +140,8 @@ mod tests {
                 clock.get() <= Duration::from_secs(90),
                 "a portion stays bounded"
             );
+            // The ledger settled: only now the position moves.
+            position.advance(walked.next.as_deref()).unwrap();
             if walked.next.is_none() {
                 break;
             }
@@ -135,25 +153,67 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_pass_loses_no_page() {
+    fn a_pass_cut_by_a_failing_page_leaves_the_position_where_the_ledger_last_settled() {
         let dir = tempfile::tempdir().unwrap();
         let position = Position::beside(&dir.path().join("cursors.json"));
+        position.advance(Some("0024")).unwrap();
         let origin = Instant::now();
         let mut pages = 0;
         let cut = walk(
-            None,
+            position.read(),
             Duration::from_secs(90),
-            &position,
             || origin,
             |_| {
                 pages += 1;
                 if pages == 3 {
                     return Err("request cut".into());
                 }
-                Ok(Some(format!("{:04}", pages * 25 - 1)))
+                Ok(Some(format!("{:04}", pages * 25 + 24)))
             },
         );
         assert!(cut.is_err());
-        assert_eq!(position.read().as_deref(), Some("0049"));
+        assert_eq!(position.read().as_deref(), Some("0024"));
+    }
+
+    /// A crash between the last page and the ledger settlement: the next pass starts at the same
+    /// key, so a refusal recorded by a page of the lost pass is looked at again.
+    #[test]
+    fn a_crash_before_the_ledger_settles_repeats_the_portion() {
+        let dir = tempfile::tempdir().unwrap();
+        let position = Position::beside(&dir.path().join("cursors.json"));
+        let origin = Instant::now();
+        let calls = Cell::new(0_u32);
+        let clock = || {
+            calls.set(calls.get() + 1);
+            origin + Duration::from_secs(if calls.get() == 1 { 0 } else { 100 })
+        };
+        let mut first_keys = Vec::new();
+        let walked = walk(position.read(), Duration::from_secs(90), clock, |after| {
+            first_keys.push(after.map(str::to_owned));
+            Ok(Some("0024".to_owned()))
+        })
+        .unwrap();
+        assert_eq!(walked.next.as_deref(), Some("0024"));
+        // The process ends here: position.advance never ran.
+        assert_eq!(position.read(), None);
+        calls.set(0);
+        let mut second_keys = Vec::new();
+        walk(position.read(), Duration::from_secs(90), clock, |after| {
+            second_keys.push(after.map(str::to_owned));
+            Ok(Some("0024".to_owned()))
+        })
+        .unwrap();
+        assert_eq!(first_keys, second_keys);
+        position.advance(Some("0024")).unwrap();
+        assert_eq!(position.read().as_deref(), Some("0024"));
+    }
+
+    #[test]
+    fn a_portion_counts_the_keys_earlier_portions_left_open() {
+        let set = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect();
+        let earlier = set(&["demo:A", "demo:B", "demo:C"]);
+        let this_portion = set(&["demo:C", "demo:D"]);
+        assert_eq!(owed(&this_portion, &earlier), 4);
+        assert_eq!(owed(&set(&[]), &earlier), 3);
     }
 }

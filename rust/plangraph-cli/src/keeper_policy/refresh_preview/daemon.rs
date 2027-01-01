@@ -247,6 +247,8 @@ fn run_pass(
     };
     report.pending.extend(unlooked.iter().cloned());
     let mut skipped = 0;
+    let mut remembered = None;
+    let mut retained = std::collections::BTreeSet::new();
     if let Some(scope) = scope.as_ref() {
         let mut memory = scope.take_memory();
         if memory.active() {
@@ -254,9 +256,6 @@ fn run_pass(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs());
             memory.settle(&report.listed, &report.closed, now);
-            if let Err(error) = memory.save() {
-                eprintln!("keeper: {error}");
-            }
             for row in memory.skipped() {
                 if let Some(key) = row["key"].as_str() {
                     report.pending.insert(key.to_owned());
@@ -264,6 +263,7 @@ fn run_pass(
                 report.listed.push(row);
                 skipped += 1;
             }
+            remembered = Some(memory);
         }
     }
     let mut seeded_from = BTreeMap::new();
@@ -272,7 +272,7 @@ fn run_pass(
         if let Some(mut scope) = scope {
             moved.extend(scope.retain_ready(&session)?);
             seeded_from = scope.seeded_from(&ledger);
-            scope.settle_applied(
+            retained = scope.settle_applied(
                 &ledger,
                 &settings.cursor_state,
                 &report.closed,
@@ -297,17 +297,33 @@ fn run_pass(
             )?);
         }
     }
+    // Only now, with the ledger holding what this pass left open, may the position and the
+    // remembered refusals move: a pass that ended earlier looks at the same portion again.
+    if let Some(memory) = remembered {
+        if let Err(error) = memory.save() {
+            eprintln!("keeper: {error}");
+        }
+    }
+    if let Some(position) = position.as_ref() {
+        position.advance(resumed.after.as_deref())?;
+    }
+    let merged_not_done = if position.is_some() {
+        portion::owed(&report.pending, &retained)
+    } else {
+        report.pending.len()
+    };
     report.name_moved(moved);
     let mut response = json!({
         "scan": "ready", "elapsed_seconds": elapsed.as_secs_f64(), "within_budget": elapsed < budget,
         "budget_seconds": (!request.full).then_some(budget.as_secs()),
         "closed": report.closed, "listed": report.listed, "would_close": report.would_close,
         "scan_errors": report.errors, "deployment_pending": report.deployments,
-        "parts": report.parts, "merged_not_done": report.pending.len(),
+        "parts": report.parts, "merged_not_done": merged_not_done,
     });
-    if resumed.after.is_some() {
+    // Every portioned pass says so, the last one too.
+    if position.is_some() {
         response["portion"] = json!({
-            "complete": false, "not_yet_looked": unlooked.len(),
+            "complete": resumed.after.is_none(), "not_yet_looked": unlooked.len(),
             "closed": report.closed.len(), "refused": report.listed.len(), "skipped": skipped,
         });
     }
@@ -407,7 +423,6 @@ fn pages(
     let walked = portion::walk(
         position.read(),
         portion::PORTION,
-        position,
         std::time::Instant::now,
         &mut one_page,
     )?;

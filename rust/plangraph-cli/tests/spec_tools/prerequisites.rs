@@ -276,9 +276,15 @@ fn prerequisites_report_names_a_bad_keeper_row_and_still_reports() {
         .unwrap()
         .iter()
         .filter(|finding| finding["reason"] == "invalid_keeper_row")
-        .map(|finding| finding["key"].as_str().unwrap().to_owned())
+        .map(|finding| {
+            finding["key"]
+                .as_str()
+                .map_or_else(|| format!("row {}", finding["row"]), str::to_owned)
+        })
         .collect();
-    assert_eq!(bad, ["demo:[REDACTED]", "demo:ODD-STATE", "demo:DEP"]);
+    // A masked key is named by its row only; valid keys are named in full.
+    assert_eq!(bad, ["row 2", "demo:ODD-STATE", "demo:DEP"]);
+    assert!(!result.to_string().contains("REDACTED"));
     assert!(result["findings"]
         .as_array()
         .unwrap()
