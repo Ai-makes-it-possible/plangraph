@@ -305,7 +305,7 @@ fn writer_age_and_diagnostics_under_moderate_pressure() {
     writer_age_and_diagnostics(2 * 60, 15 << 30);
 }
 
-/// Healthy drives keep both targets and classify them at the 24-hour age boundary.
+/// Even on a healthy drive a clone target idle for a day goes and a younger one stays.
 #[test]
 fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
     writer_age_and_diagnostics(24 * 60, 90 << 30);
@@ -393,24 +393,18 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
         assert!(older.is_dir() && younger.is_dir(), "{healthy:?}");
     }
     let report = run(free);
-    if free == 90 << 30 {
-        assert!(older.is_dir(), "{report:?}");
-        assert!(
-            report
-                .kept
-                .iter()
-                .any(|row| row.path == older && row.reason == "floor_met"),
-            "{report:?}"
-        );
-    } else {
-        assert!(!older.exists(), "{report:?}");
-    }
+    // A clone target idle for a whole day goes at any free space, even on a healthy drive; a
+    // younger one stays.
+    assert!(!older.exists(), "{report:?}");
     assert!(younger.is_dir());
+    // At 90 GB free the younger target is kept because the floor is met; under pressure
+    // because it is not old enough.
+    let reason = if free == 90 << 30 { "floor_met" } else { "young" };
     assert!(
         report
             .kept
             .iter()
-            .any(|row| row.path == younger && row.reason == "young"),
+            .any(|row| row.path == younger && row.reason == reason),
         "{report:?}"
     );
 }
