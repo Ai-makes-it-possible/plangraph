@@ -175,16 +175,16 @@ fn send_allowed(
 #[cfg(test)]
 #[test]
 fn a_limited_send_records_no_receipt() {
-    let mut recorded = false;
+    let recorded = std::cell::Cell::new(false);
     let mut record = || {
-        recorded = true;
+        recorded.set(true);
         Ok(())
     };
     let error = send_allowed(Some("limit used up".into()), &mut record).unwrap_err();
     assert_eq!(error, "limit used up");
-    assert!(!recorded);
+    assert!(!recorded.get());
     assert!(send_allowed(None, &mut record).is_ok());
-    assert!(recorded);
+    assert!(recorded.get());
 }
 
 pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, String> {
