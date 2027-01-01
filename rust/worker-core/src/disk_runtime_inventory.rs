@@ -9,6 +9,7 @@ use std::{
         fd::{AsRawFd, RawFd},
         unix::ffi::OsStrExt,
     },
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -23,6 +24,8 @@ use observable::{observable_owner, observe, record_unreadable, scan_maps};
 
 // The optional helper receives the exact descriptor numbers held by its parent.
 const CLEANUP_FD_ENV: &str = "PG_HYGIENE_PARENT_FD";
+const ARGUMENTS_ENV: &str = "PG_HYGIENE_ABSOLUTE_ARGUMENTS";
+const OVERFLOW_FIELD_BYTES: usize = b",\"argument_overflow\":true".len();
 thread_local! {
     static CLEANUP_FDS: RefCell<Vec<RawFd>> = const { RefCell::new(Vec::new()) };
 }
@@ -103,38 +106,84 @@ pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
     });
     // SAFETY: getppid takes no arguments.
     let ignored = parent_fds.map(|fds| IgnoredFds::new(unsafe { libc::getppid() } as u32, &fds));
+    let roots = std::env::var_os(ARGUMENTS_ENV)
+        .map(|value| {
+            std::env::split_paths(&value)
+                .filter(|path| path.is_absolute())
+                .collect::<Vec<_>>()
+        })
+        .filter(|roots| !roots.is_empty());
     scan_processes(
         Path::new("/proc"),
         Instant::now() + Duration::from_secs(30),
         ignored.as_ref(),
+        roots.as_deref(),
     )
+}
+
+/// Request process argument paths scoped to the configured scheduled writer roots.
+pub(crate) fn scheduled_cargo_references(
+    deadline: Instant,
+    roots: &[PathBuf],
+) -> io::Result<HygieneInventory> {
+    if reader_only() {
+        return read_hygiene_reply(&process_reader(), deadline, Some(roots));
+    }
+    let ignored = CLEANUP_FDS.with_borrow(|fds| IgnoredFds::new(std::process::id(), fds));
+    scan_processes(Path::new("/proc"), deadline, Some(&ignored), Some(roots))
 }
 
 /// Read and validate a versioned hygiene reply from an absolute user binary path.
 pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
+    read_hygiene_reply(reader, deadline, None)
+}
+
+/// Keep existing helper calls on version 1 and allow an older helper to ignore the request.
+fn read_hygiene_reply(
+    reader: &Path,
+    deadline: Instant,
+    roots: Option<&[PathBuf]>,
+) -> io::Result<HygieneInventory> {
     let mut command = process_reader_command(reader)?;
     command
         .arg("--hygiene-references")
-        .env_remove(CLEANUP_FD_ENV);
+        .env_remove(CLEANUP_FD_ENV)
+        .env_remove(ARGUMENTS_ENV);
+    if let Some(roots) = roots {
+        command.env(
+            ARGUMENTS_ENV,
+            std::env::join_paths(roots).map_err(io::Error::other)?,
+        );
+    }
     CLEANUP_FDS.with_borrow(|fds| {
         if !fds.is_empty() {
             let numbers: Vec<_> = fds.iter().map(ToString::to_string).collect();
             command.env(CLEANUP_FD_ENV, numbers.join(","));
         }
     });
-    let output =
-        crate::host_command::capture_before(&mut command, Duration::from_secs(30), Some(deadline))?;
+    let limit = crate::host_command::DEFAULT_CAPTURE_LIMIT;
+    let output = if roots.is_some() {
+        crate::host_command::isolate_git(&mut command);
+        crate::host_command::capture_with_environment_limit_until(
+            &mut command,
+            deadline.min(Instant::now() + Duration::from_secs(30)),
+            limit + OVERFLOW_FIELD_BYTES,
+        )?
+    } else {
+        crate::host_command::capture_before(&mut command, Duration::from_secs(30), Some(deadline))?
+    };
     if !output.status.success() {
         return Err(hygiene_reader_exit(&output));
     }
     let rows = HygieneInventory::decode(&output.stdout).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!(
-                "process reader incompatible: expected --hygiene-references version 1 ({error})"
-            ),
+            format!("process reader incompatible: invalid --hygiene-references reply ({error})"),
         )
     })?;
+    if output.stdout.len() > limit && !rows.argument_overflow {
+        return Err(io::Error::other("command output too large"));
+    }
     remaining(deadline)?;
     Ok(rows)
 }
@@ -245,7 +294,7 @@ pub(super) fn scan_hygiene_processes(
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
     let ignored = CLEANUP_FDS.with_borrow(|fds| IgnoredFds::new(std::process::id(), fds));
-    scan_processes(root, deadline, Some(&ignored))
+    scan_processes(root, deadline, Some(&ignored), None)
 }
 
 /// Inspect processes while ignoring only the designated descriptor held by the cleaner.
@@ -253,24 +302,33 @@ fn scan_processes(
     root: &Path,
     deadline: Instant,
     ignored: Option<&IgnoredFds>,
+    roots: Option<&[PathBuf]>,
 ) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
+    let local_mounts = roots
+        .map(|_| crate::proc_mounts::read(Path::new("/proc/self")))
+        .transpose()?
+        .map(|mounts| (mounts.clone(), mounts));
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, ignored)? {
+        if let Some(row) = scan_pid(&pid?, deadline, ignored, local_mounts.as_ref())? {
             rows.merge(row);
         }
     }
     remaining(deadline)?;
+    if let Some(roots) = roots {
+        rows.finish_argument_scan(roots)?;
+        remaining(deadline)?;
+    }
     Ok(rows)
 }
 
-/// One process's cwd, open files, root, executable and Cargo target settings; `None` when
-/// the process vanished or its pid was reused during the read.
+/// Collect one process's references, skipping it if it vanished or its PID was reused.
 fn scan_pid(
     pid: &Path,
     deadline: Instant,
     ignored: Option<&IgnoredFds>,
+    argument_mounts: Option<&paths::Foreign>,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let unreadable = std::cell::Cell::new(false);
@@ -317,6 +375,20 @@ fn scan_pid(
             }
         }
         observe(scan_maps(pid, deadline, &mut row, foreign), &unreadable)?;
+        let cargo = name
+            .as_ref()
+            .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"));
+        let command = observe(fs::read(pid.join("cmdline")), &unreadable)?;
+        if let Some(mounts) = argument_mounts {
+            for value in command
+                .as_deref()
+                .unwrap_or_default()
+                .split(|&byte| byte == 0)
+            {
+                remaining(deadline)?;
+                paths::record_argument(pid, value, &mut row, foreign.or(Some(mounts)));
+            }
+        }
         let mut add_target = |value: &[u8]| {
             let target = process_cargo_path(pid, Path::new(OsStr::from_bytes(value)));
             if let Some(target) = observe(target, &unreadable)? {
@@ -325,15 +397,11 @@ fn scan_pid(
             }
             Ok::<_, io::Error>(())
         };
-        let command = observe(fs::read(pid.join("cmdline")), &unreadable)?;
         // A path named on any command line, bare or after an `=`, is a reference to it.
         for path in command.iter().flat_map(|bytes| command_paths(bytes)) {
             row.open_paths.insert(path.to_vec());
         }
-        if name
-            .as_ref()
-            .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"))
-        {
+        if cargo {
             if let Some(value) = command
                 .as_deref()
                 .and_then(crate::disk_pressure::explicit_cargo_target)

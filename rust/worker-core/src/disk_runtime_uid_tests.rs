@@ -6,9 +6,10 @@ use crate::disk_hygiene::{
 };
 use std::{
     fs,
+    io::{BufRead as _, BufReader},
     os::unix::fs::{symlink, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -40,6 +41,72 @@ fn fixture_process(proc: &Path, pid: &str, uid: u32, cwd: &Path) -> PathBuf {
     fs::write(path.join("cmdline"), b"").unwrap();
     symlink(cwd, path.join("cwd")).unwrap();
     path
+}
+
+/// The path scan maps bind names even when the process shares the cleaner's mount namespace.
+#[test]
+fn scheduled_arguments_translate_a_bind_in_the_same_namespace() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let clone = base.join("writer");
+    let target = clone.join("target");
+    fs::create_dir_all(target.join("debug")).unwrap();
+    let artifact = target.join("artifact");
+    let relative = target.join("debug/artifact");
+    fs::write(&artifact, b"keep").unwrap();
+    fs::write(&relative, b"keep").unwrap();
+    let bind = base.join("mounted-name");
+    let outside = base.join("outside");
+    fs::write(&outside, b"outside").unwrap();
+    let mut child = LiveChild(
+        Command::new("sh")
+            .args([
+                "-c",
+                "printf 'ready\\n'; read line",
+                "fixture",
+                "target/debug/artifact",
+            ])
+            .args([bind.join("artifact"), bind.join("missing"), outside])
+            .current_dir(&clone)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut ready = String::new();
+    BufReader::new(child.0.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert_eq!(ready, "ready\n");
+    let pid = Path::new("/proc").join(child.0.id().to_string());
+    let dev = artifact.metadata().unwrap().dev();
+    let mounts = vec![
+        crate::proc_mounts::Mount {
+            dev,
+            root: "/".into(),
+            point: "/".into(),
+        },
+        crate::proc_mounts::Mount {
+            dev,
+            root: target,
+            point: bind,
+        },
+    ];
+    let mut row = super::scan_pid(
+        &pid,
+        Instant::now() + Duration::from_secs(5),
+        None,
+        Some(&(mounts.clone(), mounts)),
+    )
+    .unwrap()
+    .unwrap();
+    row.finish_argument_scan(&[clone]).unwrap();
+    assert_eq!(
+        row.absolute_arguments,
+        [artifact, relative]
+            .map(|path| path.into_os_string().into_encoded_bytes())
+            .into()
+    );
 }
 
 /// Keep the live own cwd, allocated Cargo target and two foreign references, and remove idle output.
