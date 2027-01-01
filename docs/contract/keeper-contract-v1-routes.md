@@ -76,7 +76,13 @@ family}]`, `fixed_by[]`, `run_ids[]`, `created_at`, `done_at`, `reviewed`,
 `merged`, `waits_on_operator`, `note` when one is stored (the text view prints its
 first line and length in characters) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
-description,done_criteria,note?`). Errors: `404`.
+description,done_criteria,note?`). The native full item response includes
+`claim_run_id` when Keeper recorded a readable run binding for the displayed
+claim epoch, including during review. A stored binding that cannot establish
+the run at that epoch is reported as `null`. Legacy claims omit the field.
+A supplied epoch can hand off a legacy claim. A run-bound claim starts through
+its saved admission, which identifies the acquiring run and epoch. A different
+run or an unreadable binding stops the start. Errors: `404`.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open
@@ -238,11 +244,58 @@ Errors: `400 validation|cycle|note_would_be_replaced`, `409 conflict`.
 Router. `{key, n}` (integer, `priority` accepted as an alias of `n`).
 `200 {key, priority}` [Priority].
 
+### Claim and lease rules
+
+The native Keeper reads `spawner_claims_enabled` from `keeper.json` at daemon
+startup. The boolean defaults to `false`. Turning it on requires the owner's
+approval. Restart Keeper to apply a change.
+The setting controls new claims. After a restart with issuance disabled,
+the same login and run can still renew or return an existing claim by
+presenting its current epoch.
+The native batch launcher requires a saved admission to resume a run-bound
+claim. Fleet sessions and ordinary writer cards use their existing claim flow.
+The batch watcher uses the acquiring run ID acknowledged by Keeper. Fresh claims
+under ordinary logins use the configured `pg` client. The PostgreSQL fixture
+verifies that the watcher extends the saved epoch's lease after a restart with
+issuance disabled and then returns it.
+
+For `claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`,
+the spawner sends a top-level `run_id`. Keeper applies the ordinary project,
+spec, predecessor and staleness checks on acquisition. It records the run
+in the acquisition event and echoes `run_id` with the epoch in each successful
+spawner grant and renewal.
+The run ID prevents accidental mix-ups between runs. Anyone with the spawner
+login can present another run's ID.
+A review return at the same epoch preserves the binding. A router reopen
+at a new epoch leaves the claim to the reaper. Once a claim is returned or
+reaped, the same run can acquire a new epoch. An exact retry with the
+original idempotency key returns its saved reply.
+
+Keeper audits refused spawner lease requests by actor and verb and includes
+the item key when the request supplies a valid single key. A missing,
+non-string or invalid `run_id` on a request that requires it returns `403 forbidden`.
+A spawner heartbeat or release with a missing or non-integer epoch returns
+`400 validation`.
+
+The stored claim grants only lease rights. Keeper refuses delegation,
+claimant evidence, submission and decision closes on that basis.
+Merge locks, landing stage telemetry and other established writes continue
+through their existing authorization checks.
+
 ### `POST /v1/claim`
-l1 or worker scoped to the project. `{key[, lease_s]}`; `lease_s` is clamped to
+`l1`, `worker`, or `phase-worker` scoped to the project. When `spawner_claims_enabled`
+is on, a scoped spawner can also claim with a valid `run_id`.
+`{key[, lease_s]}`; `lease_s` is clamped to
 60..86400. `200 {key, epoch, lease_until}` [Claim]. Errors: `400 bad_state`
 (not open, or dependencies unfinished), `409 conflict` (already claimed;
 exactly one of concurrent claimers wins), `403`.
+
+### `POST /v1/claim_batch`
+l1 or worker scoped to the project. When `spawner_claims_enabled` is on, a
+scoped spawner can also claim with a valid `run_id`.
+`{keys: [key][, lease_s, force_stale]}` accepts up to 200 keys in one
+transaction. `200 {results: [...]}` contains a grant or `{key, error, msg}`
+for each key in request order.
 
 ### `POST /v1/delegate`
 The claimant. `{key, worker}` where `worker` is a worker principal scoped to the
@@ -251,12 +304,17 @@ Errors: `400 bad_state` (not claimed), `403`.
 
 ### `POST /v1/heartbeat`
 Claimant, delegate, or the item's writer run token. `{key, epoch}`.
-`200 {key, epoch, lease_until[, idle_hours]}` [Heartbeat]. The lease only grows. `400 bad_state`
-unless `claimed`.
+The spawner claimant must include its stored `run_id` and current `epoch`.
+`200 {key, epoch, lease_until[, idle_hours, run_id]}` [Heartbeat]. The lease
+only grows. Keeper includes `run_id` after matching the stored run binding.
+A renewal of a legacy claim has no `run_id` in its response.
+`400 bad_state` unless `claimed`.
 
 ### `POST /v1/heartbeat_batch`
-Claimant, delegate, or the item's writer run token. `{claims: [{key, epoch}]}`
-returns `200 {results: [...]}` in request order. Each successful row uses
+l1 or worker, subject to the existing holder checks on each item. The spawner
+can renew only its own claims with the stored `run_id` and current epoch for
+each item, including when new spawner claims are disabled.
+`{claims: [{key, epoch}]}` returns `200 {results: [...]}` in request order. Each successful row uses
 [Heartbeat]. A refused row contains `{key, error, msg}`.
 The native Keeper includes `idle_hours` on successful renewals after two hours
 without observed work in the current claim window.
@@ -270,6 +328,7 @@ Once both recipients accept, `{delivery: {accepted: id}}` records an idempotent 
 
 ### `POST /v1/release`
 Claimant or router. `{key, epoch}`. `200 {key}` [KeyOnly]; the item is `open`.
+The spawner claimant must include its stored `run_id` and current `epoch`.
 
 ### `POST /v1/add_evidence`
 Claimant, delegate or writer run token. `{key, epoch, kind, ref}` (`kind`
@@ -350,9 +409,28 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
-family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
-[RecordRun]; repeating the same `(run_id, phase)` returns `{..., duplicate:
+family,source}, seats:[{model,verdict,run_id}], native_launch_refusal]}}` on a
+`claimed` or `in_review` item.
+
+When the spawner login holds the item and Keeper has stored a run binding,
+Keeper classifies the normalized report. A report carrying any writer fact must
+name the bound run at the current epoch, even if it also reports review seats.
+The `writer` block and `native_launch_refusal` carry writer facts. Unknown run
+fields also require the bound run. A foreign writer report or a binding that
+cannot establish ownership at the current epoch returns an audited
+`409 conflict`. The completion sink treats that conflict as final.
+
+A report with only run metadata and optional seat results follows the existing
+journal behavior for other runs. The run ID, phase, return code and item key
+are metadata, and an empty seat list is accepted. These reports can add run
+citations and update seat models while preserving the claim state, holder,
+epoch, lease, bound run and writer facts. The spawner login can still submit
+review facts from an unrelated run.
+That behavior has its own plan item. The existing authorization applies to claims
+without a stored binding and to calls by a spawner login other than the holder,
+regardless of the issuance setting.
+`200 {key, run_id, phase, writer_model, seat_models, run_ids}` [RecordRun].
+An authorized repeat of the same `(run_id, phase)` returns `{..., duplicate:
 true}` and appends nothing.
 
 ### `POST /v1/answer`
@@ -450,6 +528,13 @@ effective state to be `deployed`.
 A close whose deployment scope cannot be read keeps the duty as `unresolved` with
 the inputs of its classification. A later scheduled close pass classifies it again
 and replaces the row once the scope reads; until then the duty stays owed.
+
+A close made on an install proof whose watch later fails gets one `install_fault` audit
+row from a scheduled close pass. The pass report lists the faults no open regression
+item answers as `install_faults`. The Keeper files no incident itself; its own
+identity holds no right to, so a session with the `l1` or `router` profile does.
+A preview close stores no install proof; an applied close writes it in the same write
+transaction as the close, so a failed write leaves the item open.
 
 The native daemon implements `GET /v1/undeployed`. The contract lists it
 in `native_routes`, and the Rust contract suite checks its authentication,

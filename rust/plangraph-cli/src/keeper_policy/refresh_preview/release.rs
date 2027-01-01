@@ -11,10 +11,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(in crate::keeper_policy::refresh_preview) mod closing;
+pub(super) mod watch;
+
 const RELEASE_SECONDS: f64 = 14.;
 type History = BTreeMap<String, (Vec<String>, IgnoredAny)>;
-/// A host's release, its ancestry, its binaries and the unit health it reported.
-type Coverage = BTreeMap<String, Option<(String, BTreeSet<String>, BTreeSet<String>, Value)>>;
+/// A host's release, ancestry, binaries, unit health and optional activation identity.
+type HostRelease = (
+    String,
+    BTreeSet<String>,
+    BTreeSet<String>,
+    Value,
+    Option<String>,
+);
+type Coverage = BTreeMap<String, Option<HostRelease>>;
 
 /// Read the roster once after ref and candidate warming, then index coverage by release SHA.
 pub(super) fn snapshot<'py>(py: &'py Python, scan: &Object<'py>) -> Result<Object<'py>> {
@@ -67,7 +77,7 @@ fn read_coverage(py: &Python, scan: &Object<'_>, project: &str) -> Result<Covera
 }
 
 /// Whether the receipt's revision could be placed in the warmed copy.
-fn comparable(receipt: &Option<(String, BTreeSet<String>, BTreeSet<String>, Value)>) -> bool {
+fn comparable(receipt: &Option<HostRelease>) -> bool {
     receipt
         .as_ref()
         .is_some_and(|(_, ancestors, ..)| !ancestors.is_empty())
@@ -116,6 +126,7 @@ fn coverage(
                     included.and_then(|seen| seen.clone()).unwrap_or_default(),
                     installed,
                     report["unit_health"].clone(),
+                    report["activation"].as_str().map(str::to_owned),
                 ))
             });
             (host, evidence)

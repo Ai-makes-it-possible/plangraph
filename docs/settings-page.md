@@ -140,3 +140,6 @@ the publisher's readable file for that key. Otherwise the comparison is **Not kn
 When a computer stops reporting a key, Settings keeps the row and its last answer time.
 If the private inventory is unavailable, the last published document can supply this history
 for rows that still identify a single computer.
+
+The writer order in the feeder policy lists `writer_models.*.weekly_floor_percent` for each
+model: the share of the weekly quota window that must be left before the model may start a run.

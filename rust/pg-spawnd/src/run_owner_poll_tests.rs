@@ -168,6 +168,7 @@ fn daemon_retries_a_chain_import_without_advancing_the_cursor() {
         },
         detail: Admission {
             launch_claimed: Default::default(),
+            run_bound: false,
             implicit_launch: None,
             claimant: "fixture".into(),
             epochs: [("demo:ONE".into(), 7)].into(),

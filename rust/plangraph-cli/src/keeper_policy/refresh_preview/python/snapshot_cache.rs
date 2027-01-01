@@ -5,7 +5,8 @@ mod gzip;
 mod projection;
 mod publish;
 mod timing;
-use bridge::{forward, keyword, keywords, run_gate, wrap, Exception, SnapshotResult};
+pub(super) use bridge::keyword;
+use bridge::{forward, keywords, run_gate, wrap, Exception, SnapshotResult};
 pub(in crate::keeper_policy) mod views;
 mod writer;
 

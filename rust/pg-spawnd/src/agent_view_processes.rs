@@ -1,6 +1,7 @@
 //! The agent processes of one computer, read from its process table.
 //!
 //! A command line is read and dropped: only the fields of `Running` leave this module.
+use crate::agent_view_harness::checkout;
 use crate::agent_view_programs::{classify, item_key, Agent};
 use crate::agent_view_signs::session_sign;
 use crate::agent_view_waits::{rank, started_in, wait_of, Wait};
@@ -20,6 +21,7 @@ const BYTES: u64 = 262_144;
 
 /// One running agent, reduced to what may be published and what joins it to a record.
 pub(super) struct Running {
+    pub(super) writer: bool,
     pub(super) program: &'static str,
     pub(super) name: String,
     pub(super) model: Option<String>,
@@ -56,6 +58,24 @@ struct Process {
     item: Option<String>,
     /// What its command line says that an agent above it waits for.
     wait: Option<Wait>,
+}
+
+/// Read at most the requested bytes, without waiting for a pipe to open.
+pub(super) fn read_text(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// The first bytes of a regular file or of a process table entry, as text.
@@ -151,22 +171,9 @@ fn brief_item(folder: &Path) -> Option<String> {
     item_key(&text(&input)?).map(str::to_owned)
 }
 
-/// The last part of the branch checked out at `folder`, when it has the shape of an item.
-fn branch_item(folder: &Path) -> Option<String> {
-    let (at, marker) = folder
-        .ancestors()
-        .take(32)
-        .map(|at| (at, at.join(".git")))
-        .find(|(_, marker)| marker.exists())?;
-    let git = if marker.is_dir() {
-        marker
-    } else {
-        at.join(text(&marker)?.strip_prefix("gitdir: ")?.trim())
-    };
-    let head = text(&git.join("HEAD"))?;
-    let branch = head.trim().strip_prefix("ref: refs/heads/")?;
+/// The last part of the checked-out branch, when it has the shape of an item.
+fn branch_item(branch: &str) -> Option<String> {
     let last = branch.rsplit('/').next()?;
-    // The shape of an item key, with a project put before it for the one test of that shape.
     let key = format!("any:{last}");
     (item_key(&key) == Some(key.as_str())).then(|| last.to_owned())
 }
@@ -305,18 +312,29 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         });
         let session = registry(home, pid, process.start);
         let folder_name = cwd.as_deref().and_then(|cwd| named(cwd, home));
+        let branch = cwd.as_deref().and_then(checkout::branch);
+        let writer = branch
+            .as_ref()
+            .is_some_and(|(_, name)| checkout::writer_branch(name));
         let item = process
             .item
             .clone()
             .or_else(|| first.item.clone())
             .or_else(|| brief_item(&folder))
-            .or_else(|| cwd.as_deref().and_then(branch_item));
+            .or_else(|| {
+                branch
+                    .as_ref()
+                    .filter(|_| writer)
+                    .and_then(|(root, _)| checkout::brief_item(root))
+            })
+            .or_else(|| branch.as_ref().and_then(|(_, name)| branch_item(name)));
         let mut wait = below(&table, &children, pid);
         if asks(&session, &wait) {
             wait = Some(Wait::Code("owner"));
         }
         let own = session["sessionId"].as_str();
-        found.push(Running {
+        let running = Running {
+            writer,
             program: agent.program,
             name: session_name(&session, folder_name.as_deref())
                 .unwrap_or_else(|| format!("{}-{pid}", agent.program)),
@@ -336,7 +354,16 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
                 .filter(|started| Some(started.as_str()) != own),
             wait,
             sign: session_sign(home, &session),
-        });
+        };
+        // Details from a recycled PID must never be attached to the old worker's identity.
+        let still_same = |&(pid, start): &(u32, u64)| {
+            text(&proc.join(pid.to_string()).join("stat"))
+                .and_then(|line| stat(&line))
+                .is_some_and(|(_, found)| found == start)
+        };
+        if running.worker_identities().iter().all(still_same) {
+            found.push(running);
+        }
     }
     Ok(found)
 }

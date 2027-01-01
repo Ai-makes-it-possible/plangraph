@@ -92,7 +92,7 @@ pub(crate) fn maintain_batch_claim(state: &Path, run: &str, path: &Path) -> Resu
             admission.common.repository.clone(),
             &admission.common.batch_id,
             admission.detail.base_commit.clone(),
-            run,
+            &admission.common.writer_run_id,
             state.into(),
         )
     })
@@ -426,11 +426,7 @@ pub(super) fn maintain(
     }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
-    let live = service.renewed_grants(&items, &grants)?;
-    if live.len() < grants.len() {
-        for grant in live {
-            service.release(grant, None)?;
-        }
+    if service.reconcile_launch_grants(&items, &grants, &admission.detail.claimant)? {
         save_release(state, admission, KEEPER_CLAIM_ENDED, now, false)?;
     }
     Ok(())
@@ -669,6 +665,7 @@ mod tests {
                 detail: Admission {
                     implicit_launch: None,
                     launch_claimed: Some(["demo:ONE".into()].into()),
+                    run_bound: false,
                     claimant: "fixture".into(),
                     epochs: [("demo:ONE".into(), 7)].into(),
                     computer: "fixture".into(),
@@ -779,6 +776,7 @@ mod tests {
                     r#"printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'"#
                 }
             };
+            crate::keeper_cli_fixture::bridge(state);
             pg_worker_core::executable_test_support::write_private_executable(
                 state.join("pg"),
                 format!(
@@ -787,10 +785,10 @@ printf '%s\n' "$1" >> calls
 case "$1" in
 release)
     case "$3:$PG_EPOCH" in
-        demo:ONE:7) printf '%s\n' '{{}}';;
+        demo:ONE:7) printf '%s\n' '{{"key":"demo:ONE"}}';;
         demo:TWO:8)
             grep -q '"state":"admitted"' runs/run-fixture/chain/admission.json || exit 98
-            printf '%s\n' '{{}}';;
+            printf '%s\n' '{{"key":"demo:TWO"}}';;
         *) exit 97;;
     esac;;
 heartbeat-batch) {heartbeat};;

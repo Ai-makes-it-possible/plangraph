@@ -1,9 +1,66 @@
 # Merge close: restarts and rewritten commit ids
 
-This page covers two things: how the scheduled merge jobs wait out a restart of
-the Keeper, and how the Keeper reads commit ids after a history rewrite. Restart
-the Keeper service (`plangraph keeper-policy serve-merge-refresh`) after you
-install a release.
+Restart the Keeper service (`plangraph keeper-policy serve-merge-refresh`)
+after installing a release. Scheduled merge jobs wait for Keeper to return.
+
+## Installation watches
+
+During apply, Keeper visits known watches and retries failed saves before
+paging through retained runs. The journal reports `install_watch` for saves
+and `install_watch_save_failed` for failures. Preview leaves receipts intact.
+Keeper withdraws prior proof and keeps readiness pending until Stage 2d binds
+the writer, reviewed head, PR and merge run, the pinned deployment scope is
+available, and controller-owned transport can carry the receipts.
+
+The reducer measures two hours of healthy observations, or 24 hours for core
+pipeline components. Activation, boot or long-running invocation changes and
+gaps over 20 minutes break continuity. A coverage revision can advance within
+the same activation. Observed failures survive host recovery and loss of
+landing authority. A verified empty scope records `no_install` with the
+selected landing's acceptance digest.
+
+### Close on the watch
+
+The scheduled merge-only close reads the newest install receipt of the
+controller for each item (same repository, any run that names the item). An
+item whose receipt is `pending` or `failed`, or `installed` without a finished
+watch on every computer, is refused with `evidence_unverified` and a reason that
+starts with `install_watch:`. An `installed` or `no_install` receipt lets the
+close go on, and the closed row carries `install_proof` (run, state, acceptance
+digest, observation time). An item no receipt names keeps the merge-only rules.
+A computer without a landing registry file, or that is not the single
+orchestration host, has no watch and closes as before. When the registry exists
+but the controller's repository or receipt folder cannot be read, the items of
+the last good read stay held with the reason
+`install_watch: KEY held, the controller's receipts are unreadable (...)`;
+other items close as before. The keys of the last good read are saved in
+`install-watch-keys` under the Keeper's `STATE_DIRECTORY`, so a restart keeps
+them. Without a saved read every scheduled close is held, with the same reason
+and the words `no earlier read is saved`. A run entry, install receipt or landing
+receipt that cannot be read, and a receipt folder that vanished after items were
+known, count as unreadable. The proof read for the close is the one stored. A
+close whose landing named no merge commit is matched to a later failure by run.
+
+### A watch that fails after the close
+
+The close keeps its `install_proof` (with repository and merge commit) as an
+`install_proof` row of `keeper_deployment_audit`. In each scheduled apply the
+Keeper reads the closes with such a row and no `install_fault` row. When the
+newest receipt of the item, for the same repository and the same merge commit, is
+`failed`, it writes one `install_fault` row (item, repository, merge commit,
+receipt and a reason) in one statement that skips an existing row, so a repeat or
+a crash leaves one. The pass report lists the faults under `install_faults` until
+an open regression item (`corrects` the closed item) answers them.
+
+The Keeper files no incident itself: its identity `system` holds no right to.
+`incident` needs role `l1` or `router` (`src/plangraph/keeper/store_cards.py:37`),
+and creating the regression item needs `_may_manage`
+(`src/plangraph/keeper/store.py:340-347`, called at
+`src/plangraph/keeper/store_create.py:181`). A session with the l1 or router
+profile files the incident on the done item; the hook opens the
+`<ID>-REGRESSION-<n>` item and the report ends. Items closed by hand or without a
+proof are never read. The item itself stays `done`: the true reopen is open work
+of `KEEPER-REVERT-FALSE-CLOSE`.
 
 ## Scheduled close during a refresh
 

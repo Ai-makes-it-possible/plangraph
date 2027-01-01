@@ -19,6 +19,9 @@ Admission requires an item named in the launch card or brief. The spawning proce
 `PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a
 primary item, the first admitted key supplies it for run records.
 
+See [ordinary native receiver startup](spawner/PLACEMENT-RECEIVER-CAPACITY-GRANT-RETURN.md)
+for replay handling and corrected standalone build pins.
+
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
 host profile. The presence of `placement`, including an empty object, identifies a placement probe.
 It fixes local hardware at one writer place and supplies a
@@ -86,7 +89,8 @@ A writer place does not raise a run's priority: a placed run starts below the
 host's own work ([priority of fleet work](operations/run-priority.md)).
 
 A spawn card may carry `writer_cap`; the feeder sets it to the limit it admitted
-against. Under the admission lock the spawner counts every run record of the
+against. A [trial pick](writer-feeder.md#trial-picks) seals that cap for inspection.
+Under the admission lock the spawner counts every run record of the
 computer that holds a writer place against that cap: native writers, hand runs,
 fleet sessions and controllers. The fleet sampler uses the same record rule.
 Review, research, queued, unknown, stopped, ended, released and remote records

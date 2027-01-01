@@ -28,6 +28,7 @@ mod disk_used;
 mod feeder;
 use feeder::known_absences as feeder_error_absences;
 mod feeder_notice;
+mod feeder_pick_store;
 #[cfg(test)]
 mod feeder_schedule_tests;
 pub(super) mod feeder_shadow;
@@ -195,7 +196,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         always_failing::ID => always_failing::evaluate(ctx),
         merged_open::ID => merged_open::evaluate(ctx),
         sessions_waiting::ID => sessions_waiting::evaluate(ctx),
-        feeder_shadow::ID => feeder_shadow::evaluate(ctx),
+        feeder_shadow::ID => feeder_pick_store::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
             feeder::evaluate(ctx)
@@ -230,7 +231,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
 /// The subjects a reading saw to be over, which end also while something else is unreadable.
 pub(super) fn known_absences<'a>(id: &str, data: &'a Value) -> Vec<&'a str> {
     match id {
-        feeder_shadow::ID => feeder_shadow::known_absences(data),
+        feeder_shadow::ID => feeder_pick_store::known_absences(data),
         "feeder.error" => feeder_error_absences(data),
         sessions_waiting::ID => sessions_waiting::absences(data),
         telemetry::ID => telemetry::absences(data),

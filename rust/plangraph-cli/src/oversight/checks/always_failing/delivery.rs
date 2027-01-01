@@ -160,18 +160,24 @@ fn end_unknown(
     }
 }
 
-/// Write what the Keeper does not hold yet; a group that ended leaves once that is recorded.
+pub(super) struct Delivery {
+    pub(super) active: BTreeMap<String, Option<String>>,
+    pub(super) failures: Vec<String>,
+}
+
+/// Return ownership from the lookup and confirmed writes that drive the lifecycle.
 pub(super) fn deliver(
     keeper: &mut dyn Incidents,
     groups: &mut Groups,
     runs: &[Run],
     host: &str,
     succeeded: &dyn Fn(&str) -> Option<i64>,
-) -> Result<(), String> {
+) -> Result<Delivery, String> {
     let items = keeper
         .items()
         .map_err(|error| format!("keeper items unreadable: {error}"))?;
     let mut failed = Vec::new();
+    let mut active = BTreeMap::new();
     end_unknown(keeper, &items, groups, host, succeeded, &mut failed);
     let mut done = Vec::new();
     for (subject, group) in groups.iter_mut() {
@@ -190,16 +196,17 @@ pub(super) fn deliver(
                 done.push(subject.clone());
                 Ok(())
             }),
-            None => open(keeper, &items, group, runs, &opened, current, host).map(drop),
+            None => open(keeper, &items, group, runs, &opened, current, host).map(|item| {
+                active.insert(subject.clone(), item.map(str::to_owned));
+            }),
         };
         failed.extend(sent.err().map(|error| format!("{subject}: {error}")));
     }
     for subject in done {
         groups.remove(&subject);
     }
-    if failed.is_empty() {
-        Ok(())
-    } else {
-        Err(failed.join(" | "))
-    }
+    Ok(Delivery {
+        active,
+        failures: failed,
+    })
 }

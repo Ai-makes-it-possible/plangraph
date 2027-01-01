@@ -61,6 +61,7 @@ same admitted item keys at the commit hook and trailer gate, including approved 
 The native turn clears the previous turn's hook refusal before starting Codex
 on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
+The batch watcher reads the lease binding from the saved admission after a spawner restart. It sends the acquiring run ID for grants that Keeper tied to that run.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.
 
@@ -113,7 +114,17 @@ lease held (holder pid N)`), `since` and later `ended`. Every wait ends before
 ends the wait at once. After the bound the run ends `BLOCKED` with exit 12 and
 `cargo_lease_timeout`, which names the live holder; it is not retried as a
 preparation error. The launch itself takes no lease. The worker releases the writer
-lease before host push preflight and acquires a target lease for the Git push.
+lease before host push preflight. For managed publication it builds and checks
+the hook installer before taking the writer control lock. Under that lock, the
+worker rechecks ownership, refreshes older hooks and runs the native check.
+The policy build releases the shared primary lease once the private copy and
+digest are ready. On Linux the worker keeps that copy and its protected
+checkout in private storage until Git finishes. The hook verifies the live
+publisher, worktree, head, base and executable before reusing the copy for its
+own checks. An invalid handoff stops the push. The worker releases control
+after transport. If the protected base changes before managed replay, the
+publisher releases control and retries once with fresh policy for the
+same reviewed head.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
 process still references the target; without that evidence the target stays for the sweep. The [batch writer](../skills/batch-writer/SKILL.md) sets the workflow; the native worker drives its deployed steps in `rust/pg-spawnd/src/native_writer.rs`. The worker reads the writer's status file for each batch item. A turn that commits
@@ -548,6 +559,9 @@ A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
+On Unix, the affected plan builds `pg-spawnd` before running the
+`keeper_events` integration tests. The routed fixture needs that executable
+even on a fresh checkout. Python fixtures that also need it share the build.
 Changes to the review launch path select the `pg-spawnd` prompt transport
 integration test even when the test-reference lookup finds nothing. It starts
 the real launch adapter with the checkout-built policy CLI. Launch and readiness
@@ -639,3 +653,5 @@ so headings in the brief body cannot add work to the batch.
 The lane publication helper validates a green stamp for the exact head and
 prepares the destination ref and designated receipt ref for an atomic push.
 The caller supplies the remote endpoint and owns the publication attempt.
+
+The managed hook protocol stays at version 1 until every host runs the CLI that answers version 2, so an older CLI keeps being accepted during the rollout.

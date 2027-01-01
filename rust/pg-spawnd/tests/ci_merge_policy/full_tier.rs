@@ -171,18 +171,15 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
         }
     });
     let expected = BTreeMap::from([
-        "helper/if",
         "new-code-lang/steps/actions/cache/restore@v4/if",
         "new-code-lang/steps/Require MIGRATION on a keeper schema rise/if",
         "pytest/strategy/matrix/include",
         "pytest/steps/Check nonempty selection/with/command",
-        "pytest/steps/Fleet projection helper/with/shared",
         "pytest/steps/pytest (affected_tests.py run)/with/command",
         "pytest/steps/Python tests that read a changed page/if",
         "pytest/steps/Upload general Python per-test durations/if",
         "pytest-postgres/strategy/matrix/include",
         "pytest-postgres/steps/Check nonempty collection/with/command",
-        "pytest-postgres/steps/Fleet projection helper/with/shared",
         "pytest-postgres/steps/pytest (affected_tests.py run, contract suite + keeper storage tests on Postgres)/with/command",
         "pytest-postgres/steps/Upload Postgres per-test durations/if",
         "rust-test/steps/Report Rust tests nearing their timeout/if",
@@ -372,6 +369,9 @@ fn postgres_fixtures_run_only_integration_and_lifecycle_tests() {
     assert!(
         keeper.contains("kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))")
     );
+    assert!(keeper.contains(
+        "package(plangraph-cli) & kind(lib) & test(~keeper_rules::claim_activity_tests::spawner_claims::)"
+    ));
     assert!(spawner.contains("(package(pg-spawnd) & kind(test))"));
     assert!(targets.contains("--bin pg-spawnd"));
     assert!(spawner.contains(

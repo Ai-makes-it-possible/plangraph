@@ -30,7 +30,7 @@ impl Exec for Recorder {
             .borrow_mut()
             .push(format!("{tool:?} {}", args.join(" ")));
         let word = |n: usize| args.get(n).map(String::as_str).unwrap_or("");
-        match (tool, word(0), word(1)) {
+        match (&tool, word(0), word(1)) {
             // The route lists the weaker leg first: the scores decide the planner.
             (Tool::Spawner, "route", _) => Ok(json!({"legs":[
                 {"id":"first-listed", "roles":["implement","orchestrate"]},

@@ -25,6 +25,18 @@ fn seed_registry(config: &Path, role: &str) {
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
 }
 
+/// Exercise the shipped schedule with a fixture-only PATH and no Keeper endpoint.
+fn due_command(home: &Path) -> std::process::Command {
+    #[cfg(unix)]
+    for probe in ["journalctl", "systemctl", "ps"] {
+        pg_worker_core::executable_test_support::write_private_executable(
+            home.join(probe),
+            "#!/bin/sh\nexit 0\n",
+        );
+    }
+    oversight_command(home)
+}
+
 #[test]
 fn due_check_uses_deploy_roles_with_environment_precedence() {
     for (env_role, file_role, matches) in [
@@ -44,12 +56,13 @@ fn due_check_uses_deploy_roles_with_environment_precedence() {
             include_str!("../fixtures/oversight/feeder-error.jsonl"),
         )
         .unwrap();
-        let mut command = oversight_command(home.path());
+        let mut command = due_command(home.path());
         if let Some(role) = env_role {
             command.env("PG_HOST_ROLES", role);
         }
         let output = command.args(["run", "--due"]).output().unwrap();
         assert!(output.status.success(), "{output:?}");
+        assert_builtin_scheduled_checks(home.path());
         let inbox = oversight(home.path(), &["inbox", "--role", "overseer"]);
         assert_eq!(inbox.contains("feeder.error"), matches, "{inbox}");
     }
@@ -62,7 +75,7 @@ fn due_check_refuses_unknown_env_or_file_role_before_heartbeat() {
         let config = home.path().join(".config/plangraph");
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("host-roles"), file_role).unwrap();
-        let mut command = oversight_command(home.path());
+        let mut command = due_command(home.path());
         if let Some(role) = env_role {
             command.env("PG_HOST_ROLES", role);
         }
@@ -80,12 +93,13 @@ fn due_checks_use_the_registry_fallback_when_xdg_is_empty() {
     let home = tempfile::tempdir().unwrap();
     seed_feeder(home.path());
     seed_registry(&home.path().join(".config/plangraph"), "worker");
-    let output = oversight_command(home.path())
+    let output = due_command(home.path())
         .env("XDG_CONFIG_HOME", "")
         .args(["run", "--due"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    assert_builtin_scheduled_checks(home.path());
     assert!(oversight(home.path(), &["inbox", "--role", "overseer"]).contains("feeder.error"));
 }
 
@@ -100,14 +114,24 @@ fn xdg_roles_and_inventory_use_the_same_location() {
     let xdg = home.path().join("xdg");
     seed_registry(&xdg.join("plangraph"), "worker");
     for args in [&["run", "--due"][..], &["inbox", "--hosts", "all"][..]] {
-        let output = oversight_command(home.path())
+        let output = due_command(home.path())
             .env("XDG_CONFIG_HOME", &xdg)
             .args(args)
             .output()
             .unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
     }
+    assert_builtin_scheduled_checks(home.path());
     assert!(oversight(home.path(), &["inbox", "--role", "overseer"]).contains("feeder.error"));
+}
+
+fn assert_builtin_scheduled_checks(home: &Path) {
+    let path = home.join(".local/state/plangraph/oversight/heartbeat.json");
+    let heartbeat: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert!(
+        heartbeat["checks"].get("oversight.stale").is_some(),
+        "the built-in scheduled registry did not run: {heartbeat}"
+    );
 }
 
 #[test]
@@ -119,7 +143,7 @@ fn due_checks_refuse_a_malformed_or_invalid_role_registry() {
         if diagnostic == "hosts.json" {
             fs::write(config.join("hosts.json"), "{").unwrap();
         }
-        let output = oversight_command(home.path())
+        let output = due_command(home.path())
             .args(["run", "--due"])
             .output()
             .unwrap();
@@ -179,7 +203,7 @@ fn a_self_alias_lists_each_finding_once() {
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     // An SSH that reaches this same host.
     let own = format!(
-        "#!/bin/sh\nexec {} oversight inbox --role overseer --json\n",
+        "#!/bin/sh\nprintf 'called\\n' >> \"$HOME/ssh-called\"\nexec {} oversight inbox --role overseer --json\n",
         env!("CARGO_BIN_EXE_plangraph")
     );
     write_private_executable(home.path().join("ssh"), &own);
@@ -194,6 +218,7 @@ fn a_self_alias_lists_each_finding_once() {
     let output = String::from_utf8(output.stdout).unwrap();
     let listed = output.matches(" feeder.error count=").count();
     assert_eq!(listed, 1, "{output}");
+    assert!(!home.path().join("ssh-called").exists(), "{output}");
 }
 
 /// The forced `host.load` only reads: a queued message stays queued and the client never starts.

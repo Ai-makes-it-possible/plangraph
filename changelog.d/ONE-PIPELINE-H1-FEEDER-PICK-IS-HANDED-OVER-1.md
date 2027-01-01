@@ -1,0 +1,1 @@
+- Record feeder pick-store faults in shadow samples alongside ordinary proposals so oversight can report the fault.

@@ -1,5 +1,7 @@
 //! The launch of one session on this host, after admission.
 
+mod ready;
+
 use super::{
     cargo_env, compose_batch, external_run, identity,
     paths::{io_text, normalize, read_text, resolve, shell_quote, var, Paths},
@@ -142,18 +144,20 @@ pub(super) fn local(
     } else {
         None
     };
-    let seq = if let Some(resume) = resume {
-        resume.seq
+    let (seq, reserved) = if let Some(resume) = resume {
+        (resume.seq, Vec::new())
     } else if args.dry {
-        0
+        (0, Vec::new())
+    } else if request.ready().is_some() {
+        ready::reserve_seq(paths, request)?
     } else if let Some(given) = var("FLEET_SESSION_SEQ")
         .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|n| *n > 0)
     {
-        given
+        (given, Vec::new())
     } else {
-        storage::next_seq(&paths.state)?
+        (storage::next_seq(&paths.state)?, Vec::new())
     };
     let name = resume.map_or_else(
         || Cow::Owned(format!("{}-{seq:04}", args.role)),
@@ -279,7 +283,8 @@ pub(super) fn local(
     if let Some(pin) = &pin {
         pin.revalidate()?;
     }
-    let output = Command::new(argv[0])
+    let mut command = Command::new(argv[0]);
+    command
         .args(&argv[1..])
         .stdin(Stdio::inherit())
         .current_dir(&args.cwd)
@@ -288,24 +293,18 @@ pub(super) fn local(
         .env("FLEET_SESSION_NAME", &args.role)
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
-        .env_remove("FLEET_DEFER_RECORD")
-        .output();
-    let output = match output {
-        Ok(output) => output,
-        Err(_) => {
-            lifecycle.finish("failed", 127, Some("launch_unavailable"))?;
-            log("failed", Some(&name));
-            eprintln!("fleet-launch: launch executable unavailable");
-            return Ok(2);
-        }
-    };
-    let stdout = normalize(&String::from_utf8_lossy(&output.stdout));
-    let stderr = normalize(&String::from_utf8_lossy(&output.stderr));
-    // A writer may be running after a successful launch, even if the output below fails:
-    // only an acknowledged stop releases its claims.
+        .env_remove("FLEET_DEFER_RECORD");
+    let (output, peers, launched_ms) =
+        match ready::run(request, paths, command, seq, &reserved, launched_ms) {
+            Ok(result) => result,
+            Err(failure) => return failure.report(lifecycle, admission, &name, out),
+        };
+    // A writer may be running after a successful launch, even if writing its result fails.
     if output.status.success() {
         claims.started();
     }
+    let stdout = normalize(&String::from_utf8_lossy(&output.stdout));
+    let stderr = normalize(&String::from_utf8_lossy(&output.stderr));
     write!(out, "{stdout}")?;
     io::stderr().write_all(stderr.as_bytes())?;
     if !output.status.success() {
@@ -314,14 +313,21 @@ pub(super) fn local(
         lifecycle.finish("failed", code, Some("launch_failed"))?;
         return Ok(code);
     }
-    let sid = match identity::session_id(&stdout, &name, launched_ms, &args.cwd, &paths.home)
-        .and_then(|id| {
-            id.or_else(|| resume.map(|resume| resume.id.clone()))
-                .ok_or_else(|| identity::missing_session_detail(&stdout, &stderr).into())
-        }) {
+    let identity = match identity::session_id(
+        &stdout,
+        &name,
+        launched_ms,
+        &args.cwd,
+        &paths.home,
+        peers.as_ref(),
+    )
+    .and_then(|id| {
+        id.or_else(|| resume.map(|resume| identity::Resolved::new(&resume.id, None)))
+            .ok_or_else(|| identity::missing_session_detail(&stdout, &stderr).into())
+    }) {
         Ok(sid) => sid,
         Err(detail) => {
-            if let Some(job) = identity::background_job_id(&stdout) {
+            if let Some(job) = identity::background_job_id(&stdout).filter(|_| peers.is_none()) {
                 let stopped = process::capture(
                     Command::new(argv[0])
                         .args(["stop", job])
@@ -345,6 +351,12 @@ pub(super) fn local(
             return Ok(2);
         }
     };
+    let sid = &identity.id;
+    if let Some(proof) = peers.as_ref() {
+        if let Err(failure) = ready::check_successor(request, proof, sid) {
+            return failure.report(lifecycle, admission, &name, out);
+        }
+    }
     if !log("started", Some(&name))
         && storage::ledger(admission, true, "started", Some(&name)).is_err()
     {
@@ -352,6 +364,10 @@ pub(super) fn local(
     }
     writeln!(out, "fleet-launch: session {name}")?;
     lifecycle.save("session_id", json!(sid))?;
+    if peers.is_some() {
+        lifecycle.save("background_job_id", json!(identity.job))?;
+    }
+    let same_session = resume.is_some_and(|resume| resume.id.eq_ignore_ascii_case(sid));
     let spec = storage::publish(
         request,
         paths,
@@ -364,10 +380,10 @@ pub(super) fn local(
         },
         &name,
         seq,
-        (&lifecycle, Some(&sid)),
+        (&lifecycle, &identity, same_session, launched_ms),
     )?;
-    settings.follow_collector(&paths.home, &sid, Path::new(&args.cwd));
-    storage::setup(paths, &spec, caps, request.worker, &sid, &name)?;
+    settings.follow_collector(&paths.home, sid, Path::new(&args.cwd));
+    storage::setup(paths, &spec, caps, request.worker, sid, &name)?;
     writeln!(out, "fleet-launch: started {sid}")?;
     Ok(0)
 }

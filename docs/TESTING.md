@@ -137,8 +137,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   Full runs use four general shards and six on PostgreSQL. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
   The Python shards start after the job that builds the shared release helper,
-  so a waiting shard holds no runner. Affected runs skip that job and run their
-  shards. After a failed helper the shards are skipped and ci-gate is red. A
+  so a waiting shard holds no runner. Every run that selects Python shards, full
+  or affected, builds the helper in that one job; a shard that finds no whole
+  helper of its tree fails and never compiles it. After a failed helper the shards are skipped and ci-gate is red. A
   failed `postgres-fixtures-build` (merge runs only) skips `postgres-fixtures`
   and keeps ci-gate red too; the shared-helper rules replay both verdicts.
   The shared release helper stages its binary from the runner's Cargo target,
@@ -501,6 +502,8 @@ The Keeper PostgreSQL job runs both part-credit service tests in
 `keeper_events`. A missing service fails either test. The general Nextest
 `ci` profile leaves these two cases to the PostgreSQL job while keeping the
 part-credit dry run.
+The same job selects the Keeper spawner lease authorization unit tests and
+runs their database scenarios with the disposable service DSN.
 The `postgres-fixtures` job runs the batch graph cases in
 `keeper_storage_schema`. The runner checks `PLANGRAPH_TEST_PG_DSN` at runtime
 and reports those cases as ignored when the setting is absent. To run them

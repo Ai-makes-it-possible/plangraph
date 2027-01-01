@@ -153,6 +153,7 @@ fn exercise_worktree_reservation(lose_claim: bool) {
         },
         detail: Admission {
             launch_claimed: Some(ITEMS.map(str::to_owned).into()),
+            run_bound: false,
             implicit_launch: None,
             claimant: "fixture".into(),
             epochs: ITEMS.map(|key| (key.into(), 7)).into(),

@@ -92,6 +92,59 @@ paused = false                                        # true: it may stand still
 state_files = ["~/work/*/STATE.md"]                   # `*` matches any run of characters
 ```
 
+### Work places
+
+```toml
+[work_places]
+hand_writer_root = "/example/work/writers"
+build_root = "/example/build/cargo"
+must_not_grow = ["/example/shared"]
+```
+
+Use existing absolute directories or paths starting with `~/`. The
+`must_not_grow` list contains the mount paths whose contents must not grow.
+The [work places component](setup-components.md#work-places) validates the
+declaration before general setup starts repairs. An unreadable site file or
+malformed top-level work-place declaration stops setup. A nested
+`work_places` key in an unrelated table does not select the component.
+Native writers require configured build mounts. For ordered releases, set
+the explicit Cargo target to the first writable mount's output directory.
+Setup refuses a Cargo target that contains another configured build mount.
+General apply reads the site and consumer settings again after other repairs.
+Setup revalidates pending assignments under the settings lock and reports the
+current consumer overrides.
+Setup compares the shared file bytes with its snapshot just before replacement
+and stops if it detects a change. A writer holding the same settings lock
+serializes with setup. An editor that saves without the lock can still write
+between the final comparison and replacement. Dry-run verifies the settings
+directory and lock path when it finds assignments to add. A satisfied file can
+be checked or applied from a read-only directory.
+
+Place the Cargo target and its pool outside hand-writer scan roots. Keep
+the hand-writer root separate from sweep roots, managed seat roots in the
+local host registry, and worktree mount roots from the local profile. For
+interactive builds, the spawner, and the shipped host-sync service, setup
+checks candidate build mounts against the exclusion boundaries. The site
+build root must be among the usable targets
+when mounts are configured. A pinned list uses its first mount. Use one
+spelling per mount, including any trailing slash. The native spawner needs
+a real Cargo pool directory. A mounted primary cannot be a symbolic link.
+For local release builds, `CARGO_TARGET_DIR` in `host-sync.env` must match
+a possible placement for the release service, which can differ from the
+site's writer target. Setup can skip this check if the `build_host` in
+`host-sync.json` supplies verified `plangraph`, `pg-spawnd` and required
+hooks for the cached `origin/main` revision.
+Explicit `PLANGRAPH_CARGO_TARGET_DIR` overrides must already be directories.
+Current disk pressure and free space are evaluated when a build runs.
+
+An empty operator cleaner list disables hand-writer scanning unless a consumer
+has a separate override. Cargo expands operator targets starting with `~/`.
+An operator override of `PLANGRAPH_HAND_WRITER_ROOT` must name an existing
+absolute directory outside `must_not_grow`. Setup reports
+`no-placement-reader` because the setting has no checkout placement consumer.
+The installed service environment and mount identity of legacy directories
+require separate verification.
+
 ## Commands that read it
 
 | Command | Keys | Replaces |
@@ -230,11 +283,17 @@ branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` 
 watcher outcomes of `plangraph resume-digest JOB`.
 The `== Deployment` section prints one line, `deploy-not-live N` with the count per host,
 or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
-It also shows the messages sent to the predecessor that the successor must see. They are found
-through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
-([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).
-[`handoff-check`](fleet-sync.md#handoff-check) reads the card header and the
-session list through the same code, so both name the same predecessor and runs.
+The digest reads [messages for the successor](SESSION-LIFECYCLE.md#messages-the-successor-must-see)
+using fleet launch records in `ROUTING_STATE_DIR`. For a ready handover,
+use the digest command in the startup prompt. It binds the outgoing session
+to its verified card before the launch record appears. Repeat a preview
+after the outgoing session stops to pick up late messages. In the launch
+record, `predecessor_session_id` identifies the outgoing session even if
+another session has a higher number. Without that field, the digest uses session
+numbers. If only a snapshot of the card survives and the original write
+time is unknown, the digest keeps the messages without a time cutoff.
+[`handoff-check`](fleet-sync.md#handoff-check) also reads the card header
+and session list.
 Each Git tree shows the tracked Python line counts for the committed tip and
 the previous UTC day's closing revision when available.
 
@@ -308,3 +367,5 @@ When the destination host profile has worktree drives, `host-run` uses
 shared linked checkout lifecycle, reports cleanup failures with the command
 result, and updates the checkout row when the work-copy registry is configured.
 `work_dir` supplies the checkout location for hosts without worktree drives.
+
+When the command runs for one spawner run, `plangraph keeper` reads the run id from `PG_CLAIM_RUN_ID` and sends it with claim, renewal and return.

@@ -1,0 +1,1 @@
+- Save a sealed writer pick during explicitly enabled feeder shadow trials and show it in readback. Record store faults alongside the ordinary proposal.

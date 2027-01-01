@@ -45,12 +45,6 @@ fn sqlite_statements(sql: &str) -> Vec<String> {
 impl<'py> Fixture<'py> {
     /// A Store with one goal, one lane under it and the Keeper rules not yet bound.
     pub(super) fn unbound(py: &'py Python) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(
-            root.path().join("DECISIONS.md"),
-            "| D-1 | demo | Harbour lamps stay red. | operator | old rule |\n",
-        )
-        .unwrap();
         let builtins = py.module("builtins").unwrap();
         let sqlite = py.module("sqlite3").unwrap();
         let conn = sqlite
@@ -86,6 +80,16 @@ impl<'py> Fixture<'py> {
                 }
             }
         }
+        Self::with_conn(py, conn, tempfile::tempdir().unwrap())
+    }
+
+    /// Use the same Store and item definitions on a fixture database.
+    pub(super) fn with_conn(py: &'py Python, conn: Object<'py>, root: tempfile::TempDir) -> Self {
+        std::fs::write(
+            root.path().join("DECISIONS.md"),
+            "| D-1 | demo | Harbour lamps stay red. | operator | old rule |\n",
+        )
+        .unwrap();
         for (name, role, projects) in [("router", "router", "[]"), ("lead", "l1", "[\"demo\"]")] {
             let row = py.json(&json!([name, role, projects])).unwrap();
             let insert = py

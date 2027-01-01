@@ -255,9 +255,10 @@ A kept path is listed with its reason, for example `changed too recently`,
 `Cargo target is leased`. The cache-only pass of `host-sync` takes Cargo targets
 of finished clones with the same six-hour and 15-minute ages.
 
-On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
-of canonical absolute directories in the user configuration file
-`plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
+On Linux, the [work places setup component](setup-components.md#work-places)
+sets `PLANGRAPH_HAND_WRITER_ROOTS` in `plangraph/hand-writer-reaper.env` from the
+site's hand-writer root. An existing list of canonical absolute directories
+is kept. Each root contains the writer clones as
 immediate children. With the setting absent, the scheduled pass has no candidates.
 An unreadable or malformed settings file stops the scheduled hand-writer pass
 and the disk hygiene apply or preview pass. Host-sync can still reclaim

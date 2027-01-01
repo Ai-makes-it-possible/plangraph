@@ -26,14 +26,72 @@ for the local inbox. Run `plangraph oversight collect` to refresh the
 overseer's remote snapshots without displaying the findings.
 WSL entries use the registered distribution and guest PATH for both collection
 and acknowledgement. A fresh report remains visible if its cache cannot be
-written. On a cache miss the acknowledgement command looks up the finding
-in the live inboxes.
+written. The fleet inbox compares openings before revisions. A clear or
+acknowledgment from a previous opening cannot hide a reopened alarm, even
+if the old copy has a higher revision. Refreshing a cache keeps an open
+finding until a verified report from its emitter supersedes it. Both text
+and JSON views reconcile copies before applying `--open` or `--actionable`.
 
-Use `plangraph oversight ack ID --item KEY` to link a finding to the item
-tracking its fix. An acknowledged finding leaves the actionable view.
-The full inbox retains it and continues to record whether the signal
-persists or recovers. After recovery, use
+Collectors request visible findings first, then read archived fixes in
+pages. If a later page fails, the inbox marks the runner stale and keeps
+the alarms already received. A partial reply cannot clear a cached alarm.
+
+The text inbox and resume digest show one open row for each combination of
+check ID, emitting host and signal key. The row totals the counts of its
+visible findings and shows the earliest first-seen time. Its main ID comes
+from the most recently seen finding, with ties resolved by ID. The `ids=`
+field lists all the findings that contribute to the row. In a fleet inbox,
+copies of the same finding contribute once.
+
+An audited registry edit can assign a check's `owner_role` and `owner_item`
+together. The item uses a `project:item` key. Delivery subscriptions in
+`to` are independent of ownership. The fleet inbox uses the registry of
+the host that emitted the finding. Rows with retired host labels or missing
+registry metadata remain visible with ownership marked `unavailable`. A
+confirmed empty assignment appears as `unassigned`. The always-failing check
+verifies that a recorded incident has a current opening on an open Keeper
+item. The inbox shows the registry role when the registry assigns that same
+item. Otherwise the incident role is `unavailable`. An acknowledgment leaves
+that ownership available to other open findings for the same cause.
+
+For a remote finding or a reopened local finding, use the emitter and
+opening displayed on the row. Run
+`plangraph oversight ack ID --host EMITTER --opening OPENING --item KEY`.
+Use the same selection with `--fix SHA` to record a fix. An initial local
+opening also accepts `plangraph oversight ack ID --item KEY` when unambiguous.
+A stale or interrupted fleet snapshot leaves fetched alarms visible and
+marks the source stale.
+The emitter checks the opening time and reopen count under the inbox
+write lock and confirms the same opening before acknowledgment succeeds.
+If the finding reopened, refresh the inbox and inspect the new opening
+before acknowledging it or recording a fix. An unreachable emitter or a
+reply without opening confirmation also causes the command to fail.
+Upgrade emitters before using remote acknowledgment from a newer collector.
+
+The actionable view continues to show other unacknowledged findings for
+the cause. The full inbox retains
+the acknowledgment and continues to record whether the signal persists
+or recovers. `inbox --json` returns the individual finding records for
+collection and acknowledgment routing. After recovery, use
 `plangraph oversight ack ID --fix SHA` to record the fix commit.
+
+The scheduled runner prints `DELETION-CANDIDATE` lines and records the
+same candidates in `runs.jsonl` under `deletion_candidates`. A check without
+a registry assignment or an owning incident appears after 86,400 covered
+seconds and while the last complete red sample is fresh. The first red
+sample starts at zero. Consecutive complete red samples must be at most
+one check period plus one runner tick apart, and each interval earns at
+most one period. Green, incomplete or failed observations, longer gaps,
+period changes, a scheduled pass observing a check is disabled, removed or
+inapplicable, and clock reversal break coverage. Checkpoint write failures
+appear in diagnostics. An active checkpoint failure makes the runner exit
+unsuccessfully after publishing the other observations. Due checks can
+still report recovery when both heartbeat and checkpoint writes fail.
+If the heartbeat cannot record the coverage break, the runner saves the affected
+reset directly before sampling. Findings and checkpoints from the pass are saved
+before attempting heartbeat renewal. Forced reads add no coverage and clear stale
+coverage when they no longer confirm red. Resolve a candidate through an
+audited registry edit that assigns ownership or removes the check.
 
 To inspect one signal, run `plangraph oversight run --check ID`.
 Urgent transitions notify the configured recipient roles through
@@ -96,6 +154,8 @@ reading that saw it. It is answered by `ANSWER:` on the line or on an indented l
 A question that is unanswered for an hour is reported with its file and line. With no state file
 configured the check stays blind and names that.
 
+The inbox sources are kept in `rustfmt` form, which the format check of the pull request enforces.
+
 ## Queue runner offer
 
 The `ci.variables` finding for `CI_QUEUE_LINUX_POOL` gives the age of an expired
@@ -150,6 +210,7 @@ On each attended pass, read `plangraph oversight run --check feeder.shadow`
 and `plangraph oversight inbox --hosts all`. The comparison reports recent
 failed evaluations, missing hosts, idle places, and feeder writers without a
 permitted start.
+A pick-store fault raises its own warning and leaves the placement comparison available.
 The all-host view reads latest comparison evidence for local and remote
 scheduled hosts even when the inbox has no findings. Missing or stale
 comparisons are shown for each scheduled host. A live feeder-origin writer whose

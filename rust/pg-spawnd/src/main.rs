@@ -1,6 +1,9 @@
 #[cfg(test)]
 #[path = "../../test_support/build_host.rs"]
 mod build_host;
+#[cfg(all(test, unix))]
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
@@ -8,6 +11,7 @@ mod test_python;
 mod adapter;
 mod agent_view;
 mod agent_view_disks;
+mod agent_view_harness;
 mod agent_view_journal;
 mod agent_view_liveness;
 mod agent_view_measure;
@@ -44,6 +48,9 @@ mod health_report_rows;
 mod host_tools;
 mod install_check;
 mod jobs;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/common/keeper_cli.rs"]
+mod keeper_cli_fixture;
 mod lab;
 mod land_go;
 mod land_go_shell;

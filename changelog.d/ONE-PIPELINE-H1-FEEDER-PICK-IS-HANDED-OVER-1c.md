@@ -1,0 +1,2 @@
+- Hold a feeder pick on every raw line that reads as a question heading, unless a closed top-level fence at column zero holds it or its section is exactly one `none` line, and hold scopes that overlap GitHub workflows.
+- Prove with a generated-text test that no pick is sealed while the plain-line reading of the Keeper holds.

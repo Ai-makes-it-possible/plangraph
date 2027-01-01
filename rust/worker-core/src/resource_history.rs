@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+pub mod harness;
+
 pub const FILE: &str = "resource-history.json";
 pub const SLOT: i64 = 300;
 pub const HOUR: i64 = 3600;
@@ -66,27 +68,30 @@ impl Frame {
     }
 }
 
-/// Count writers at work on one computer. An unreadable computer or run list gives no count;
-/// a run list with single invalid records was read.
+/// Count verified running writers. A missing run directory may still have proven hand
+/// writers from the process scan, but it cannot establish a zero count.
 fn writers(row: &Value) -> Option<u32> {
+    let mut failed = row["failed_sources"].as_array().into_iter().flatten();
     let unread = row["readable"] != true
-        || row["failed_sources"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|failed| failed["source"] == "runs" && failed["reason"] != "invalid");
+        || failed.clone().any(|source| {
+            source["source"] == "processes"
+                || source["source"] == "runs"
+                    && !matches!(source["reason"].as_str(), Some("missing" | "invalid"))
+        });
     let at_work = row["agents"]
         .as_array()
         .filter(|_| !unread)?
         .iter()
         .filter(|agent| {
-            matches!(agent["role"].as_str(), Some("implement" | "fix"))
+            agent["role"].as_str().is_some_and(harness::writer_role)
                 && matches!(
                     agent["state"].as_str(),
                     Some("running" | "waiting" | "blocked")
                 )
         });
-    u32::try_from(at_work.count()).ok()
+    let count = u32::try_from(at_work.count()).ok()?;
+    let missing = failed.any(|source| source["source"] == "runs" && source["reason"] == "missing");
+    (count > 0 || !missing).then_some(count)
 }
 
 /// Keep finite nonnegative measurements, including a real zero.

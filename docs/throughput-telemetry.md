@@ -103,6 +103,7 @@ but missing, or that is no database, as unreadable.
 
 | Source | Out of date when |
 | --- | --- |
+| `harness_sessions` | the inventory inbox is older than 15 minutes or its newest in-scope session is older than 24 hours |
 | `writer_records` | the newest record is older than 24 hours |
 | `quota` | the newest observation is older than 3 hours |
 | `keeper_snapshot` | it was generated before the tick's cutoff |
@@ -114,6 +115,36 @@ leaves them out and a later tick with a snapshot fills them, with the releases
 observed in them. `throughput report`
 counts such an hour as zero items until then. Writer records that are out of date
 still give their rows.
+
+## Collecting harness sessions
+
+`pg-spawnd agents-view` reads Codex rollouts and Claude project transcripts
+within its inventory budget. A private host checkpoint records offsets and the
+directory frontier so the next poll can continue a partial sweep. The scan
+normally looks back seven days and finishes an in-progress sweep against its
+original cutoff. Linux resumes at a directory cookie. The portable reader
+checkpoints entry counts and replays the prefix when it reopens a directory.
+Malformed or oversized complete lines are counted as skipped
+and later lines can still supply usage. A partial sweep, read error, or invalid
+wire row is recorded as incomplete coverage.
+
+Each host offers up to 256 summaries per poll, prioritizing settled sessions
+and rotating through the least recently offered ones. Checkout branch and
+brief item are bound when first seen. A recorded role and item take precedence,
+and resolution of a missing repository can be retried. The repository is the
+`origin` address in the checkout's own Git configuration file; no Git process
+starts, and an address that needs a rewrite rule stays unresolved. The private reply
+carries a session digest, repository digest, times, attribution and token
+counters. Codex supplies cumulative usage and turn boundaries. Claude supplies
+per-message counters and is settled after an hour without activity.
+
+The controller accumulates pages in its private `agents-harness-inbox.json`
+for seven days across inventory polls. The throughput collector stores closed
+sessions for the configured repository in SQLite, excluding sessions already
+represented by native writer records. It records host coverage, skipped lines,
+pending pages, and unknown repository counts. The session store takes newer
+attribution even with the same token count, retains the largest observed usage,
+and updates the UTC day totals affected by a timestamp correction.
 
 ## Time to merge
 

@@ -317,9 +317,9 @@ fn start(
     let service = services(repo.clone(), batch, base.clone(), run, repository);
     let starter = args.get("registration_starter").unwrap_or(&Value::Null);
     crate::lane_admit::check_starter(starter)?;
-    let claimant = service.principal(Some(deadline.work))?;
+    let (claimant, run_bound) = service.keeper_identity(Some(deadline.work))?;
     let finish = |grants: &[Grant]| {
-        let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
+        let revisions = service.admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
             return Err("writer admission timed out before saving the Keeper revisions".into());
         }
@@ -345,6 +345,7 @@ fn start(
                 claimant: claimant.clone(),
                 implicit_launch: implicit.map(str::to_owned),
                 launch_claimed: Some(items.iter().cloned().collect()),
+                run_bound: grants.iter().any(|grant| grant.run_bound),
                 epochs: grants
                     .iter()
                     .map(|grant| (grant.key.clone(), grant.epoch))
@@ -365,7 +366,7 @@ fn start(
         base: base.clone(),
         claimant: claimant.clone(),
         items: items.to_vec(),
-        request: Services::new_claim_request(),
+        request: Services::new_claim_request(run_bound),
         grants: None,
     };
     pending.acquire(state, run, &service, deadline, finish)
@@ -459,6 +460,7 @@ mod tests {
                             },
                             detail: Admission {
                                 launch_claimed: Some(["demo:ONE".into()].into()),
+                                run_bound: false,
                                 implicit_launch: None,
                                 claimant: "fixture-principal".into(),
                                 epochs: [("demo:ONE".into(), 7)].into(),
@@ -838,7 +840,7 @@ pub(super) mod pending {
                 base: "1".repeat(40),
                 claimant: "fixture".into(),
                 items: vec!["demo:ONE".into()],
-                request: Services::new_claim_request(),
+                request: Services::new_claim_request(true),
                 grants: None,
             };
             let service = |pending: &PendingClaim| {
@@ -846,6 +848,7 @@ pub(super) mod pending {
                 service.tool_path = format!("{}:/usr/bin:/bin", state.display());
                 service
             };
+            crate::keeper_cli_fixture::bridge(state);
             write_private_executable(
                 state.join("pg"),
                 r#"#!/bin/sh
@@ -855,14 +858,14 @@ pub(super) mod pending {
         test -s runs/run-fixture/pending-batch-claim.json || exit 98
         printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> claims
         touch held
-        printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
+        printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}\n' "$PG_CLAIM_RUN_ID";;
     snapshot) touch snapshot-request; sleep 20;;
     release)
         test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 97
         touch release-request
         if [ ! -f ready ]; then sleep 20; fi
         rm held
-        printf '{}';;
+        printf '{"key":"%s"}' "$3";;
     *) exit 99;;
     esac
     "#,

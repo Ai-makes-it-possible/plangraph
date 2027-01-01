@@ -1,2 +1,5 @@
 ["plangraph keeper-policy question-report"]
 documentation = "docs/keeper/question-parts.md#report-of-old-questions"
+
+["keeper apply_ops question reference scope"]
+documentation = "docs/keeper/question-parts.md#batch-rehomes"

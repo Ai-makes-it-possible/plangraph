@@ -10,7 +10,7 @@ use crate::session::{
     process,
     restart::{
         cli::{process_start, Machine},
-        lifecycle::{row_is_live, Ctx, Host},
+        lifecycle::{row_is_live, session_rows, Ctx, Host},
         successor::{self, Outcome},
     },
 };
@@ -18,7 +18,8 @@ use pg_worker_core::{host_command, host_policy_copy::FILENAME};
 use serde_json::Value;
 use std::{
     cell::RefCell,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     thread,
     time::{Duration, SystemTime},
@@ -27,24 +28,30 @@ use std::{
 /// The longest one other computer may delay the pass.
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Whether every element is a session row: one that names a session and says whether it runs
-/// (`status` for an interactive session, `state` for a background one). A list with anything
-/// else is no session list: a row that cannot be judged would pass for a dead session.
-pub(super) fn session_rows(rows: &[Value]) -> bool {
-    let says = |row: &Value, keys: &[&str]| {
-        keys.iter()
-            .any(|key| row[*key].as_str().is_some_and(|s| !s.is_empty()))
-    };
-    rows.iter()
-        .all(|row| says(row, &["sessionId", "id", "name"]) && says(row, &["status", "state"]))
-}
-
 /// The worker map of the daemon roster, refused when the file exists but is not one or a worker
 /// names no process. No file means no daemon and no workers.
 pub(super) fn check_daemon_roster(path: &Path) -> io::Result<Value> {
-    let bytes = match fs::read(path) {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        // A configured roster may be a symlink. The resolved target must still be regular.
+        let target = fs::canonicalize(path)?;
+        if !fs::metadata(&target)?.is_file() {
+            return Err(io::Error::other(
+                "daemon roster target is not a regular file",
+            ));
+        }
+        crate::record_file::open_record(&target)?.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let bytes = match read() {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Value::Null),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && fs::symlink_metadata(path)
+                    .is_err_and(|entry| entry.kind() == io::ErrorKind::NotFound) =>
+        {
+            return Ok(Value::Null);
+        }
         Err(error) => {
             return Err(io::Error::other(format!(
                 "daemon roster unreadable: {error}"

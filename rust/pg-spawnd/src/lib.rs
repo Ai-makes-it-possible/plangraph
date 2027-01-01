@@ -17,6 +17,7 @@ pub mod lane_claim;
 pub mod lane_guard;
 pub mod lane_keeper;
 pub mod lane_launch;
+pub mod native_batch_landing;
 pub mod pyjson;
 pub mod record_file;
 pub mod role_header;
