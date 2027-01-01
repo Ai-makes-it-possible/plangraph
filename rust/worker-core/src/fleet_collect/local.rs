@@ -167,6 +167,10 @@ fn assert_disk_projection(disk: Option<DiskSpace>, refusal: Option<&str>) {
     assert_eq!(host["load1"], local["probe"]["load1"]);
     assert_eq!(host["mem_available_mb"], local["probe"]["mem_available_mb"]);
     assert!(host["observation_error"].is_null());
+    assert!(!state.join("runs").exists());
+    assert_eq!(local["running_writers"], 0);
+    assert_eq!(host["running_writers"], 0);
+    assert_eq!(host["placement_open"], true);
     assert_eq!(host["readiness_refusal"].as_str(), refusal);
     assert_eq!(
         host["work_free_bytes"].as_u64(),
