@@ -1,12 +1,18 @@
 //! Publish the shared placement request after the fleet histories have settled.
-use crate::admission::{
-    host_ready_age, reading_age, shadow::write_writer_checked, Demand, HostReading,
+use crate::{
+    admission::{
+        reading_age,
+        shadow::{readiness_age, write_writer_checked},
+        Demand, HostReading,
+    },
+    hosts::HostEntry,
 };
 use serde_json::{json, Value};
 use std::{cell::Cell, io, path::Path, time::Duration};
 
 /// One host's result and the history outcome recorded alongside it in the journal.
-pub(super) struct CollectedHost {
+pub(super) struct CollectedHost<'a> {
+    pub host: &'a HostEntry,
     pub reading: HostReading,
     pub checked_at: Option<Duration>,
     pub runs: Option<u64>,
@@ -14,19 +20,13 @@ pub(super) struct CollectedHost {
     pub history_error: Option<String>,
 }
 
-impl CollectedHost {
+impl CollectedHost<'_> {
     /// Keep the existing readiness window and refuse fractional time beyond its boundary.
     fn readiness_age(&self, now: Duration) -> Result<(), String> {
         let Some(checked_at) = self.checked_at else {
             return Ok(());
         };
-        let age = now
-            .checked_sub(checked_at)
-            .ok_or_else(|| "unknown: future readiness".to_owned())?;
-        let seconds = age
-            .as_secs()
-            .saturating_add(u64::from(age.subsec_nanos() != 0));
-        host_ready_age(seconds, 0)
+        readiness_age(now, checked_at)
     }
 
     /// A collected reading may serve placement only while it is within the shared age limit.
@@ -41,19 +41,11 @@ impl CollectedHost {
     /// collection: no measurements, no capabilities, and the age as the observation error.
     fn refuse_old_snapshot(&mut self, now: Duration) {
         if let Err(reason) = self.snapshot_age(now) {
-            let old = std::mem::take(&mut self.reading);
             self.checked_at = None;
             self.reading = HostReading {
-                host: old.host,
-                host_class: old.host_class,
-                ts: old.ts,
                 reachable: true,
-                placement_open: old.placement_open,
-                controller: old.controller,
-                placement_fallback: old.placement_fallback,
-                mem_floor_mb: old.mem_floor_mb,
                 observation_error: Some(reason),
-                ..HostReading::default()
+                ..super::empty_reading(self.host, self.reading.ts)
             };
         }
     }
@@ -105,7 +97,7 @@ pub(super) fn write(
     state: &Path,
     clock: &impl Fn() -> Duration,
     demand: Demand,
-    hosts: &mut [CollectedHost],
+    hosts: &mut [CollectedHost<'_>],
 ) -> io::Result<()> {
     let mut now = clock();
     loop {
