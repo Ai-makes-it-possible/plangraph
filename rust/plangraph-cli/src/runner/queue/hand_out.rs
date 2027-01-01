@@ -5,15 +5,16 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The pool jobs of a merge-group run in hand-out order, each with the suites that start it, as the workflow
-/// step names them: the builds that other jobs wait for, `rust`, then the replay tests. A job without a free
-/// runner goes to GitHub. No test shard is listed: its tests read /proc of other processes and start user
-/// scopes, and a pool runner mounts /proc with hidepid=invisible and its service has no user systemd bus.
-pub(super) const JOBS: [(&str, &[&str]); 4] = [
-    ("postgres-fixtures-build", &["CI_QUEUE_PYTEST_POSTGRES"]),
-    ("helper", &["CI_QUEUE_PYTEST", "CI_QUEUE_PYTEST_POSTGRES"]),
-    ("rust", &["CI_QUEUE_RUST"]),
-    ("rust-spike", &["CI_QUEUE_RUST_SPIKE"]),
-];
+/// step names them: the replay tests. A job without a free runner goes to GitHub. The two builds that other
+/// jobs wait for, `postgres-fixtures-build` and `helper`, are not listed: a pool run starts them with an
+/// empty target, cargo home and compiler cache, and four of them broke their 30 minute limit on 2026-12-31
+/// (each cost a merge run); on GitHub the same build takes 17 to 23 minutes. `rust` is not listed either:
+/// its merge-run job took 29 to 30 minutes on the loaded pool and 13.6 to 18.7 on GitHub, where a job waited
+/// 3 seconds to 7 minutes for a runner (median 98 seconds over 229 jobs). They return here when a warm pool
+/// run is proven faster. No test shard is listed: its tests read /proc
+/// of other processes and start user scopes, and a pool runner mounts /proc with hidepid=invisible and its
+/// service has no user systemd bus.
+pub(super) const JOBS: [(&str, &[&str]); 1] = [("rust-spike", &["CI_QUEUE_RUST_SPIKE"])];
 
 /// Only the first attempt is served: a repeat of failed jobs reuses the outputs of the attempt before.
 pub(super) fn attempt(number: &str, run: &str) -> Result<u64, &'static str> {

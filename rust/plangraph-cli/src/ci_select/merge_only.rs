@@ -8,7 +8,7 @@ const JOBS: [(&str, &[&str], bool); 13] = [
     (
         "Fleet projection helper (one release build)",
         &["pytest", "pytest-postgres"],
-        true,
+        false,
     ),
     ("Python tests, general", &["pytest"], false),
     ("UI tests in headless Chromium", &["browser"], false),
