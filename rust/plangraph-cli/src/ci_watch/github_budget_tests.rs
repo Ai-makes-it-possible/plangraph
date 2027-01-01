@@ -154,12 +154,7 @@ fn only_completed_attempts_and_commit_objects_are_immutable() {
     let sha = "a".repeat(40);
     let attempt = "repos/o/r/actions/runs/1/attempts/3";
     assert!(immutable(false, attempt, done, false));
-    assert!(!immutable(
-        false,
-        attempt,
-        "{\"status\":\"queued\"}",
-        false
-    ));
+    assert!(!immutable(false, attempt, "{\"status\":\"queued\"}", false));
     assert!(!immutable(false, "repos/o/r/actions/runs/1", done, false));
     assert!(!immutable(
         false,
@@ -216,7 +211,10 @@ fn an_unchanged_jobs_listing_becomes_final_when_its_attempt_is_completed() {
     let attempt = "repos/o/r/actions/runs/7/attempts/2";
     let jobs = "repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100";
     let body = "{\"total_count\":1,\"jobs\":[{\"status\":\"completed\"}]}";
-    fetch(dir.path(), jobs, 1, &mut |_: &[&str]| Ok(answer("\"b\"", "", body))).unwrap();
+    fetch(dir.path(), jobs, 1, &mut |_: &[&str]| {
+        Ok(answer("\"b\"", "", body))
+    })
+    .unwrap();
     let mut done = |_: &[&str]| Ok(answer("\"a\"", "", "{\"status\":\"completed\"}"));
     fetch(dir.path(), attempt, 2, &mut done).unwrap();
     let mut same = |_: &[&str]| Ok(out(1, NOT_MODIFIED, ""));
@@ -236,8 +234,13 @@ fn a_response_cut_off_after_its_headers_is_an_error_and_is_never_stored() {
     let dir = tempfile::tempdir().unwrap();
     let sha = "c".repeat(40);
     let commit = format!("repos/o/r/git/commits/{sha}");
-    let mut run =
-        |_: &[&str]| Ok(out(1, "HTTP/2.0 200 OK\r\nEtag: \"a\"\r\n\r\n{\"sha\":\"cc", ""));
+    let mut run = |_: &[&str]| {
+        Ok(out(
+            1,
+            "HTTP/2.0 200 OK\r\nEtag: \"a\"\r\n\r\n{\"sha\":\"cc",
+            "",
+        ))
+    };
     assert!(fetch(dir.path(), &commit, 1, &mut run).is_err());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
@@ -271,7 +274,11 @@ fn the_probe_runs_through_the_callers_executor() {
         seen.push(args.join(" "));
         Ok(out(1, "", ""))
     };
-    let refused = out(1, "{\"errors\":[{\"message\":\"API rate limit exceeded\"}]}", "");
+    let refused = out(
+        1,
+        "{\"errors\":[{\"message\":\"API rate limit exceeded\"}]}",
+        "",
+    );
     let token = "t-probe";
     let scoped = scoped_dir(Some(token)).unwrap();
     assert!(refusal(&refused, true, Some(token), &mut run).is_some());

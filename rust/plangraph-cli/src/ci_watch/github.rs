@@ -81,7 +81,9 @@ fn probe(token: Option<&str>) -> impl FnMut(&[&str]) -> Result<Output, String> +
         }
         let left = DEADLINE
             .get()
-            .map_or(Duration::from_secs(30), |at| at.saturating_duration_since(Instant::now()))
+            .map_or(Duration::from_secs(30), |at| {
+                at.saturating_duration_since(Instant::now())
+            })
             .min(Duration::from_secs(30));
         if left.is_zero() {
             return Err("gh time limit reached".into());

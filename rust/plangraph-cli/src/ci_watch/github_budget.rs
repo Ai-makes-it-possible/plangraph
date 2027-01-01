@@ -407,8 +407,12 @@ fn note_limit(dir: &Path, now: i64, run: &mut Run<'_>, graphql: bool) -> String 
     let fallback = now + 60;
     // The refused pool always gets a reset ahead of now (a minute when GitHub names none); the
     // other pool keeps what it had.
-    limit.core = core.or((!graphql).then_some(fallback)).unwrap_or(limit.core);
-    limit.graphql = graph.or(graphql.then_some(fallback)).unwrap_or(limit.graphql);
+    limit.core = core
+        .or((!graphql).then_some(fallback))
+        .unwrap_or(limit.core);
+    limit.graphql = graph
+        .or(graphql.then_some(fallback))
+        .unwrap_or(limit.graphql);
     if !read_only() && std::fs::create_dir_all(dir).is_ok() {
         if let Ok(bytes) = serde_json::to_vec(&limit) {
             let _ = crate::atomic::write(&dir.join("limit.json"), &bytes);
