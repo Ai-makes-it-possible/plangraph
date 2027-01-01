@@ -24,12 +24,16 @@ pub(super) mod spawnd;
 #[path = "live_verdict.rs"]
 mod verdict;
 use limit::{rest, wait, Limit, QUERY_LIMIT};
-use process::{file_name, replaced, work};
+use process::{
+    answers, cache_clients, cache_socket, definition, file_name, predates, replaced, work,
+};
 use sightings::overdue;
 use spawnd::SPAWND;
 
 /// Keeper has its own restart rule, so it is only reported here.
 const KEEPER: &str = "plangraph-keeper.service";
+/// The compiler cache server: its work is the compiles that use it, outside its control group.
+const SCCACHE: &str = "plangraph-sccache.service";
 /// List services on replaced files and, with `restarts`, restart the idle ones. Fails on an unready
 /// spawner, on a service that cannot be checked and, with `restarts`, on one stale past the limit;
 /// one service's error does not end the sweep. A dry run only reports. Returns false when this host
@@ -127,7 +131,12 @@ impl Sweep<'_> {
             None if asked => return self.settle(unit, None, ""),
             // The Keeper restarts itself and is only reported for a replaced program.
             None if unit != KEEPER => match self.redefined(unit)? {
-                Some(why) => (None, why),
+                Some(why) if self.loaded(unit)? => (None, why),
+                Some(why) => {
+                    let why = format!("{why}; the manager has not loaded the installed file");
+                    self.not_live.insert(unit.into(), why);
+                    return Ok(());
+                }
                 None => return Ok(()),
             },
             None => return Ok(()),
@@ -159,15 +168,37 @@ impl Sweep<'_> {
     /// Why a service that runs an unchanged program is stale anyway: its process started before
     /// its installed unit file was written, so it still runs the older definition.
     fn redefined(&self, unit: &str) -> Result<Option<String>, String> {
-        let started = systemctl(&[
+        // A timestamp that cannot be read leaves the service unclassified.
+        let Ok(started) = systemctl(&[
             "show",
             "--timestamp=us+utc",
             "--property=ExecMainStartTimestamp",
             "--value",
             unit,
-        ])?;
-        Ok(predates(&started, &self.dir.join(unit))
+        ]) else {
+            return Ok(None);
+        };
+        Ok(predates(&started, &definition(&self.dir, unit))
             .then(|| "started before its installed unit file was written".to_owned()))
+    }
+
+    /// Whether the manager has loaded the installed definition of `unit`: after a reload, its
+    /// fragment is the installed file and no reload is needed. Only then does a restart bring up
+    /// the new definition.
+    fn loaded(&self, unit: &str) -> Result<bool, String> {
+        if !self.dry_run {
+            systemctl(&["daemon-reload"])?;
+        }
+        let shown = systemctl(&["show", "--property=FragmentPath,NeedDaemonReload", unit])?;
+        let value = |key: &str| {
+            shown
+                .lines()
+                .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+                .map(str::trim)
+        };
+        let installed = definition(&self.dir, unit);
+        Ok(value("NeedDaemonReload") == Some("no")
+            && value("FragmentPath").is_some_and(|path| Path::new(path) == installed))
     }
 
     /// Record a service that is not serving from the installed file.
@@ -210,6 +241,13 @@ impl Sweep<'_> {
         } else {
             work(pid)
         };
+        let work = match work {
+            Some(mut own) if unit == SCCACHE => cache_clients(pid).map(|clients| {
+                own.extend(clients);
+                own
+            }),
+            other => other,
+        };
         match &work {
             Some(work) if !work.is_empty() => println!("BUSY {unit}: {}", work.join(", ")),
             Some(_) if self.dry_run => println!("PLAN restart {unit}"),
@@ -233,20 +271,6 @@ impl Sweep<'_> {
             Some("drained" | "hold_unknown_work") | None => Ok(false),
             Some(failed) => Err(failed.to_owned()),
         }
-    }
-}
-
-/// Whether a process start time (systemd `us+utc` form) is older than the last write of `file`.
-/// A time or file that cannot be read predates nothing.
-fn predates(started: &str, file: &Path) -> bool {
-    let written = fs::metadata(file)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|age| i64::try_from(age.as_micros()).ok());
-    match (crate::land::deploy_run::exit_micros(started), written) {
-        (Some(start), Some(written)) => start < written,
-        _ => false,
     }
 }
 
@@ -384,6 +408,9 @@ fn settle(
             Err(why) if !is_pid_alive(pid, None).unwrap_or(true) => absent(why),
             Err(why) | Ok(Some((_, why))) => ControlFlow::Continue(Settled::Unready(why)),
             Ok(None) if launching => absent("has not started the installed program".to_owned()),
+            Ok(None) if unit == SCCACHE && !cache_socket().is_some_and(|path| answers(&path)) => {
+                absent("its daemon does not answer on its socket".to_owned())
+            }
             Ok(None) if unit != SPAWND => ControlFlow::Break(Settled::Live(None)),
             Ok(None) => match verdict::ready(home, pid, end, restarts) {
                 Ok(answer) => ControlFlow::Break(Settled::Live(Some(answer))),
@@ -415,30 +442,4 @@ fn systemctl_within(args: &[&str], limit: Duration) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&reply.stdout).into_owned())
-}
-
-#[cfg(test)]
-mod redefined_tests {
-    use super::predates;
-    use std::time::{Duration, UNIX_EPOCH};
-
-    /// A service is stale when it started before its unit file was written, and only then.
-    #[test]
-    fn a_process_older_than_its_unit_file_is_stale() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("job.service");
-        let handle = std::fs::File::create(&file).unwrap();
-        // 2026-01-01 00:00:10 UTC.
-        handle
-            .set_modified(UNIX_EPOCH + Duration::from_secs(1_767_225_610))
-            .unwrap();
-        assert!(predates("Thu 2026-01-01 00:00:09.999999 UTC", &file));
-        assert!(!predates("Thu 2026-01-01 00:00:10 UTC", &file));
-        assert!(!predates("Thu 2026-01-01 00:00:11 UTC", &file));
-        assert!(!predates("", &file));
-        assert!(!predates(
-            "Thu 2026-01-01 00:00:09 UTC",
-            &dir.path().join("absent.service")
-        ));
-    }
 }

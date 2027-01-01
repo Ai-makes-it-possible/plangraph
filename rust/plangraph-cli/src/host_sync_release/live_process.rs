@@ -130,3 +130,120 @@ fn a_descendant_is_work_only_in_the_services_own_control_group() {
     assert!(own);
     assert!(!scoped);
 }
+
+/// Whether a process start time (systemd `us+utc` form) is older than the last write of `file`.
+/// A time or file that cannot be read predates nothing.
+pub(super) fn predates(started: &str, file: &Path) -> bool {
+    let written = fs::metadata(file)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|age| i64::try_from(age.as_micros()).ok());
+    match (crate::land::deploy_run::exit_micros(started), written) {
+        (Some(start), Some(written)) => start < written,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod redefined_tests {
+    use super::predates;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    /// A service is stale when it started before its unit file was written, and only then.
+    #[test]
+    fn a_process_older_than_its_unit_file_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("job.service");
+        let handle = std::fs::File::create(&file).unwrap();
+        // 2026-01-01 00:00:10 UTC.
+        handle
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_767_225_610))
+            .unwrap();
+        assert!(predates("Thu 2026-01-01 00:00:09.999999 UTC", &file));
+        assert!(!predates("Thu 2026-01-01 00:00:10 UTC", &file));
+        assert!(!predates("Thu 2026-01-01 00:00:11 UTC", &file));
+        assert!(!predates("", &file));
+        assert!(!predates(
+            "Thu 2026-01-01 00:00:09 UTC",
+            &dir.path().join("absent.service")
+        ));
+    }
+}
+
+/// The file that defines `unit`: its own, or the template of an instance.
+pub(super) fn definition(dir: &Path, unit: &str) -> PathBuf {
+    let own = dir.join(unit);
+    match unit.split_once('@') {
+        Some((stem, _)) if !own.exists() => dir.join(format!("{stem}@.service")),
+        _ => own,
+    }
+}
+
+/// Compiles of this user that use the cache server `server` but run outside its control group:
+/// cargo, rustc and sccache client processes. Unknown when the process list cannot be read.
+pub(super) fn cache_clients(server: u32) -> Option<Vec<String>> {
+    use std::os::unix::fs::MetadataExt;
+    let own = fs::metadata("/proc/self").ok()?.uid();
+    let mut listed = Vec::new();
+    for entry in fs::read_dir("/proc").ok()?.filter_map(Result::ok) {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let (Ok(meta), Ok(comm)) = (
+            fs::metadata(format!("/proc/{pid}")),
+            fs::read_to_string(format!("/proc/{pid}/comm")),
+        ) else {
+            continue;
+        };
+        listed.push((pid, meta.uid(), comm.trim().to_owned()));
+    }
+    Some(clients_in(server, own, &listed))
+}
+
+fn clients_in(server: u32, own: u32, listed: &[(u32, u32, String)]) -> Vec<String> {
+    listed
+        .iter()
+        .filter(|(pid, uid, comm)| {
+            *pid != server && *uid == own && matches!(comm.as_str(), "cargo" | "rustc" | "sccache")
+        })
+        .map(|(pid, _, comm)| format!("{comm} pid {pid}"))
+        .collect()
+}
+
+/// Whether a daemon accepts connections on its socket.
+pub(super) fn answers(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_ok()
+}
+
+/// The cache server's socket of this user, as its unit names it.
+pub(super) fn cache_socket() -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let uid = fs::metadata("/proc/self").ok()?.uid();
+            Some(PathBuf::from(format!("/run/user/{uid}")))
+        })?;
+    Some(runtime.join("plangraph-sccache/socket"))
+}
+
+/// Compiles of this user, and not the server itself, are the cache's work.
+#[test]
+fn only_other_compiles_of_this_user_are_cache_clients() {
+    let listed = [
+        (10, 1000, "sccache".to_owned()),
+        (11, 1000, "sccache".to_owned()),
+        (12, 1000, "rustc".to_owned()),
+        (13, 1001, "cargo".to_owned()),
+        (14, 1000, "bash".to_owned()),
+    ];
+    assert_eq!(
+        clients_in(10, 1000, &listed),
+        ["sccache pid 11", "rustc pid 12"]
+    );
+}
