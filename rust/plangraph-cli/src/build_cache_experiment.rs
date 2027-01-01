@@ -392,45 +392,59 @@ fn config(args: &[String]) -> Result<(Config, String), String> {
         home: std::env::var_os("HOME").map(PathBuf::from),
     };
     let mut baseline = String::new();
-    let mut it = args.iter();
-    while let Some(flag) = it.next() {
-        let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
-        match flag.as_str() {
-            "--source" => config.source = std::path::absolute(value).map_err(|e| e.to_string())?,
-            "--work" => config.work = std::path::absolute(value).map_err(|e| e.to_string())?,
+    let mut given: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < args.len() {
+        let (flag, position) = (args[at].as_str(), at + 1);
+        let value = args
+            .get(at + 1)
+            .ok_or_else(|| format!("option {position} needs a value"))?;
+        at += 2;
+        let absolute = |path: &String| {
+            std::path::absolute(path)
+                .map_err(|_| format!("the path of option {position} is unusable"))
+        };
+        match flag {
+            "--source" => config.source = absolute(value)?,
+            "--work" => config.work = absolute(value)?,
             "--cargo" => config.cargo = value.into(),
             "--baseline" => baseline = value.clone(),
-            "--rounds" => config.rounds = value.parse().map_err(|_| "bad --rounds")?,
+            "--rounds" => config.rounds = value.parse().map_err(|_| "--rounds needs a number")?,
             "--build-args" => config.build = words(value)?,
             "--suite" => config.suite = words(value)?,
             "--variant" => {
+                let number = config.variants.len() + 1;
                 let mut parts = value.split(',');
                 let name = parts
                     .next()
                     .filter(|n| !n.is_empty())
-                    .ok_or("empty variant")?;
-                let env: Vec<(String, String)> = parts
-                    .map(|pair| {
-                        pair.split_once('=')
-                            .map(|(k, v)| (k.to_string(), v.to_string()))
-                            .ok_or_else(|| format!("variant setting {pair} needs KEY=VALUE"))
-                    })
-                    .collect::<Result<_, _>>()?;
-                if let Some((key, _)) = env
-                    .iter()
-                    .find(|(key, _)| TARGET_KEYS.contains(&key.as_str()))
-                {
-                    return Err(format!("variant setting {key} would move the owned target"));
+                    .ok_or_else(|| format!("variant {number} has no name"))?;
+                let mut env = Vec::new();
+                for (index, pair) in parts.enumerate() {
+                    let (key, value) = pair.split_once('=').ok_or_else(|| {
+                        format!(
+                            "setting {} of variant {number} needs the form KEY=VALUE",
+                            index + 1
+                        )
+                    })?;
+                    if TARGET_KEYS.contains(&key) {
+                        return Err(format!(
+                            "setting {} of variant {number} would move the owned target",
+                            index + 1
+                        ));
+                    }
+                    env.push((key.to_string(), value.to_string()));
                 }
-                if config.variants.iter().any(|v| v.name == name) {
-                    return Err(format!("variant {name} is given twice"));
+                if given.iter().any(|v| v == name) {
+                    return Err(format!("variant {number} repeats an earlier name"));
                 }
+                given.push(name.to_owned());
                 config.variants.push(Variant {
                     name: name.into(),
                     env,
                 });
             }
-            other => return Err(format!("unknown option {other}")),
+            _ => return Err(format!("option {position} is not known")),
         }
     }
     if config.source.as_os_str().is_empty() || config.work.as_os_str().is_empty() {
@@ -447,47 +461,122 @@ fn config(args: &[String]) -> Result<(Config, String), String> {
     if config.variants.len() < 2 || config.rounds == 0 {
         return Err("give at least two --variant and --rounds of 1 or more".into());
     }
-    if baseline.is_empty() {
-        baseline = config.variants[0].name.clone();
+    let chosen = if baseline.is_empty() {
+        Some(0)
+    } else {
+        given.iter().position(|name| *name == baseline)
+    };
+    let chosen = chosen.ok_or("--baseline is not one of the variants")?;
+    // A variant is reported by a known cache mode name, else by its position.
+    for (index, variant) in config.variants.iter_mut().enumerate() {
+        if !CACHE_MODES.contains(&given[index].as_str()) {
+            variant.name = format!("variant-{}", index + 1);
+        }
     }
-    if !config.variants.iter().any(|v| v.name == baseline) {
-        return Err(format!("baseline {baseline} is not a variant"));
-    }
+    let baseline = config.variants[chosen].name.clone();
     Ok((config, baseline))
 }
 
-/// The arguments as they are reported: the password of a URL and the value of a setting named
-/// like a credential never reach the report.
-pub fn redact(args: &[String]) -> Vec<String> {
-    const NAMES: [&str; 5] = ["token", "password", "secret", "credential", "auth"];
-    args.iter()
-        .map(|arg| {
-            let mut shown = arg.clone();
-            if let Some((scheme, rest)) = arg.split_once("://") {
-                let host = rest.split('/').next().unwrap_or(rest);
-                if let Some((_, after)) = host.rsplit_once('@') {
-                    shown = format!("{scheme}://<redacted>@{after}{}", &rest[host.len()..]);
-                }
-            }
-            // Every `name=value` part is read, so `--config=registry.token=VALUE` is covered too.
-            let mut kept = String::new();
-            let mut key = String::new();
-            let mut rest = shown.as_str();
-            while let Some((before, after)) = rest.split_once('=') {
-                key.push_str(&before.to_lowercase());
-                kept.push_str(before);
-                kept.push('=');
-                if NAMES.iter().any(|name| key.contains(name)) {
-                    kept.push_str("<redacted>");
-                    return kept;
-                }
-                key.clear();
-                rest = after;
-            }
-            kept.push_str(rest);
-            kept
+/// Names the report may print as variants.
+const CACHE_MODES: [&str; 4] = ["off", "local", "sccache", "shared"];
+const PROFILES: [&str; 4] = ["dev", "release", "test", "bench"];
+const TRIPLES: [&str; 5] = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-unknown-linux-musl",
+    "wasm32-unknown-unknown",
+];
+const SAFE_FLAGS: [&str; 13] = [
+    "--release",
+    "--lib",
+    "--bins",
+    "--tests",
+    "--workspace",
+    "--all-targets",
+    "--all-features",
+    "--no-default-features",
+    "--locked",
+    "--offline",
+    "--frozen",
+    "--no-run",
+    "--quiet",
+];
+const NOT_SHOWN: &str = "<not shown>";
+
+/// The package names of the source workspace: the only package values the report may print.
+fn packages(source: &Path) -> Vec<String> {
+    let Ok(members) = fs::read_dir(source.join("rust")) else {
+        return Vec::new();
+    };
+    members
+        .flatten()
+        .filter_map(|member| fs::read_to_string(member.path().join("Cargo.toml")).ok())
+        .filter_map(|manifest| {
+            let line = manifest
+                .lines()
+                .find(|line| line.starts_with("name = \""))?;
+            Some(
+                line.trim_start_matches("name = \"")
+                    .trim_end_matches('"')
+                    .to_owned(),
+            )
         })
         .collect()
+}
+
+/// The arguments as they are reported: a known flag is printed, its value only when it is a known
+/// package, profile, target triple, job count or the default feature, and every other argument
+/// only by its position.
+pub fn shown(args: &[String], packages: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < args.len() {
+        let arg = args[at].as_str();
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+            _ => (arg, None),
+        };
+        let safe = |value: &str| match flag {
+            "-p" | "--package" => packages.iter().any(|name| name == value),
+            "--profile" => PROFILES.contains(&value),
+            "--target" => TRIPLES.contains(&value),
+            "-j" | "--jobs" => value.len() <= 4 && value.bytes().all(|b| b.is_ascii_digit()),
+            "-F" | "--features" => value == "default",
+            _ => false,
+        };
+        let valued = [
+            "-p",
+            "--package",
+            "--profile",
+            "--target",
+            "-j",
+            "--jobs",
+            "-F",
+            "--features",
+        ];
+        if inline.is_none() && SAFE_FLAGS.contains(&arg) {
+            out.push(arg.to_owned());
+        } else if valued.contains(&flag) {
+            let value =
+                inline.or_else(|| args.get(at + 1).map(String::as_str).inspect(|_| at += 1));
+            match (value, inline) {
+                (Some(value), Some(_)) if safe(value) => out.push(format!("{flag}={value}")),
+                (Some(value), None) if safe(value) => {
+                    out.push(flag.to_owned());
+                    out.push(value.to_owned());
+                }
+                _ => {
+                    out.push(flag.to_owned());
+                    out.push(NOT_SHOWN.to_owned());
+                }
+            }
+        } else {
+            out.push(format!("<argument {} not shown>", at + 1));
+        }
+        at += 1;
+    }
+    out
 }
 
 /// What the trials ran on: the source revision, the toolchain and the effective arguments.
@@ -498,6 +587,7 @@ fn inputs(config: &Config) -> serde_json::Value {
             .ok()
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
+    let known = packages(&config.source);
     let mut git = Command::new("git");
     git.args(["rev-parse", "HEAD"]).current_dir(&config.source);
     let mut cargo = Command::new(&config.cargo);
@@ -505,8 +595,8 @@ fn inputs(config: &Config) -> serde_json::Value {
     serde_json::json!({
         "source_revision": said(git),
         "cargo_version": said(cargo),
-        "build_args": redact(&config.build),
-        "suite_args": redact(&config.suite),
+        "build_args": shown(&config.build, &known),
+        "suite_args": shown(&config.suite, &known),
         "rounds": config.rounds,
     })
 }

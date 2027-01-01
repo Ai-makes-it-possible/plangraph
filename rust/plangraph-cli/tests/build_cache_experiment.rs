@@ -1,29 +1,184 @@
 #![cfg(target_os = "linux")]
 use plangraph_cli::build_cache_experiment::{
-    cli, counts, recommend, redact, run, Config, Sample, Variant,
+    cli, counts, recommend, run, shown, Config, Sample, Variant,
 };
 use std::{fs, path::PathBuf};
 
-/// A URL's credentials and a credential-named setting are not written to the report.
+const PLANT: &str = "PLANTED-5f3c9a";
+
+/// The real program, with the planted value in every argument, setting and comma position.
+fn planted(dir: &std::path::Path, args: &[&str]) -> (i32, String) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .arg("build-cache-experiment")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let mut seen = String::from_utf8_lossy(&output.stdout).into_owned();
+    seen.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), seen)
+}
+
+/// No output, error or written report repeats a value that is not on the list of safe arguments.
 #[test]
-fn the_report_never_carries_a_credential() {
+fn the_report_and_the_errors_never_repeat_a_planted_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, cargo) = fake(dir.path(), WRITES);
+    let at = |name: &str| dir.path().join(name).display().to_string();
+    let (source, work, cargo) = (
+        source.display().to_string(),
+        at("work"),
+        cargo.display().to_string(),
+    );
+    let planted_args = format!(
+        "-p {PLANT} --profile {PLANT} --target={PLANT} -j {PLANT} --features {PLANT} \
+         --config registry.token={PLANT} --config={PLANT} --{PLANT} {PLANT}"
+    );
+    let variant = format!("{PLANT},{PLANT}=1,X_{PLANT}={PLANT}");
+    let named = format!("a,{PLANT}");
+    let open = format!("'{PLANT}");
+    let moved = format!("--target-dir {PLANT}");
+    let flag = format!("--{PLANT}");
+    let runs: Vec<Vec<&str>> = vec![
+        // A run to the end: every argument and setting carries the value.
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--cargo",
+            &cargo,
+            "--rounds",
+            "1",
+            "--build-args",
+            &planted_args,
+            "--suite",
+            &planted_args,
+            "--variant",
+            "off",
+            "--variant",
+            &variant,
+            "--baseline",
+            "off",
+        ],
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--variant",
+            &variant,
+            "--variant",
+            &variant,
+        ],
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--variant",
+            "off,A",
+            "--variant",
+            &variant,
+        ],
+        vec!["--source", &source, "--work", &work, "--variant", &named],
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--variant",
+            "a,CARGO_TARGET_DIR=x",
+            "--variant",
+            &variant,
+        ],
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--variant",
+            "a",
+            "--variant",
+            "b",
+            "--baseline",
+            PLANT,
+        ],
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--variant",
+            "a",
+            "--variant",
+            "b",
+            "--rounds",
+            PLANT,
+        ],
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--variant",
+            "a",
+            "--variant",
+            "b",
+            "--build-args",
+            &open,
+        ],
+        vec![
+            "--source",
+            &source,
+            "--work",
+            &work,
+            "--variant",
+            "a",
+            "--variant",
+            "b",
+            "--build-args",
+            &moved,
+        ],
+        vec!["--source", &source, "--work", &work, &flag, PLANT],
+        vec!["--source", &source, "--work", &work, PLANT],
+    ];
+    for args in runs {
+        let (_, seen) = planted(dir.path(), &args);
+        assert!(!seen.contains(PLANT), "{args:?} printed the value:\n{seen}");
+    }
+    // Nothing the run wrote repeats it either.
+    for entry in fs::read_dir(dir.path().join("work"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let text = fs::read_to_string(entry.path()).unwrap_or_default();
+        assert!(!text.contains(PLANT), "{:?}", entry.path());
+    }
+}
+
+/// Known safe arguments are printed; everything else only by its position.
+#[test]
+fn a_known_argument_is_printed_and_any_other_only_by_position() {
+    let known = vec!["plangraph-cli".to_owned()];
     let args: Vec<String> = [
+        "-p",
+        "plangraph-cli",
+        "--release",
+        "--profile=release",
+        "-j",
+        "8",
+        "-p",
+        "x",
         "--config",
-        "http.proxy=\"https://user:pw@proxy.example:3128/x\"",
-        "registry.token=abc",
-        "--config=registry.token=def",
-        "--features=x",
+        "a=b",
     ]
     .map(String::from)
     .to_vec();
-    let shown = redact(&args).join(" ");
-    assert!(
-        !shown.contains("pw@") && !shown.contains("abc") && !shown.contains("def"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("--features=x") && shown.contains("proxy.example"),
-        "{shown}"
+    assert_eq!(
+        shown(&args, &known).join(" "),
+        "-p plangraph-cli --release --profile=release -j 8 -p <not shown> <argument 9 not shown> <argument 10 not shown>"
     );
 }
 
