@@ -62,9 +62,13 @@ pub(super) fn registry_rows<'a>(
             key,
             answered_at: None,
         });
-        found.answered_at = found.answered_at.max(row["answered_at"].as_str());
+        found.answered_at = found.answered_at.max(registry_answer_time(row));
     }
     resolved
+}
+
+fn registry_answer_time(row: &Value) -> Option<&str> {
+    (row["registry_answer"] == true).then(|| row["answered_at"].as_str())?
 }
 
 /// Numbered copies identify collisions whose ordering cannot identify a computer.
@@ -133,7 +137,7 @@ pub(super) fn lost(
                 }
                 // A replacement might be any of the former masked rows.
             } else if row["registry"] == true {
-                anonymous_at = text("answered_at");
+                anonymous_at = registry_answer_time(row).map(str::to_owned);
             }
             true
         } else {
@@ -153,6 +157,7 @@ pub(super) fn lost(
             in_force: "unknown",
             running: None,
             reason: Some(reason.into()),
+            registry_answer: anonymous_at.is_some(),
             answered_at: anonymous_at,
             seen_on: None,
             registry,
@@ -219,11 +224,12 @@ pub(super) fn remember(
                     if valid_host(host) && host != hide::HIDDEN {
                         return None;
                     }
-                    previous_registry.get(row.id.as_str())?["answered_at"].as_str()
+                    registry_answer_time(previous_registry.get(row.id.as_str())?)
                 })
         } else {
             answered.get(row.id.as_str()).copied()
         };
         row.answered_at = at.map(str::to_owned);
+        row.registry_answer = row.registry && row.answered_at.is_some();
     }
 }

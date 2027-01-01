@@ -126,13 +126,13 @@ reports source availability on its charts.
 
 ## Registry load reports
 
-The resource collector reads each computer's numeric limits from its own validated admission registry.
-It reports unsigned whole numbers for the caps, session memory, and warm-up limits the
-registry contains. The publisher takes those readings from the private agent inventory and
-uses the verified export's catalogue to determine which rows and values to show. It masks
-computer names before writing Settings. Registry rows use **Read by this computer** to describe
-what the collector read. Admission would need to report its own effective limits to confirm
-what it applies. The public agent inventory omits the private readings.
+The writer placement service reports the local memory floor and effective writer
+cap after it publishes the placement request. The private inventory carries
+these values with the computer's identity and the time of the sample. Settings
+masks computer names before comparing these values with the registry. It ignores
+older disk-derived answers and their timestamps. Other limits stay unknown
+unless an independent service reports them. The public agent inventory omits
+the private readings.
 
 A match or difference requires a fresh reading and an unsigned integer from the registry
 snapshot the publisher validated. When validation succeeds, Settings removes receipt-only
@@ -140,7 +140,8 @@ limits that the snapshot omits. Explicitly named settings with a service reader 
 still appear when the registry omits their value.
 
 The collector orders overlapping collections by its own start times. It keeps the computer's
-answer time for display and marks unanswered limits stale, including when the admission
+answer time for display. Placement reports expire after 120 seconds, even if the
+inventory is read again. The collector marks unanswered limits stale when the admission
 registry is unavailable during collection. Once the registry returns, those limits stay stale
 until a collection refreshes them. The collector checks which keys still exist in the registry
 when it merges the inventory, so a ramp added during collection can keep its answer.

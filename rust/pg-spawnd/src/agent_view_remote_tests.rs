@@ -21,7 +21,7 @@ fn remote_registry_evidence_is_independent_of_agent_rows() {
     .unwrap();
     let bytes = |readable| {
         json!({"hosts":[{"host":"[redacted]","readable":readable,"agents":[]}],
-        FIELD:{"reported-near":[{"file":"hosts.json","host":"reported-near","at":20,
+        FIELD:{"reported-near":[{"source":"writer_placement_v1","file":"hosts.json","host":"reported-near","at":20,
             "values":[{"key":["hosts","reported-near","caps","mem_floor_mb"],"value":1024}]}]}})
         .to_string()
     };
@@ -53,7 +53,7 @@ fn settings_receipt_remote_keeps_ramps_added_during_collection() {
     };
     let before = registry(&host);
     let reply = json!({"hosts":[{"readable":true,"agents":[]}],
-        FIELD:{"reported-near":[{"file":"hosts.json","host":"reported-near","at":20,
+        FIELD:{"reported-near":[{"source":"writer_placement_v1","file":"hosts.json","host":"reported-near","at":20,
             "values":[{"key":["hosts","reported-near","warmup","ramp_mb","implement"],"value":512},
                       {"key":["hosts","reported-near","warmup","ramp_mb","review"],"value":640}]}]}});
     let routed = response_with_registry("route-near", reply.to_string().as_bytes(), Some(&before));

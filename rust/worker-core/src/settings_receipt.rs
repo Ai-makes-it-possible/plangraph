@@ -3,16 +3,26 @@
 use crate::hosts::HostRegistry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io, path::Path};
 
 pub const REGISTRY: &str = "hosts.json";
 pub const FIELD: &str = "settings_loads";
 pub const SSH_OPTION: &str = "--settings-receipts";
 const CLOCK_SKEW_SECONDS: i64 = 5;
+// The placement sampler runs every minute. This allows a delayed tick and collection.
+const PLACEMENT_MAX_AGE_SECONDS: i64 = 120;
+const PLACEMENT_RECEIPT: &str = "placement-shadow/settings-receipt.json";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    WriterPlacementV1,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
+    source: Source,
     pub file: String,
     pub host: String,
     pub at: i64,
@@ -58,35 +68,42 @@ pub fn registry_host<'a>(file: &str, key: &'a [String]) -> Option<&'a str> {
         .then_some(host.as_str())
 }
 
-impl Receipt {
-    /// Read the computer's allowlisted limits from its registry row.
-    pub fn registry(row: &Value, at: i64) -> Option<Self> {
-        let host = row["id"].as_str()?;
-        let values: Vec<_> = LIMITS
-            .iter()
-            .filter_map(|path| {
-                let value = path
-                    .iter()
-                    .try_fold(row, |node, part| node.get(*part))?
-                    .as_u64()?;
-                let key = ["hosts", host]
-                    .iter()
-                    .chain(path.iter())
-                    .map(|part| (*part).into())
-                    .collect();
-                Some(Reading { key, value })
+/// Publish the limits used in the local computer's writer placement sample.
+pub(crate) fn write_placement(
+    state: &Path,
+    host: &str,
+    at: u64,
+    mem_floor_mb: u64,
+    max_writers: u64,
+) -> io::Result<()> {
+    let receipt = Receipt {
+        source: Source::WriterPlacementV1,
+        file: REGISTRY.into(),
+        host: host.into(),
+        at: i64::try_from(at).map_err(io::Error::other)?,
+        collection_started_at: None,
+        stale: false,
+        values: [("mem_floor_mb", mem_floor_mb), ("max_writers", max_writers)]
+            .into_iter()
+            .map(|(name, value)| Reading {
+                key: ["hosts", host, "caps", name].map(str::to_owned).into(),
+                value,
             })
-            .collect();
-        (!values.is_empty()).then(|| Self {
-            file: REGISTRY.into(),
-            host: host.into(),
-            at,
-            collection_started_at: None,
-            stale: false,
-            values,
-        })
-    }
+            .collect(),
+    };
+    crate::run::record_io::atomic_write_private(
+        &state.join(PLACEMENT_RECEIPT),
+        &serde_json::to_vec(&receipt)?,
+    )
+}
 
+/// Read the last answer from the placement service, with its original timestamp.
+pub fn read_placement(state: &Path, now: i64) -> Option<Receipt> {
+    let value = crate::run::record_file::read_json(&state.join(PLACEMENT_RECEIPT)).ok()?;
+    Receipt::decode(&value, value["host"].as_str()?, now)
+}
+
+impl Receipt {
     /// Accept only readings from the named computer, allowing five seconds of clock skew.
     pub fn decode(value: &Value, host: &str, now: i64) -> Option<Self> {
         let mut receipt: Self = serde_json::from_value(value.clone()).ok()?;
@@ -98,6 +115,7 @@ impl Receipt {
         {
             return None;
         }
+        receipt.stale |= now.saturating_sub(receipt.at) > PLACEMENT_MAX_AGE_SECONDS;
         receipt
             .values
             .retain(|reading| registry_host(&receipt.file, &reading.key) == Some(host));
@@ -202,9 +220,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn answer(at: i64, value: u64) -> Receipt {
+        let encoded = json!({"source":"writer_placement_v1","file":"hosts.json","host":"near","at":at,
+            "values":[{"key":["hosts","near","caps","max_runs"],"value":value}]});
+        Receipt::decode(&encoded, "near", at).unwrap()
+    }
+
     #[test]
     fn settings_receipt_registry_scope_rejects_peers_and_unused_caps() {
-        let mut encoded = json!({"file":"hosts.json","host":"near","at":20,"values":[
+        let mut encoded = json!({"source":"writer_placement_v1","file":"hosts.json","host":"near","at":20,"values":[
             {"key":["hosts","near","caps","mem_floor_mb"],"value":512},
             {"key":["hosts","far","caps","mem_floor_mb"],"value":1024},
             {"key":["hosts","near","caps","arbitrary"],"value":4}
@@ -215,6 +239,9 @@ mod tests {
         assert!(Receipt::decode(&encoded, "far", 20).is_none());
         assert_eq!(Receipt::decode(&encoded, "near", 15).unwrap().at, 20);
         assert!(Receipt::decode(&encoded, "near", 14).is_none());
+        let mut legacy = encoded.clone();
+        legacy.as_object_mut().unwrap().remove("source");
+        assert!(Receipt::decode(&legacy, "near", 20).is_none());
         encoded["interval_seconds"] = 300.into();
         assert!(Receipt::decode(&encoded, "near", 20).is_none());
     }
@@ -222,11 +249,8 @@ mod tests {
     /// An older completion keeps the later collection's value and answer time.
     #[test]
     fn settings_receipt_older_collection_keeps_newer_answers_fresh() {
-        let load = |at, value| {
-            Receipt::registry(&json!({"id":"near","caps":{"max_runs":value}}), at).unwrap()
-        };
-        let previous = history([], [load(21, 4)], 21, 21);
-        let older = history(previous["near"].clone(), [load(19, 2)], 20, 21);
+        let previous = history([], [answer(21, 4)], 21, 21);
+        let older = history(previous["near"].clone(), [answer(19, 2)], 20, 21);
         let latest = &older["near"][0];
         assert_eq!(latest.at, 21);
         assert_eq!(latest.values[0].value, 4);
@@ -238,10 +262,7 @@ mod tests {
     /// A fast answer must still expire if the next collection gets no answer.
     #[test]
     fn settings_receipt_clock_skew_does_not_order_collections() {
-        let load = |at, value| {
-            Receipt::registry(&json!({"id":"near","caps":{"max_runs":value}}), at).unwrap()
-        };
-        let fast = history([], [load(24, 4)], 20, 20);
+        let fast = history([], [answer(24, 4)], 20, 20);
         let silent = history(fast["near"].clone(), [], 21, 21);
         assert!(silent["near"][0].stale);
         assert_eq!(silent["near"][0].at, 24);
@@ -250,11 +271,8 @@ mod tests {
     /// A slow peer's answer stays fresh when an earlier collection finishes later.
     #[test]
     fn settings_receipt_slow_peer_does_not_lose_its_later_answer() {
-        let load = |at, value| {
-            Receipt::registry(&json!({"id":"near","caps":{"max_runs":value}}), at).unwrap()
-        };
-        let slow = history([], [load(18, 4)], 22, 22);
-        for answers in [vec![], vec![load(20, 2)]] {
+        let slow = history([], [answer(18, 4)], 22, 22);
+        for answers in [vec![], vec![answer(20, 2)]] {
             let older = history(slow["near"].clone(), answers, 21, 22);
             assert!(!older["near"][0].stale);
             assert_eq!(older["near"][0].at, 18);
@@ -272,7 +290,7 @@ mod tests {
             json!(true),
             Value::Null,
         ] {
-            let encoded = json!({"file":"hosts.json","host":"near","at":20,"values":[
+            let encoded = json!({"source":"writer_placement_v1","file":"hosts.json","host":"near","at":20,"values":[
                 {"key":["hosts","near","caps","mem_floor_mb"],"value":invalid}
             ]});
             assert!(Receipt::decode(&encoded, "near", 20).is_none(), "{encoded}");

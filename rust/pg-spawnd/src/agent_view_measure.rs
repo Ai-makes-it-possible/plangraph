@@ -4,7 +4,7 @@
 //! process of that session before it goes on, however the measurement ended.
 use super::agent_view_resources::{Configured, Section, Sources, MEASURED, SECTIONS};
 use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
-use pg_worker_core::settings_receipt::{FIELD, SSH_OPTION};
+use pg_worker_core::settings_receipt::{self, FIELD, SSH_OPTION};
 use serde_json::{json, Map, Value};
 use std::{
     env,
@@ -49,11 +49,20 @@ pub(super) fn report(
         home.to_owned(),
         state.to_owned(),
         Instant::now() + left,
-        move |home| Configured::read(home, capture_receipts),
+        Configured::read,
         || probe_load_optional("local", Path::new("/proc")).ok(),
-        &MEASURED,
+        MeasurementPlan {
+            sections: &MEASURED,
+            capture_receipts,
+        },
         out,
     )
+}
+
+/// The resource sections to measure and whether to include private Settings receipts.
+struct MeasurementPlan {
+    sections: &'static [Section],
+    capture_receipts: bool,
 }
 
 /// Read the registry and `/proc` once, then print each section as one line as soon as it is
@@ -66,9 +75,13 @@ fn measure(
     until: Instant,
     registry: impl FnOnce(&Path) -> Configured + Send + 'static,
     probe: impl FnOnce() -> Option<HostProbe> + Send + 'static,
-    sections: &'static [Section],
+    plan: MeasurementPlan,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    let MeasurementPlan {
+        sections,
+        capture_receipts,
+    } = plan;
     let before = |part: u32| {
         until
             .checked_sub(budget() / part)
@@ -76,6 +89,16 @@ fn measure(
     };
     let (commands, end) = (before(3), before(6));
     let (sender, lines) = mpsc::channel();
+    if capture_receipts {
+        let (sender, state) = (sender.clone(), state.clone());
+        thread::spawn(move || {
+            if let Some(receipt) =
+                settings_receipt::read_placement(&state, chrono::Utc::now().timestamp())
+            {
+                let _ = sender.send(json!({FIELD:[receipt]}));
+            }
+        });
+    }
     thread::spawn(move || {
         let from = Arc::new(Sources {
             host: registry(&home),
@@ -227,7 +250,7 @@ impl Measurement {
         if let Some(disks) = disks {
             numbers["disks"] = disks;
         }
-        if let Some(loads) = found["memory_gb"].get(FIELD) {
+        if let Some(loads) = found.get(FIELD) {
             numbers[FIELD] = loads.clone();
         }
         let drive = found["disk_gb"]["limited_by_drive"].as_str();
@@ -323,9 +346,12 @@ mod tests {
             home.path().to_owned(),
             home.path().join("state"),
             until,
-            |home| Configured::read(home, false),
+            Configured::read,
             || None,
-            &PARTS,
+            MeasurementPlan {
+                sections: &PARTS,
+                capture_receipts: false,
+            },
             &mut printed,
         )
         .unwrap();
@@ -364,13 +390,16 @@ mod tests {
             Instant::now() + LIMIT,
             move |home| {
                 registry[0].fetch_add(1, Ordering::SeqCst);
-                Configured::read(home, false)
+                Configured::read(home)
             },
             move || {
                 probe[1].fetch_add(1, Ordering::SeqCst);
                 None
             },
-            &SECTIONS,
+            MeasurementPlan {
+                sections: &SECTIONS,
+                capture_receipts: false,
+            },
             &mut printed,
         )
         .unwrap();

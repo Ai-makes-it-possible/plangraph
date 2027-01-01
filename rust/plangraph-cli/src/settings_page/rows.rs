@@ -31,6 +31,9 @@ pub(super) struct Row {
     pub(super) seen_on: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) registry: bool,
+    /// The retained answer time came from a service receipt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) registry_answer: bool,
 }
 
 impl Row {
@@ -76,6 +79,7 @@ impl Row {
             answered_at: _,
             seen_on,
             registry: _,
+            registry_answer: _,
         } = self;
         for text in [id, subject, name, file, hosts, projects] {
             *text = words.mask(text);
@@ -181,6 +185,7 @@ pub(super) fn row(
         answered_at: None,
         seen_on: None,
         registry: from_registry,
+        registry_answer: false,
     };
     let running = entry.running.clone().unwrap_or_default();
     // Looked up under the name itself; what is shown of it is masked.
@@ -202,6 +207,7 @@ pub(super) fn row(
         .and_then(|registry| registry.answer(&source.file, key))
     {
         row.answered_at = Some(at);
+        row.registry_answer = true;
         if let Some(value) = value {
             row.running = Some(shown_value(&value.to_string()));
             loaded_on = Some(host);
@@ -268,6 +274,7 @@ pub(super) fn unlisted(
         answered_at: None,
         seen_on: None,
         registry: false,
+        registry_answer: false,
     }
 }
 

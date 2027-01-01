@@ -11,6 +11,9 @@ seek to that bounded tail. Oversized new samples leave history intact.
 Lost sessions require adjacent reachable samples with an increasing OOM counter.
 Terminal runs get a host-specific `oom_kill_delta` when both ends are covered.
 The same observations feed the [placement request](feeder-decision-evidence.md#placement-report).
+Once placement is published, a private Settings receipt records the local
+memory floor and effective writer cap. A peer's sample cannot supply this
+computer's answer.
 Host-sync installs the timer on hosts with the `worker` or `wsl` deployment role.
 Its rollout probe uses `pg-fleet-series --version`, which prints the binary name
 and version without reading or writing host state.

@@ -78,7 +78,10 @@ fn a_count_that_does_not_end_leaves_the_limit_and_names_the_timeout() {
         until,
         configured,
         || None,
-        &STALLED,
+        MeasurementPlan {
+            sections: &STALLED,
+            capture_receipts: false,
+        },
         &mut printed,
     )
     .unwrap();

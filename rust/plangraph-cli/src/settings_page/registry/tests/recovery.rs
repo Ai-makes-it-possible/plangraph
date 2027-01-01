@@ -37,6 +37,48 @@ fn registry_recovery_keeps_one_masked_answer_when_only_inventory_is_missing() {
 }
 
 #[test]
+fn registry_recovery_ignores_legacy_inventory_and_previously_published_disk_times() {
+    let mut fixture = Fixture::new(LIST);
+    let id = "hosts.json#hosts.near.caps.mem_floor_mb";
+    fixture.home(
+        ".config/plangraph/hosts.json",
+        &configured(&[host("near", &[], json!({"mem_floor_mb":900}))]),
+    );
+    let observed = load("near", json!({"mem_floor_mb":800}), 20);
+    let mut legacy = json!(load("near", json!({"mem_floor_mb":900}), 2));
+    legacy.as_object_mut().unwrap().remove("source");
+    fixture.agents = Some(
+        json!({FIELD:{"near":[&observed, &legacy]}})
+            .to_string()
+            .into_bytes(),
+    );
+    let current = fixture.document();
+    let limit = row(&current, id);
+    assert_eq!(limit["in_force"], "no");
+    assert_eq!(limit["running"], "800");
+    let at = limit["answered_at"].clone();
+    assert!(at.is_string());
+
+    fixture.previous = Some(current.to_string().into_bytes());
+    fixture.agents = Some(json!({FIELD:{"near":[&legacy]}}).to_string().into_bytes());
+    let silent = fixture.document();
+    let limit = row(&silent, id);
+    assert_eq!(limit["in_force"], "unknown");
+    assert_eq!(limit["answered_at"], at);
+    assert!(limit["running"].is_null());
+
+    let mut old_publication = current;
+    for old in old_publication["settings"].as_array_mut().unwrap() {
+        old.as_object_mut().unwrap().remove("registry_answer");
+    }
+    fixture.previous = Some(old_publication.to_string().into_bytes());
+    let upgraded = fixture.document();
+    let limit = row(&upgraded, id);
+    assert_eq!(limit["in_force"], "unknown");
+    assert!(limit["answered_at"].is_null());
+}
+
+#[test]
 fn removed_registry_limits_leave_the_page() {
     let mut fixture = Fixture::new(LIST);
     let path = ".config/plangraph/hosts.json";
@@ -51,8 +93,15 @@ fn removed_registry_limits_leave_the_page() {
     let far = host("far", &[], json!({}));
     fixture.home(path, &configured(&[with_ramp.clone(), far.clone()]));
     let reports = [
-        Receipt::registry(&with_ramp, now().timestamp() - 10).unwrap(),
-        Receipt::registry(&far, now().timestamp() - 10).unwrap(),
+        test_receipt(
+            "near",
+            10,
+            &[
+                json!({"key":["hosts","near","caps","mem_floor_mb"],"value":800}),
+                json!({"key":["hosts","near","warmup","ramp_mb","implement"],"value":512}),
+            ],
+        ),
+        load("far", json!({"mem_floor_mb":800}), 10),
     ];
     fixture.agents = Some(json!({FIELD:history([], reports)}).to_string().into_bytes());
     let before = fixture.document();

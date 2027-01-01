@@ -235,6 +235,21 @@ pub fn publish_checked<T: Into<Snapshot>>(
             cores: 1.0,
         });
     publication::write(state, &clock, demand, &mut hosts)?;
+    let local = registry.self_host();
+    if let Some(host) = hosts
+        .iter()
+        .find(|host| host.reading.host == local.id && host.reading.observation_error.is_none())
+    {
+        if let Err(error) = crate::settings_receipt::write_placement(
+            state,
+            &local.id,
+            now,
+            host.reading.mem_floor_mb,
+            local.writer_capacity(),
+        ) {
+            eprintln!("placement settings receipt: {}", error.kind());
+        }
+    }
     if history_errors.is_empty() {
         Ok(())
     } else {

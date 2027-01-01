@@ -34,6 +34,107 @@ fn receipt_command(home: &Path) -> Command {
 const STORED: &str = ".local/state/plangraph/agents-view.json";
 const WATERMARK: &str = "$latest_collection";
 
+#[test]
+fn service_receipt_reports_the_sampled_policy_after_the_registry_changes() {
+    use pg_worker_core::{fleet_collect, hosts::HostRegistry};
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let state = path.join("state");
+    fs::create_dir(&state).unwrap();
+    fs::write(path.join("words"), "").unwrap();
+    let registry = |floor| {
+        let mut host = admission_host("near", &[], floor);
+        host["caps"]["max_writers"] = 4.into();
+        host["writer_places"] = 2.into();
+        json!({"version":1,"self":"near","hosts":[host]})
+    };
+    let config = "admission/plangraph/hosts.json";
+    put(path, config, registry(1024));
+    let used = HostRegistry::load(&path.join(config)).unwrap();
+    let publish = |at| {
+        fleet_collect::publish(
+            &state,
+            &used,
+            || at,
+            |_| Ok(fixture_observation(at)),
+            |_| Err("fixture readiness unavailable".into()),
+        )
+        .unwrap();
+    };
+    let now = chrono::Utc::now().timestamp();
+    let at = now - 20;
+    put(path, config, registry(2048));
+    let collect = || {
+        let reply = receipt_command(path)
+            .args(["--local", "--json", "--settings-receipts"])
+            .output()
+            .unwrap();
+        assert!(reply.status.success(), "{reply:?}");
+        serde_json::from_slice::<Value>(&reply.stdout).unwrap()
+    };
+    let load = |reply: Value, cap: &str| {
+        reply["settings_loads"]["near"]
+            .as_array()
+            .expect("placement service must supply a private receipt")
+            .iter()
+            .find(|load| load["values"][0]["key"][3] == cap)
+            .unwrap()
+            .clone()
+    };
+    publish((now - 300) as u64);
+    let stale = load(collect(), "mem_floor_mb");
+    assert_eq!(stale["at"], now - 300);
+    assert_eq!(stale["stale"], true);
+    publish(at as u64);
+    for reply in [collect(), collect()] {
+        let floor = load(reply.clone(), "mem_floor_mb");
+        assert_eq!(floor["values"][0]["value"], 1024);
+        assert_eq!(floor["at"], at);
+        assert_ne!(floor["stale"], true);
+        assert_eq!(load(reply, "max_writers")["values"][0]["value"], 2);
+    }
+    let output = receipt_command(path)
+        .args(["--local", "--json", "--write"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let public: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(public.get("settings_loads").is_none());
+    let stored: Value = serde_json::from_slice(&fs::read(path.join(STORED)).unwrap()).unwrap();
+    assert_eq!(load(stored, "mem_floor_mb")["at"], at);
+}
+
+fn fixture_observation(at: u64) -> pg_worker_core::fleet_collect::Observation {
+    use pg_worker_core::{fleet_collect::Observation, host_probe::HostProbe};
+    Observation {
+        probe: HostProbe {
+            ts_ms: at * 1000,
+            host_id: "near".into(),
+            os: "linux".into(),
+            mem_total_mb: 8192,
+            mem_available_mb: 4096,
+            swap_total_mb: 0,
+            swap_free_mb: 0,
+            cpus: 4,
+            load1: Some(0.1),
+            load5: None,
+            load15: None,
+            psi_mem_avg10: None,
+            psi_cpu_avg10: None,
+            swap_in_pages: None,
+        },
+        swap_in_pages_per_s: None,
+        disk_pct: None,
+        runs: 0,
+        ready: 0,
+        running_writers: Some(0),
+        writer_inventory_error: None,
+        sessions: Default::default(),
+        oom_kill: None,
+        top_rss: Vec::new(),
+    }
+}
+
 /// Read the collection clock independently of each receipt's answer time.
 fn watermark(loads: &Value) -> i64 {
     loads[WATERMARK].as_i64().filter(|at| *at > 0).unwrap()
@@ -41,7 +142,7 @@ fn watermark(loads: &Value) -> i64 {
 
 /// One persisted registry reading under the name the answering computer used.
 fn receipt(host: &str, at: i64, cap: &str, value: u64) -> Value {
-    json!({"file":"hosts.json","host":host,"at":at,
+    json!({"source":"writer_placement_v1","file":"hosts.json","host":host,"at":at,
         "values":[{"key":["hosts",host,"caps",cap],"value":value}]})
 }
 
@@ -109,9 +210,11 @@ fn retained_receipts_stay_private_and_removed_ramps_leave_the_inventory() {
             .clone()
     };
     let at = chrono::Utc::now().timestamp() - 20;
-    let report =
-        pg_worker_core::settings_receipt::Receipt::registry(&admission_host("near", &[], 1024), at)
-            .unwrap();
+    let mut report = receipt("near", at, "mem_floor_mb", 1024);
+    report["values"].as_array_mut().unwrap().extend([
+        json!({"key":["hosts","near","caps","max_runs"],"value":99}),
+        json!({"key":["hosts","near","warmup","ramp_mb","implement"],"value":512}),
+    ]);
     put(
         path,
         STORED,
@@ -211,22 +314,26 @@ fn remote_history_uses_admission_names_and_rejects_future_answers() {
             "far":[receipt("far", now + 3000, "max_writers", 100)]
         }}),
     );
-    let collect = |at| {
+    let collect = |at, legacy| {
+        let mut answer = receipt("former", at, "max_runs", 11);
+        if legacy {
+            answer.as_object_mut().unwrap().remove("source");
+        }
         let reply = json!({"hosts":[{"readable":true,"agents":[]}],
-            "settings_loads":{"former":[receipt("former", at, "max_runs", 11)]}});
+            "settings_loads":{"former":[answer]}});
         let script = format!("#!/bin/sh\n[ $# -gt 0 ] || exit 0\nprintf '%s' '{reply}'\n");
         pg_worker_core::executable_test_support::write_ready_script(path, "ssh", &script);
         let result = receipt_command(path).arg("--write").output().unwrap();
         assert!(result.status.success(), "{result:?}");
         serde_json::from_slice::<Value>(&fs::read(path.join(STORED)).unwrap()).unwrap()
     };
-    let future = collect(now + 3000);
+    let future = collect(now + 3000, false);
     let loads = |data: &Value| data["settings_loads"]["far"].clone();
     assert!(future["settings_loads"].get("former").is_none());
     assert_eq!(loads(&future)[0]["at"], now - 20);
     assert_eq!(loads(&future)[0]["stale"], true);
     assert_eq!(loads(&future)[1]["at"], now - 30);
-    let current = collect(now - 5);
+    let current = collect(now - 5, false);
     assert_eq!(current["hosts"][1]["readable"], true);
     assert!(current["settings_loads"].get("former").is_none());
     let latest = watermark(&current["settings_loads"]);
@@ -237,6 +344,12 @@ fn remote_history_uses_admission_names_and_rejects_future_answers() {
     let mut retained = receipt("far", now - 30, "max_writers", 5);
     retained["stale"] = true.into();
     assert_eq!(loads(&current)[1], retained);
+
+    let legacy = collect(now, true);
+    assert_eq!(legacy["hosts"][1]["readable"], true);
+    assert!(watermark(&legacy["settings_loads"]) > latest);
+    accepted["stale"] = true.into();
+    assert_eq!(loads(&legacy), json!([accepted, retained]));
 }
 
 #[test]

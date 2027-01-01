@@ -59,7 +59,7 @@ fn a_registry_outage_keeps_remote_harness_telemetry_private() {
     private["hosts"][0][harness::SOURCE] = json!({"complete":true,"records":[{
         "id":id,"last":100,"role":"implement","model":"fixture-model"
     }]});
-    private["settings_loads"] = json!({"far":[{"file":"hosts.json","host":"far","at":100,
+    private["settings_loads"] = json!({"far":[{"source":"writer_placement_v1","file":"hosts.json","host":"far","at":100,
         "values":[{"key":["hosts","far","caps","max_runs"],"value":42}]}]});
     let script = format!(
         r#"case "$*" in

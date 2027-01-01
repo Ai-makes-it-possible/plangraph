@@ -46,8 +46,10 @@ usual reply within the same time budget. The admission registry under `XDG_CONFI
 or `HOME` resolves the route and reported names independently of the overflow configuration.
 The private inventory keeps the latest answer for each computer and numeric key, dated by
 the answer itself. A readable registry removes answers for removed computers and keys.
-An unreadable registry leaves the stored answers intact. An older collection leaves
-answers dated after it began fresh. An exclusive lock covers reading, merging and replacing
+The collector accepts only versioned placement service answers. It treats
+untagged replies as missing and marks answers stale after 120 seconds or when
+the registry is unavailable. An older collection preserves the freshness of
+answers from a newer collection. An exclusive lock covers reading, merging and replacing
 the inventory. Receipts allow up to five seconds of clock skew.
 `agents-view --publish` projects the public agent schema. The
 [Settings publisher](../settings-page.md#registry-load-reports) uses the private readings.

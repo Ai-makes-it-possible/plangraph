@@ -23,10 +23,16 @@ The item text. React and TypeScript below `ui/` (D-7467). New logic in Rust (D-7
 A running value comes only from a report of a running service, never from the file:
 - the feeder's newest tick with `limits`, from its event log or the shadow record of the scheduled dry tick;
 - the published agent list (`pg-spawnd agents-view --publish`), for writer places and the models at work;
+- the writer placement sampler (`pg-fleet-series sample`), for the local memory floor and effective writer cap in its admission inputs;
 - systemd's loaded timer and service properties;
 - the publisher's own environment.
 
 Without such a report the row is `unknown` with the reason. A running value names the computer it was read on.
+The sampler writes its private receipt after publishing the placement inputs. Agent inventory
+collection carries the answer time with the values. The receipt expires after 120 seconds and
+Settings retains the answer time when the sampler is silent. Older disk-derived receipts and
+timestamps from older Settings releases carry no service provenance. Other registry limits
+remain unknown unless their catalogue entries have an independent service reader.
 
 A value is `hidden` when the list says so, when its key is not listed, or when it looks like a secret, a path or a host address. The whole document then goes through the private-word mask of `agents.json`.
 

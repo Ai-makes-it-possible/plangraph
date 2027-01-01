@@ -196,12 +196,16 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|host| {
+        .enumerate()
+        .flat_map(|(index, host)| {
             host[FIELD]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|load| Receipt::decode(load, load["host"].as_str()?, received))
+                .filter_map(move |load| {
+                    let receipt = Receipt::decode(load, load["host"].as_str()?, received)?;
+                    Some((index == 0, receipt))
+                })
         })
         .collect();
     super::agent_view_projection::mask_words(&mut data, &words);
@@ -242,21 +246,26 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     complete(&mut projected);
     if private || writing {
         let registry = HostRegistry::load(&admission).ok();
+        let current = current.into_iter().filter_map(|(local, load)| {
+            if local {
+                let registry = registry.as_ref()?;
+                return load.bound_to(&registry.self_host().id, registry);
+            }
+            Some(load)
+        });
         let loads = if writing {
             let started =
                 i64::try_from(started_at.as_nanos()).map_err(|_| "system clock out of range")?;
             merge_settings_loads(
                 &previous,
-                current,
+                current.collect(),
                 registry.as_ref(),
                 started,
                 chrono::Utc::now().timestamp(),
             )
         } else {
             json!(settings_receipt::latest_by_host(
-                current
-                    .into_iter()
-                    .filter_map(|load| load.resolved(registry.as_ref()?))
+                current.filter_map(|load| load.resolved(registry.as_ref()?))
             ))
         };
         if loads.as_object().is_some_and(|loads| !loads.is_empty()) {
@@ -324,12 +333,23 @@ fn merge_settings_loads(
 }
 
 #[cfg(test)]
+fn fixture_receipt(at: i64, value: u64) -> Receipt {
+    Receipt::decode(
+        &json!({"source":"writer_placement_v1","file":REGISTRY,"host":"near","at":at,
+        "values":[{"key":["hosts","near","caps","max_runs"],"value":value}]}),
+        "near",
+        at,
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
 /// A recovered registry must never make an unanswered receipt look fresh.
 #[test]
 fn settings_receipt_outage_keeps_the_time_but_expires_the_unanswered_limit() {
-    let report = Receipt::registry(&json!({"id":"near","caps":{"max_runs":2}}), 20).unwrap();
+    let report = fixture_receipt(20, 2);
     let saved = json!({FIELD:{"near":[report]}});
-    let unverified = Receipt::registry(&json!({"id":"near","caps":{"max_runs":4}}), 22).unwrap();
+    let unverified = fixture_receipt(22, 4);
     let loads = merge_settings_loads(&saved, vec![unverified], None, 21, 22);
     let recovered = json!({FIELD:loads});
     let mut answers = settings_receipt::inventory(&recovered, 22);
@@ -353,7 +373,7 @@ fn settings_receipt_outage_orders_even_an_empty_collection() {
     )
     .unwrap();
     let missed = merge_settings_loads(&json!({FIELD:{}}), vec![], None, 24, 24);
-    let report = Receipt::registry(&json!({"id":"near","caps":{"max_runs":2}}), 23).unwrap();
+    let report = fixture_receipt(23, 2);
     let older = merge_settings_loads(
         &json!({FIELD:missed}),
         vec![report.clone()],

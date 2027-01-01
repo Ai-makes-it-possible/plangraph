@@ -20,7 +20,7 @@ setting = [{{ key = "hosts.*.caps.mem_floor_mb", subject = "Memory", name = "Flo
     };
     let list = "private/render-tree/configuration/settings-page.toml";
     let receipt = serde_json::json!({"hosts":[{"host":"near"}],"settings_loads":{"near":[{
-            "file":"hosts.json","host":"near","at":chrono::Utc::now().timestamp(),
+            "source":"writer_placement_v1","file":"hosts.json","host":"near","at":chrono::Utc::now().timestamp(),
             "values":[{"key":["hosts","near","caps","mem_floor_mb"],"value":7259}]
         }]
     }});

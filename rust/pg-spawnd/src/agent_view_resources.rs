@@ -48,7 +48,7 @@ pub(super) struct Configured {
 
 impl Configured {
     /// Read the registry that admission reads; a missing or broken one configures nothing.
-    pub(super) fn read(home: &Path, _capture_receipts: bool) -> Self {
+    pub(super) fn read(home: &Path) -> Self {
         Self::read_from(home, &config_dir(home), set("PLANGRAPH_HOST_NAME"))
     }
 

@@ -48,7 +48,7 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 | `telemetry.json` | read-only aggregates from the [telemetry stores](../docs/specs/WEB-TELEMETRY-PAGE.md), loaded when Telemetry opens |
 | `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
 | `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
-| `settings.json` | service-reported settings and registry limits read by each computer, as listed in `configuration/settings-page.toml` ([settings page](../docs/settings-page.md)) |
+| `settings.json` | service-reported settings and registry limits. The memory floor and writer cap reflect the latest placement sample from each computer and expire after 120 seconds. See `configuration/settings-page.toml` ([settings page](../docs/settings-page.md)) |
 | `project-progress.json` | the [findings on Now](../docs/owner-web.md#project-standstills-on-now) from Keeper readiness, the agent list, registered Git checkouts and the feeder shadow decision |
 | `readers/<login>/plan.json`, `groups.json`, `project-progress.json` | for each login of `[readers]` in the file that `PLANGRAPH_WEB_READERS` names (`owner-web.toml`, or a file with only that table): the fields of that login's projects, with deployment dispositions and totals computed from that login's own project rows |
 

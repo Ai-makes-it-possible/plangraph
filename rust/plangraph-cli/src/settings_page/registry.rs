@@ -91,7 +91,7 @@ pub(crate) fn strip_inventory(data: &mut Value) -> bool {
 mod tests {
     use super::*;
     use crate::settings_page::tests::{now, row, Fixture};
-    use pg_worker_core::settings_receipt::{history as receipt_history, Receipt};
+    use pg_worker_core::settings_receipt::{history as receipt_history, Receipt, REGISTRY};
     use serde_json::json;
 
     const LIST: &str = r#"
@@ -133,11 +133,19 @@ setting = [
     }
 
     fn load(host: &str, caps: Value, seconds_ago: i64) -> Receipt {
-        Receipt::registry(
-            &json!({"id":host,"caps":caps}),
-            now().timestamp() - seconds_ago,
-        )
-        .unwrap()
+        let values = caps
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(cap, value)| json!({"key":["hosts",host,"caps",cap],"value":value}))
+            .collect::<Vec<_>>();
+        test_receipt(host, seconds_ago, &values)
+    }
+
+    fn test_receipt(host: &str, seconds_ago: i64, values: &[Value]) -> Receipt {
+        let encoded = json!({"source":"writer_placement_v1","file":REGISTRY,"host":host,
+            "at":now().timestamp() - seconds_ago,"values":values});
+        Receipt::decode(&encoded, host, now().timestamp()).unwrap()
     }
 
     #[test]
