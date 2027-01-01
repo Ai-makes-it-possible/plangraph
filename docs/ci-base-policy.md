@@ -133,8 +133,8 @@ first such push, whatever the base binary can do.
 ## Size of the build caches
 
 A pull request or merge run whose lock file changed restores the newest older cache and rebuilds only what
-differs. On a push to `main` a job that saves a cache restores one only under its exact key, also through
-the `fleet-helper` action (input `saves-cache`): it saves what it built, and a cache
+differs. On a push to `main` a job that saves a cache restores one only under its exact key, the job
+`helper` included, which saves the release build the Python shards take: a cache
 built on an older one would keep both sets of artifacts, grow with a changed lock file and push the
 other caches out of the repository's 10 GB.
 

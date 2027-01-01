@@ -397,3 +397,11 @@ ownership, mount, and write-access checks.
 a build hold.
 a build hold. A hand-writer shell can obtain the same shared-target placement with
 [`plangraph rust-build env`](../setup.md#cargo-from-a-hand-writer-clone).
+
+A running build, a held cache lease or a process at the cache root defers the ordinary trim of the
+shared cache. The trim after a build and `shared_cache_capped` then still take incremental
+sessions, build variants and `policy-bin` entries that were untouched for 6 hours and that no
+process references, so builds that follow each other without a gap do not let the cache grow
+until the hold closes. Under a lease held by another build, an incremental or build entry also
+needs every compiler session `*.lock` file below it to be free; the newest `policy-bin` entry
+stays.

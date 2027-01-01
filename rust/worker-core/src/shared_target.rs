@@ -139,6 +139,40 @@ pub(crate) fn candidates_until(
     now: SystemTime,
     room: impl Fn() -> bool,
 ) -> io::Result<Vec<(PathBuf, u64)>> {
+    candidates_older(root, now, STALE_AFTER, room)
+}
+
+/// A build in progress rewrites what it uses within hours; older state is nobody's.
+pub(crate) const UNUSED_AFTER: Duration = Duration::from_secs(6 * 3600);
+
+/// Policy-reader binaries (`policy-bin/<key>`) untouched for `age`, oldest first; the newest
+/// one stays whatever its age.
+pub(crate) fn policy_bins(
+    root: &Path,
+    now: SystemTime,
+    age: Duration,
+) -> io::Result<Vec<(PathBuf, u64)>> {
+    let mut bins = vec![];
+    for path in directories(&root.join("policy-bin"))? {
+        let (size, newest) = crate::disk_hygiene::scan_until(&path, &mut |_| true)?;
+        bins.push((newest, path, size));
+    }
+    bins.sort();
+    bins.pop();
+    bins.retain(|(newest, _, _)| now.duration_since(*newest).unwrap_or_default() > age);
+    Ok(bins
+        .into_iter()
+        .map(|(_, path, size)| (path, size))
+        .collect())
+}
+
+/// Stale incremental sessions and build variants, untouched for `age`.
+pub(crate) fn candidates_older(
+    root: &Path,
+    now: SystemTime,
+    age: Duration,
+    room: impl Fn() -> bool,
+) -> io::Result<Vec<(PathBuf, u64)>> {
     let scan = |path: &Path| crate::disk_hygiene::scan_until(path, &mut |_| room());
     let mut profiles = directories(root)?;
     profiles.retain(|path| {
@@ -183,8 +217,7 @@ pub(crate) fn candidates_until(
             }
         }
     }
-    candidates
-        .retain(|(newest, _, _)| now.duration_since(*newest).unwrap_or_default() > STALE_AFTER);
+    candidates.retain(|(newest, _, _)| now.duration_since(*newest).unwrap_or_default() > age);
     candidates.sort();
     Ok(candidates
         .into_iter()

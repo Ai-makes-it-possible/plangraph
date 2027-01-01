@@ -1,8 +1,8 @@
 name: Fleet projection helper
-description: Expose the release pg-spawnd, plangraph, pg-policy and pg-placement-rules binaries for this exact tree, building them locally when the shared artifact is unavailable
+description: Expose the release pg-spawnd, plangraph, pg-policy and pg-placement-rules binaries for this exact tree, taking the run's shared build, or building them here for a caller that does not share one
 inputs:
   shared:
-    description: "true when the full run's helper job builds the binaries"
+    description: "true when the run's helper job builds the binaries: a helper that is missing, of another tree or unable to run then fails the job, and nothing builds here"
     required: true
   saves-cache:
     description: "true when the calling job saves the build directory: it then restores no older cache (docs/ci-base-policy.md)"
@@ -50,12 +50,15 @@ runs:
               echo "ready=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "::warning::the shared helper cannot run on this runner; building here"
+            echo "::error::the shared helper cannot run on this runner"
+            exit 1
           else
-            echo "::warning::the shared helper was built from another tree; building here"
+            echo "::error::the shared helper was built from another tree"
+            exit 1
           fi
         else
-          echo "::warning::the shared helper did not arrive; building here"
+          echo "::error::the shared helper did not arrive"
+          exit 1
         fi
     - name: Restore Rust cache for the helper build
       id: restore
