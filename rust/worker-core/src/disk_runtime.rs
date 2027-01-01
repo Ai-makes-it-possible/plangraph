@@ -190,7 +190,7 @@ pub use hygiene::{
     hygiene_references_direct, read_hygiene_processes,
 };
 #[cfg(target_os = "linux")]
-pub(crate) use hygiene::{process_stat, with_cleanup_fds, ProcStat};
+pub(crate) use hygiene::{process_stat, scheduled_cargo_references, with_cleanup_fds, ProcStat};
 
 #[cfg(target_os = "linux")]
 #[path = "disk_runtime_inventory.rs"]

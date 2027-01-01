@@ -46,8 +46,10 @@ physical CPU and memory observations remain available.
 [Controller selection](fleet-readiness-return-route.md#controller-selection)
 distinguishes qualified endpoints that share a first DNS label using registered
 local aliases or an explicit SSH target.
-When the collector receives an unavailable or stale observation, it records an
-`observation_error` and publishes no resource measurements for that host.
+An unavailable observation or a snapshot that grows stale during collection
+or request staging supplies no placement measurements. The request records
+the reason in `observation_error` and uses registry writer capacity for the
+stale row's placement policy.
 Peer snapshot errors distinguish invalid JSON from fields that fail the expected
 schema and report a structural location without including payload values.
 Observations retain their measurement times through same-minute reuse and peer collection.

@@ -32,6 +32,39 @@ fn wsl_hop_refuses_invalid_paths() {
     assert!(wsl_exec("Ubuntu & invalid", None).is_err());
 }
 
+/// Ordinary commands can fail with the same codes or signal as a wrapped remote timeout.
+#[cfg(unix)]
+#[test]
+fn unwrapped_command_failures_are_not_timeouts() {
+    use crate::executable_test_support::write_script;
+    let dir = tempfile::tempdir().unwrap();
+    let cmd = write_script(
+        dir.path(),
+        "fixture",
+        "#!/bin/sh\ncase \"$1\" in signal) kill -KILL $$ ;; *) exit \"$1\" ;; esac\n",
+    );
+    let limit = Duration::from_secs(2);
+    for status in ["124", "137", "signal"] {
+        let error = output(Command::new(&cmd).arg(status), limit).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other, "{status}: {error}");
+        assert_eq!(error.to_string(), "command failed");
+    }
+    for (status, kind) in [
+        ("124", io::ErrorKind::TimedOut),
+        ("137", io::ErrorKind::TimedOut),
+        ("255", io::ErrorKind::Other),
+        ("signal", io::ErrorKind::Other),
+    ] {
+        let error = output_before_remote_timeout(
+            Command::new(&cmd).arg(status),
+            limit,
+            Instant::now() + limit,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), kind, "{status}: {error}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn capture_preserves_the_exit_and_stderr_after_an_executable_stops_being_busy() {

@@ -1,0 +1,1 @@
+- Fleet admission uses the original subsecond readiness expiry in feeder and native dispatch decisions, isolates malformed sweep timestamps, reports stale snapshots consistently and attributes destination timeouts to wrapped reads.

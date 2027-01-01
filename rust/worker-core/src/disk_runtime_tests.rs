@@ -303,7 +303,8 @@ fn disk_hygiene_denied_foreign_cwd_is_counted() {
     // A real root-owned proc entry models the inode-owner mismatch of
     // non-dumpable processes without needing root/chown in the fixture.
     let probe = fs::read_link("/proc/1/cwd");
-    if probe.is_ok() || fs::metadata("/proc/1").unwrap().uid() == unsafe { libc::geteuid() } {
+    let owner = fs::metadata("/proc/1").map(|meta| meta.uid());
+    if probe.is_ok() || owner.map_or(true, |uid| uid == unsafe { libc::geteuid() }) {
         return;
     } // No foreign denied entry on privileged runners.
     assert_eq!(probe.unwrap_err().kind(), io::ErrorKind::PermissionDenied);

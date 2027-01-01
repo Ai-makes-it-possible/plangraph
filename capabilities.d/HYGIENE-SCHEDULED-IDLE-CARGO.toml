@@ -1,0 +1,2 @@
+["pg-worktree-sweep scheduled idle Cargo output"]
+documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"

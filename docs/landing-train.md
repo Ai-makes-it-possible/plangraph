@@ -837,6 +837,8 @@ then asks every expected host and runs the same deployment guard for the base.
 A host that does not answer, or reports another release, is named with its
 cause. It needs the GitHub CLI `gh` with access to the repository.
 
+The request limit is checked once, right before the send is recorded, and not again after the receipt. A throttle answer to the mutation itself (status or typed `RATE_LIMITED` error) ends with a refusal that begins `NOT-SENT`: nothing was queued and the same head may be sent again after the reset. The call and the limit probe share one 60-second deadline.
+
 `plangraph land-queue tick` ([land queue](land-queue.md)) uses this same admission and records each
 send right before the enqueue; when the record cannot be written, nothing is sent.
 
@@ -889,3 +891,8 @@ Keeper refresh and host-sync release holds compare only the startup `VERSION`.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.
+
+The land-queue tick and ci-watch read GitHub through one client that sends a stored
+ETag back (an unchanged answer is a 304 that GitHub does not count), reads a completed
+run attempt and its jobs once, and stores no main-state verdict. While the request limit is used up it sends nothing
+and names the reset time (see `docs/ci-watch.md`, "GitHub request budget").

@@ -34,6 +34,14 @@ esac
         pg_worker_core::executable_test_support::write_executable(
             root.join("bin/gh"),
             r#"#!/bin/sh
+# The client reads REST with `-i`: answer it the way GitHub does, with status and headers first.
+if [ "$1" = api ] && [ "$2" = -i ]; then
+  shift 2
+  if [ "$1" = -H ]; then shift 2; fi
+  out=$(sh "$0" api "$@") || exit $?
+  printf 'HTTP/2.0 200 OK\r\nEtag: "fixture"\r\n\r\n%s' "$out"
+  exit 0
+fi
 echo "$*" >> github-calls
 [ "$1" = api ] || exit 9
 case "$*" in

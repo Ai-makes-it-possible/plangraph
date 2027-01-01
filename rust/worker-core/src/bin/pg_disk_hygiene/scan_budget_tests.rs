@@ -315,6 +315,36 @@ fn a_bad_state_file_is_replaced() {
     fs::create_dir(&fixture.state).unwrap();
     fs::write(fixture.state.join(SCAN_STATE), "not json").unwrap();
     let start = Instant::now();
-    fixture.pass(&Budget::new(start, &Instant::now), quiet, vec![]);
+    let report = fixture.pass(&Budget::new(start, &Instant::now), quiet, vec![]);
     assert!(fixture.scan_state()["entries"].is_object());
+    assert!(report
+        .summary
+        .skipped
+        .iter()
+        .any(|row| row.starts_with("scan state reset:")));
+}
+
+#[test]
+fn an_unfinished_target_round_resumes_after_restart() {
+    if !support::isolated_test(|_| {}) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shared = fixture.tmp.path().join(".cache/cargo-target");
+    let targets = ["a", "b"].map(|name| shared.join(name));
+    for target in &targets {
+        idle_cargo_target(target, 4096);
+    }
+    let pass = |entries| {
+        let start = Instant::now();
+        let mut budget = Budget::new(start, &Instant::now);
+        budget.rank_entries = entries;
+        [budget.first_for, budget.pass_for] = [Duration::ZERO; 2];
+        fixture.pass(&budget, quiet, vec![]);
+        fixture.scan_state()
+    };
+    let progress = |state: &serde_json::Value| state["targets_reached"].as_array().unwrap().len();
+    assert_eq!(progress(&pass(1)), 0);
+    assert_eq!(progress(&pass(5)), 1);
+    assert_eq!(progress(&pass(5)), 2);
 }

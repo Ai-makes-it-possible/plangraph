@@ -1,3 +1,4 @@
+use super::github_budget as budget;
 use super::logs::LOG_CAP;
 use serde_json::Value;
 use std::cell::Cell;
@@ -59,9 +60,52 @@ pub(crate) fn deadline() -> Option<Instant> {
     DEADLINE.get()
 }
 
+/// A previewing run (`ci-watch --dry-run`) writes nothing into the request cache.
+pub(crate) fn read_only() {
+    budget::set_read_only();
+}
+
+/// The refusal for a `gh` command that must not be sent while the request limit is used up.
+pub(crate) fn gated(command: &Command) -> Option<String> {
+    budget::gate(command)
+}
+
+/// `gh api rate_limit` with the refused request's credential, inside the caller's deadline (else
+/// 30 seconds): the probe never outlasts the bounded call that found the refusal.
+fn probe(token: Option<&str>) -> impl FnMut(&[&str]) -> Result<Output, String> + '_ {
+    move |args| {
+        let mut command = Command::new("gh");
+        command.args(args).stdin(Stdio::null());
+        if let Some(token) = token {
+            command.env_remove("GITHUB_TOKEN").env("GH_TOKEN", token);
+        }
+        let left = DEADLINE
+            .get()
+            .map_or(Duration::from_secs(30), |at| {
+                at.saturating_duration_since(Instant::now())
+            })
+            .min(Duration::from_secs(30));
+        if left.is_zero() {
+            return Err("gh time limit reached".into());
+        }
+        pg_worker_core::host_command::capture_with_stdout_limit(&mut command, left, 1 << 20)
+            .map_err(|_| "cannot execute gh".to_owned())
+    }
+}
+
+/// The clear refusal when a failed GraphQL `gh` call was answered with the request limit.
+pub(crate) fn limit_refusal(output: &Output) -> Option<String> {
+    budget::refusal(output, true, None, &mut probe(None))
+}
+
+/// The clear refusal when a successful GraphQL answer's `errors` name the request limit, by type or text.
+pub(crate) fn graphql_limit_refusal(reply: &Value) -> Option<String> {
+    budget::graphql_refusal(reply, None, &mut probe(None))
+}
+
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
     let output = run(program, args)?;
-    stdout(program, output)
+    stdout(program, output, None)
 }
 
 /// Run the existing GitHub CLI client with a token supplied by this caller alone.
@@ -71,7 +115,7 @@ pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, Str
         .args(args)
         .env_remove("GITHUB_TOKEN")
         .env("GH_TOKEN", token);
-    let response = stdout("gh", execute(gh, "gh")?)?;
+    let response = stdout("gh", execute(gh, "gh")?, Some(token))?;
     if response.trim().is_empty() && args.windows(2).any(|pair| pair == ["-X", "DELETE"]) {
         return Ok(Value::Null);
     }
@@ -79,8 +123,13 @@ pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, Str
 }
 
 /// Keep command output and credentials out of failure messages.
-fn stdout(program: &str, output: Output) -> Result<String, String> {
+fn stdout(program: &str, output: Output, token: Option<&str>) -> Result<String, String> {
     if !output.status.success() {
+        if program == "gh" {
+            if let Some(refusal) = budget::refusal(&output, false, token, &mut probe(token)) {
+                return Err(refusal);
+            }
+        }
         return Err(format!("{program} request failed (details suppressed)"));
     }
     String::from_utf8(output.stdout).map_err(|_| "non-UTF8 response".into())
@@ -95,13 +144,20 @@ fn run(program: &str, args: &[&str]) -> Result<Output, String> {
 
 /// Apply the caller's deadline to its command.
 fn execute(mut command: Command, program: &str) -> Result<Output, String> {
+    if let Some(deadline) = DEADLINE.get() {
+        if deadline.saturating_duration_since(Instant::now()).is_zero() {
+            return Err(format!("{program} time limit reached"));
+        }
+    }
+    if program == "gh" {
+        if let Some(refusal) = budget::gate(&command) {
+            return Err(refusal);
+        }
+    }
     match DEADLINE.get() {
         None => command.output(),
         Some(deadline) => {
             let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(format!("{program} time limit reached"));
-            }
             command.stdin(Stdio::null());
             pg_worker_core::host_command::capture_with_stdout_limit(&mut command, left, 16 << 20)
         }
@@ -220,29 +276,59 @@ fn failed_step_log_uses_the_larger_capture_budget() {
     assert_eq!(read_failed_log(&mut command).unwrap().len(), 1_500_000);
 }
 
+/// One REST read through the stored ETags and finished answers, or plain when no cache folder exists.
+fn first_page(path: &str) -> Result<budget::Reply, String> {
+    match budget::dir() {
+        Some(dir) => budget::fetch(&dir, path, budget::now(), &mut |args| run("gh", args)),
+        None => Ok(budget::Reply {
+            body: command("gh", &["api", path])?,
+            more: false,
+        }),
+    }
+}
+
+/// The complete listing when its first page is also the last; `None` when it needs more pages.
+fn whole(path: &str) -> Result<Option<String>, String> {
+    let Some(dir) = budget::dir() else {
+        return Ok(None);
+    };
+    if budget::long_listing(&dir, path, budget::now()) {
+        return Ok(None);
+    }
+    let reply = first_page(path)?;
+    if reply.more {
+        budget::mark_long(&dir, path, budget::now());
+        return Ok(None);
+    }
+    Ok(Some(reply.body))
+}
+
 impl Github for Gh {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
-        let raw = command(
-            "gh",
-            &[
-                "api",
-                "--paginate",
-                &format!("repos/{}/{endpoint}", self.repo),
-            ],
-        )?;
-        parse_pages(&raw, field)
+        let path = format!("repos/{}/{endpoint}", self.repo);
+        match whole(&path)? {
+            Some(raw) => parse_pages(&raw, field),
+            None => parse_pages(&command("gh", &["api", "--paginate", &path])?, field),
+        }
     }
     fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>, String> {
-        let endpoint = format!("repos/{}/{endpoint}", self.repo);
-        let raw = command("gh", &["api", "--paginate", &endpoint])?;
-        parse_inventory(&raw, field)
+        let path = format!("repos/{}/{endpoint}", self.repo);
+        match whole(&path)? {
+            Some(raw) => parse_inventory(&raw, field),
+            None => parse_inventory(&command("gh", &["api", "--paginate", &path])?, field),
+        }
     }
     fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
-        let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;
+        let raw = first_page(&format!("repos/{}/{endpoint}", self.repo))?.body;
         parse_pages(&raw, field)
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
         let endpoint = format!("repos/{}/actions/jobs/{job}/logs", self.repo);
+        let mut probe = Command::new("gh");
+        probe.args(["api", &endpoint]);
+        if let Some(refusal) = budget::gate(&probe) {
+            return Err(refusal);
+        }
         let mut child = Command::new("gh")
             .args(["api", &endpoint])
             .stdout(Stdio::piped())
@@ -278,6 +364,9 @@ impl Github for Gh {
             "--repo",
             &self.repo,
         ]);
+        if let Some(refusal) = budget::gate(&command) {
+            return Err(refusal);
+        }
         read_failed_log(&mut command)
     }
     fn flake_artifacts(&mut self, run: u64) -> Result<Vec<Value>, String> {
@@ -288,6 +377,11 @@ impl Github for Gh {
     }
     fn flake_archive(&mut self, artifact: u64) -> Result<Vec<u8>, String> {
         let endpoint = format!("repos/{}/actions/artifacts/{artifact}/zip", self.repo);
+        let mut probe = Command::new("gh");
+        probe.args(["api", &endpoint]);
+        if let Some(refusal) = budget::gate(&probe) {
+            return Err(refusal);
+        }
         let mut child = Command::new("gh")
             .args(["api", &endpoint])
             .stdout(Stdio::piped())
@@ -323,7 +417,13 @@ impl Github for Gh {
             "cancel" => vec!["run", "cancel", &run, "--repo", &self.repo],
             _ => return Err("refused: unknown run verb".into()),
         };
-        let out = self::run("gh", &args).map_err(|error| format!("unknown outcome: {error}"))?;
+        // The local request-limit gate sends nothing, so that refusal is a definite outcome.
+        let out = self::run("gh", &args).map_err(|error| {
+            match error.contains("request limit used up") {
+                true => format!("refused: {error}"),
+                false => format!("unknown outcome: {error}"),
+            }
+        })?;
         if out.status.success() {
             return Ok(());
         }
@@ -347,13 +447,22 @@ impl Github for Gh {
         }
         // `gh` fails on any answer with `errors`; the caller reads what is complete in it.
         let output = run("gh", &args)?;
-        serde_json::from_slice::<Value>(&output.stdout)
-            .ok()
+        let reply = serde_json::from_slice::<Value>(&output.stdout).ok();
+        if let Some(refusal) = reply
+            .as_ref()
+            .and_then(|reply| budget::graphql_refusal(reply, None, &mut probe(None)))
+        {
+            return Err(refusal);
+        }
+        reply
             .filter(|reply| output.status.success() || reply["errors"].is_array())
-            .ok_or_else(|| "gh request failed (details suppressed)".into())
+            .ok_or_else(|| {
+                budget::refusal(&output, true, None, &mut probe(None))
+                    .unwrap_or_else(|| "gh request failed (details suppressed)".into())
+            })
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
-        let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;
+        let raw = first_page(&format!("repos/{}/{endpoint}", self.repo))?.body;
         serde_json::from_str(&raw).map_err(|_| "invalid gh JSON".into())
     }
     fn rerun(&mut self, run: u64) -> Result<(), String> {

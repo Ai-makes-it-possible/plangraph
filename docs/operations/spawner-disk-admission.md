@@ -156,6 +156,9 @@ unavailable`; it never deletes under a held lease.
 The same reclaim (`host_ready.reclaim_cargo_target`) also prunes `cli-tests/<checkout hash>` builds to
 the newest `PLANGRAPH_CLI_TESTS_KEEP` (default 3), none untouched for 24 h; `tools/preflight.py` runs it
 before the pre-push hook builds (lease wait 5 s, then skipped), so the push cache stays under the cap.
+The Rust trim of the shared target (`disk_runtime_stale`) also removes `cli-tests/<hash>` builds (newest three stay)
+and `policy-bin/<hash>` builds (newest one stays) that nothing has touched for two hours and no process references,
+also while a build runs; under a lease another build holds they stay. Above the cap it runs before a push or build is refused.
 Native pre-push measures the same shared slot contents before and after reclaiming
 artifacts. The host runs this preflight after releasing the writer's lease and
 before starting Git. If reclamation is blocked by a lease, an active build, or

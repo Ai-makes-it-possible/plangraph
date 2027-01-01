@@ -23,7 +23,9 @@ use std::{
 
 const SNAPSHOT_LIMIT: Duration = Duration::from_secs(5);
 const CONTROLLER_LIMIT: Duration = Duration::from_secs(5);
-const REMOTE_TIMEOUT: &str = "exec /usr/bin/timeout --signal=KILL 4s";
+const REMOTE_TIMEOUT: &str = "/usr/bin/timeout --signal=KILL 4s";
+// The POSIX shell reports a numeric status to SSH even if timeout killed its own process.
+const POSIX_EXIT: &str = "; exit $?";
 const CONTROLLER: &str = "PG_FLEET_READY_CONTROLLER";
 
 /// Read one peer's timer-published snapshot through the existing transport.
@@ -209,11 +211,11 @@ fn read_controller(host: &HostEntry, relative: &str) -> io::Result<Vec<u8>> {
     if host.wsl_distro.is_some() {
         read_ssh(
             host,
-            &["sh", "-c", &format!("\"{request}\"")],
+            &["sh", "-c", &format!("\"exec {request}\"")],
             CONTROLLER_LIMIT,
         )
     } else {
-        read_ssh(host, &[&request], CONTROLLER_LIMIT)
+        read_ssh(host, &[&format!("{request}{POSIX_EXIT}")], CONTROLLER_LIMIT)
     }
 }
 
@@ -239,7 +241,7 @@ fn remote_file(host: &HostEntry, path: &Path) -> io::Result<Vec<u8>> {
         read_ssh(
             host,
             &[&format!(
-                "{REMOTE_TIMEOUT} cat -- '{}'",
+                "{REMOTE_TIMEOUT} cat -- '{}'{POSIX_EXIT}",
                 word.replace('\'', "'\\''")
             )],
             SNAPSHOT_LIMIT,
@@ -253,7 +255,7 @@ fn read_ssh(host: &HostEntry, args: &[&str], limit: Duration) -> io::Result<Vec<
         .ssh_route()
         .ok_or_else(|| io::Error::other("no SSH route"))?;
     let mut command = ssh_command(&route, host.wsl_distro.as_deref())?;
-    host_command::output_before(command.args(args), limit, Some(Instant::now() + limit))
+    host_command::output_before_remote_timeout(command.args(args), limit, Instant::now() + limit)
 }
 
 /// Assemble the registry's existing POSIX or WSL SSH transport.

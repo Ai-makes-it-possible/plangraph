@@ -237,6 +237,14 @@ mod artifact_walk {
         )
     }
 
+    /// Distinguish vanished paths from unavailable probes without accepting a partial walk.
+    pub(super) fn walk_probe<T>(result: io::Result<T>) -> Result<T, &'static str> {
+        result.map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => "vanished",
+            _ => "probe_unavailable",
+        })
+    }
+
     #[derive(Default)]
     pub(crate) struct ArtifactWalk {
         dirs: Vec<(fs::ReadDir, GitMarkers)>,
@@ -320,9 +328,8 @@ mod artifact_walk {
                         self.complete = true;
                         return Ok(());
                     };
-                    match entries.next() {
-                        Some(Ok(entry)) => break entry.path(),
-                        Some(Err(_)) => return Err("probe_unavailable"),
+                    match walk_probe(entries.next().transpose())? {
+                        Some(entry) => break entry.path(),
                         None => {
                             self.dirs.pop();
                         }
@@ -332,10 +339,7 @@ mod artifact_walk {
             if crate::disk_hygiene::reserved_component(&path) {
                 return Err("protected_project");
             }
-            let meta = fs::symlink_metadata(&path).map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => "vanished",
-                _ => "probe_unavailable",
-            })?;
+            let meta = walk_probe(fs::symlink_metadata(&path))?;
             let kind = meta.file_type();
             if hand_writer && path == root && kind.is_symlink() {
                 return Err("symlink");
@@ -371,7 +375,7 @@ mod artifact_walk {
             self.credit = self.credit.saturating_add(if last { bytes } else { 0 });
             self.seen.push((path.clone(), stamp(&meta)));
             if kind.is_dir() {
-                let entries = fs::read_dir(path).map_err(|_| "probe_unavailable")?;
+                let entries = walk_probe(fs::read_dir(path))?;
                 self.dirs.push((entries, GitMarkers::default()));
             }
             Ok(())
@@ -688,3 +692,7 @@ fn enforce_total(
 #[cfg(test)]
 #[path = "cargo_pool_trim_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "cargo_pool_trim_walk_tests.rs"]
+mod walk_tests;

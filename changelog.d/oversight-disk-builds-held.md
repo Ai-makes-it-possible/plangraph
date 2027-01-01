@@ -1,0 +1,1 @@
+- Alarm the oversight inbox while a build has been stopped for lack of disk space for more than ten minutes (`disk.builds-held`), read from the host's own pressure record.

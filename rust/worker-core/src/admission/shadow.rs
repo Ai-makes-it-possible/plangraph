@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// Both readers and the collector use one file per admission role.
@@ -46,23 +47,14 @@ pub(crate) fn write_writer_checked(
     )
 }
 
-/// Load and prepare the same role-specific request for both observing dispatchers.
+/// Load a role-specific request for a caller with a whole-second clock.
 pub fn read(
     state: &Path,
     role: &str,
     now: u64,
     registry: impl FnOnce() -> Result<HostRegistry, String>,
 ) -> Result<Option<Request>, String> {
-    read_with(
-        state,
-        role,
-        registry,
-        |source| Ok((decode(source)?, ())),
-        |request, ()| {
-            request.now = now;
-            Ok(())
-        },
-    )
+    read_with(state, role, registry, || Ok((now, None)))
 }
 
 /// Prepare the feeder's request using the original readiness precision and a clock
@@ -72,95 +64,105 @@ pub fn read_for_feeder(
     registry: impl FnOnce() -> Result<HostRegistry, String>,
     clock: impl FnOnce() -> DateTime<Utc>,
 ) -> Result<Option<Request>, String> {
-    read_with(
-        state,
-        "implement",
-        registry,
-        decode_for_feeder,
-        |request, fractions| {
-            let now = clock();
-            request.now = u64::try_from(now.timestamp()).map_err(|_| "invalid placement time")?;
-            for (host, nanos) in request.hosts.iter_mut().zip(fractions) {
-                if let (None, Some(ready)) = (&host.readiness_refusal, &host.capabilities) {
-                    host.readiness_refusal = nanos
-                        .ok_or_else(|| INVALID_READY_TIME.to_owned())
-                        .and_then(|nanos| precise_readiness(now, ready.checked_at, nanos))
-                        .err();
-                }
-            }
-            Ok(())
-        },
-    )
+    read_precise(state, "implement", registry, clock)
+}
+
+/// Load a role-specific request and check readiness at the instant evaluation begins.
+pub fn read_precise(
+    state: &Path,
+    role: &str,
+    registry: impl FnOnce() -> Result<HostRegistry, String>,
+    clock: impl FnOnce() -> DateTime<Utc>,
+) -> Result<Option<Request>, String> {
+    read_with(state, role, registry, || {
+        let now = clock();
+        let seconds = u64::try_from(now.timestamp()).map_err(|_| "invalid placement time")?;
+        Ok((
+            seconds,
+            Some(Duration::new(seconds, now.timestamp_subsec_nanos())),
+        ))
+    })
 }
 
 const INVALID_READY_TIME: &str = "invalid host-ready checked_at";
 
-/// Decode the shared request schema.
-fn decode(source: Value) -> Result<Request, String> {
-    serde_json::from_value(source).map_err(|_| "invalid placement readings request".into())
+/// Isolate malformed readiness timestamps before decoding the rest of the shared request.
+fn decode_ready_time(row: &mut Value) -> Option<Result<Duration, &'static str>> {
+    let ready = row.get_mut("capabilities")?.as_object()?;
+    let checked_at = || {
+        let seconds = i64::try_from(ready.get("checked_at")?.as_u64()?).ok()?;
+        let nanos = match ready.get("checked_at_subsec_nanos") {
+            None => 0,
+            Some(value) => value.as_u64().filter(|&nanos| nanos < 1_000_000_000)? as u32,
+        };
+        let at = DateTime::from_timestamp(seconds, nanos)?;
+        Some(Duration::new(at.timestamp() as u64, nanos))
+    };
+    let at = checked_at().ok_or(INVALID_READY_TIME);
+    if at.is_err() {
+        row["capabilities"] = Value::Null;
+    }
+    Some(at)
 }
 
-/// Decode fractions independently so a malformed fraction refuses just its own host.
-fn decode_for_feeder(mut source: Value) -> Result<(Request, Vec<Option<u32>>), String> {
-    let rows = source
-        .get_mut("hosts")
-        .and_then(Value::as_array_mut)
-        .ok_or("invalid placement readings request")?;
-    let fractions = rows
-        .iter_mut()
-        .map(|row| {
-            match row
-                .get_mut("capabilities")
-                .and_then(Value::as_object_mut)
-                .and_then(|ready| ready.remove("checked_at_subsec_nanos"))
-            {
-                None => Some(0),
-                Some(value) => value
-                    .as_u64()
-                    .filter(|&nanos| nanos < 1_000_000_000)
-                    .map(|nanos| nanos as u32),
-            }
-        })
-        .collect();
-    Ok((decode(source)?, fractions))
-}
-
-/// Apply the existing readiness limit to the ceiling of the exact nonnegative age.
-fn precise_readiness(now: DateTime<Utc>, seconds: u64, nanos: u32) -> Result<(), String> {
-    let checked_at = i64::try_from(seconds)
-        .ok()
-        .and_then(|seconds| DateTime::from_timestamp(seconds, nanos))
-        .ok_or(INVALID_READY_TIME)?;
+/// Apply the shared readiness limit to the ceiling of the exact nonnegative age.
+pub(crate) fn readiness_age(now: Duration, checked_at: Duration) -> Result<(), String> {
     let age = now
-        .signed_duration_since(checked_at)
-        .to_std()
-        .map_err(|_| "unknown: future readiness".to_owned())?;
-    host_ready_age(age.as_secs() + u64::from(age.subsec_nanos() != 0), 0)
+        .checked_sub(checked_at)
+        .ok_or_else(|| "unknown: future readiness".to_owned())?;
+    let seconds = age
+        .as_secs()
+        .saturating_add(u64::from(age.subsec_nanos() != 0));
+    host_ready_age(seconds, 0)
 }
 
-/// Load one snapshot and allow its consumer to prepare time-dependent evidence before scoping.
-fn read_with<T>(
+/// Load one snapshot and evaluate readiness against the consumer's clock before scoping.
+fn read_with(
     state: &Path,
     role: &str,
     registry: impl FnOnce() -> Result<HostRegistry, String>,
-    decode: impl FnOnce(Value) -> Result<(Request, T), String>,
-    prepare: impl FnOnce(&mut Request, T) -> Result<(), String>,
+    clock: impl FnOnce() -> Result<(u64, Option<Duration>), String>,
 ) -> Result<Option<Request>, String> {
     let Some(class) = role_class(role) else {
         return Ok(None);
     };
-    let value = match read_json(&path(state, role)) {
+    let mut value = match read_json(&path(state, role)) {
         Ok(value) => value,
         Err(ReadError::Missing) => return Ok(None),
         Err(ReadError::Invalid) => return Err("invalid placement readings file".into()),
     };
-    let (mut request, metadata) = decode(value)?;
+    let ready_times: Vec<_> = value
+        .get_mut("hosts")
+        .and_then(Value::as_array_mut)
+        .ok_or("invalid placement readings request")?
+        .iter_mut()
+        .map(decode_ready_time)
+        .collect();
+    let mut request: Request =
+        serde_json::from_value(value).map_err(|_| "invalid placement readings request")?;
     if request.class != class {
         return Err("placement readings class does not match route".into());
     }
     let registry = registry()?;
     request.completed_runs = completed_runs(state, &registry, class);
-    prepare(&mut request, metadata)?;
+    let (now, precise_now) = clock()?;
+    request.now = now;
+    for (host, at) in request.hosts.iter_mut().zip(ready_times) {
+        if let Some(at) = at {
+            let refusal = match at {
+                Err(reason) => {
+                    host.state_disk_free_bytes = None;
+                    host.work_free_bytes = None;
+                    host.cargo_free_bytes = None;
+                    Some(reason.to_owned())
+                }
+                Ok(at) => precise_now.and_then(|now| readiness_age(now, at).err()),
+            };
+            if host.readiness_refusal.is_none() {
+                host.readiness_refusal = refusal;
+            }
+        }
+    }
     request.hosts.retain_mut(|reading| {
         let Some(host) = registry.resolve(&reading.host).filter(|host| {
             host.id == reading.host

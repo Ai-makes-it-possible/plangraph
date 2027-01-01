@@ -223,6 +223,7 @@ pub fn publish_checked<T: Into<Snapshot>>(
             .map(|error| format!("{} history: {error}", host.id));
         history_errors.extend(history_error.iter().cloned());
         hosts.push(CollectedHost {
+            host,
             reading,
             checked_at,
             runs: sample.reachable.then_some(sample.runs),

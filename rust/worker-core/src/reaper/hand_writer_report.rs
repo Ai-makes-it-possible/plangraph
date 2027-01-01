@@ -15,7 +15,27 @@ pub struct AutomaticDetails {
     pub(super) kept_counts: BTreeMap<&'static str, usize>,
     pub(super) removed: Vec<Removal>,
     pub(super) nested: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) unreadable_own_processes: Option<usize>,
     file: Option<PathBuf>,
+}
+
+impl Report {
+    /// Credit and list a verified removal or preview using the same path and size.
+    pub(super) fn automatic_removal(&mut self, path: &Path, bytes: u64, apply: bool) {
+        let (verb, credit) = if apply {
+            self.freed_bytes = self.freed_bytes.saturating_add(bytes);
+            ("removed", bytes)
+        } else {
+            ("would remove", self.projected.project(path, bytes))
+        };
+        self.automatic.removed.push(Removal {
+            path: path.to_string_lossy().into_owned(),
+            bytes: credit,
+        });
+        self.actions
+            .push(format!("{verb} {} bytes={credit}", path.display()));
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -103,6 +123,19 @@ pub fn hand_writer_summary(report: &Report) -> Value {
     })
 }
 
+/// Give the scheduled preview every proposal, with full names and their sizes.
+pub fn scheduled_hand_writer_summary(report: &Report) -> Value {
+    let mut summary = hand_writer_summary(report);
+    summary["unreadable_own_processes"] =
+        json!(report.automatic.unreadable_own_processes.unwrap_or(0));
+    summary["would_remove"] = json!(report
+        .actions
+        .iter()
+        .filter(|row| row.starts_with("would remove "))
+        .collect::<Vec<_>>());
+    summary
+}
+
 /// Group keep decisions by a finite set of reasons independent of paths or command output.
 pub(super) fn keep_reason(error: &io::Error) -> &'static str {
     if let Some(authority) = error
@@ -129,6 +162,7 @@ pub(super) fn keep_reason(error: &io::Error) -> &'static str {
         "local stash" => "local_stash",
         "no advertised origin refs" | "unpushed commits" => "unpublished",
         "in use by a live process" => "live_process",
+        "absolute process arguments exceed inventory limit" => "argument_overflow",
         "changed too recently" => "recently_changed",
         "pinned or referenced by a run or user unit" => "pinned_run_or_unit",
         "Cargo target is leased" => "leased_cache",

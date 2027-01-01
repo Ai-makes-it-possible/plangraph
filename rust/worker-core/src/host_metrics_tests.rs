@@ -38,6 +38,7 @@ fn registry() -> HostRegistry {
                 roles: vec![],
                 repos: BTreeMap::new(),
                 serves: None,
+                build: None,
             })
             .collect(),
     }

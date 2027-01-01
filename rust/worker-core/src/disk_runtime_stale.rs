@@ -3,9 +3,10 @@
 //! A running build or a held cache lease keeps the whole cache out of the ordinary trim. Builds
 //! that follow each other without a gap then never let it run, and the cache grows until the
 //! build hold closes. This pass takes only what a build cannot have in use: incremental
-//! sessions, build variants and policy binaries untouched for [`UNUSED_AFTER`] that no process
+//! sessions, build variants untouched for [`UNUSED_AFTER`], and policy binaries and CLI test builds
+//! untouched for [`COPY_UNUSED_AFTER`], that no process
 //! references, checked again just before each removal. Under a lease another build holds, an
-//! entry also needs compiler session locks that are all free to take, and a policy binary,
+//! entry also needs compiler session locks that are all free to take, and a built copy,
 //! which has none, stays. A target without Cargo's own markers is left alone when the caller
 //! requires an identified target, and a folder that cannot be read ends the pass with a note.
 use super::{remove_cache_entry, Guards, Report};
@@ -49,7 +50,9 @@ pub(super) fn trim_unused_with(
     report: &mut Report,
 ) -> io::Result<()> {
     use crate::cargo_pool_trim::note_incomplete;
-    use crate::shared_target::{candidates_older, policy_bins, UNUSED_AFTER};
+    use crate::shared_target::{
+        candidates_older, cli_test_builds, policy_bins, COPY_UNUSED_AFTER, UNUSED_AFTER,
+    };
     let meta = match fs::symlink_metadata(cache) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -86,7 +89,8 @@ pub(super) fn trim_unused_with(
     }
     let now = std::time::SystemTime::now();
     let found = candidates_older(&canonical, now, UNUSED_AFTER, || true).and_then(|mut found| {
-        found.extend(policy_bins(&canonical, now, UNUSED_AFTER)?);
+        found.extend(policy_bins(&canonical, now, COPY_UNUSED_AFTER)?);
+        found.extend(cli_test_builds(&canonical, now, COPY_UNUSED_AFTER)?);
         Ok(found)
     });
     let found = match found {
@@ -96,7 +100,8 @@ pub(super) fn trim_unused_with(
             return Ok(());
         }
     };
-    let policy = canonical.join("policy-bin");
+    let copies = [canonical.join("policy-bin"), canonical.join("cli-tests")];
+    let is_copy = |path: &Path| copies.iter().any(|copies| path.starts_with(copies));
     for (candidate, size) in found {
         if !pressure && bytes <= cap {
             break;
@@ -111,9 +116,9 @@ pub(super) fn trim_unused_with(
             ));
             continue;
         }
-        if !own && candidate.starts_with(&policy) {
+        if !own && is_copy(&candidate) {
             report.skipped.push(format!(
-                "{}: policy binary under a lease another build holds",
+                "{}: built copy under a lease another build holds",
                 candidate.display()
             ));
             continue;
@@ -121,7 +126,15 @@ pub(super) fn trim_unused_with(
         before_remove(&candidate);
         // A build may have taken the entry since the scan: look again.
         match crate::disk_hygiene::scan_until(&candidate, &mut |_| true) {
-            Ok((_, newest)) if now_unused(newest, UNUSED_AFTER) => {}
+            Ok((_, newest))
+                if now_unused(
+                    newest,
+                    if is_copy(&candidate) {
+                        COPY_UNUSED_AFTER
+                    } else {
+                        UNUSED_AFTER
+                    },
+                ) => {}
             Ok(_) => {
                 report
                     .skipped

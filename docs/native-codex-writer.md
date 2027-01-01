@@ -654,6 +654,8 @@ The lane publication helper validates a green stamp for the exact head and
 prepares the destination ref and designated receipt ref for an atomic push.
 The caller supplies the remote endpoint and owns the publication attempt.
 
+The request tests hand the isolated writer child an idle processor reading, so the CPU admission result does not depend on the load of the machine that runs them.
+
 The managed hook protocol stays at version 1 until every host runs the CLI that answers version 2, so an older CLI keeps being accepted during the rollout.
 
 Waiters for one Cargo target lease are served in the order they came: the first try is made at once, and a waiter that found the lease busy takes a blocking lock on a second file next to the lease file (`<target>.line.plangraph-lock`), which the kernel grants in arrival order and frees when its owner exits; only the owner of that turn retries the lease, so a shared request is never held back by an older exclusive waiter.

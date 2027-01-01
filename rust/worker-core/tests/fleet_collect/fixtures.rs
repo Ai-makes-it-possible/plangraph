@@ -6,32 +6,42 @@ pub(super) fn fake_fleet_ssh(bin: &std::path::Path) {
     pg_worker_core::executable_test_support::write_executable(
         bin.join("ssh"),
         r#"#!/bin/sh
+run_posix() {
+    /usr/bin/env -i HOME="$HOME/guest" PATH=/usr/bin:/bin /bin/sh -c "$1"
+    status=$?
+    # OpenSSH reports a signal from an exec'd remote timeout as 255.
+    case "$1:$status" in "exec "*:137) exit 255 ;; esac
+    exit "$status"
+}
 case "$6" in
     heather)
-        report='exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json'
+        bound='/usr/bin/timeout --signal=KILL 4s cat --'
+        report="$bound ~/.local/state/plangraph/host-ready/heather.json"
+        posix_exit='; exit $?'
         snapshot="$HOME/peer-state/fleet/local.json"
-        bound="exec /usr/bin/timeout --signal=KILL 4s cat --"
         case "$FIXTURE_TRANSPORT" in
             wsl)
                 [ "$#" = 13 ] || [ "$#" = 16 ] || exit 9
                 [ "$7 $8 $9 ${10}" = "wsl.exe --distribution Fixture --exec" ] || exit 9
                 if [ "$#" = 16 ] && [ "${11} ${12} ${13} ${14} ${15}" = '/usr/bin/timeout --signal=KILL 4s cat --' ] && [ "${16}" = "$snapshot" ]; then
-                    exec /usr/bin/timeout --signal=KILL 4s /bin/cat -- "$snapshot"
+                    /usr/bin/timeout --signal=KILL 4s /bin/cat -- "$snapshot"
+                    exit "$?"
                 fi
-                [ "${11} ${12}" = 'sh -c' ] && [ "${13}" = "\"$report\"" ] || exit 9
+                [ "${11} ${12}" = 'sh -c' ] && [ "${13}" = "\"exec $report\"" ] || exit 9
                 request=${13#\"}; request=${request%\"}
+                /usr/bin/env -i HOME="$HOME/guest" PATH=/usr/bin:/bin /bin/sh -c "$request"
+                exit "$?"
                 ;;
             posix)
                 [ "$#" = 7 ] || exit 9
-                if [ "$7" = "$bound '$snapshot'" ]; then
-                    exec /usr/bin/timeout --signal=KILL 4s /bin/cat -- "$snapshot"
-                fi
-                [ "$7" = "$report" ] || exit 9
-                request=$7
+                case "$7" in
+                    "$bound '$snapshot'$posix_exit"|"$report$posix_exit"|"exec $bound '$snapshot'"|"exec $report")
+                        run_posix "$7" ;;
+                    *) exit 9 ;;
+                esac
                 ;;
             *) exit 9 ;;
         esac
-        exec /usr/bin/env -i HOME="$HOME/guest" PATH=/usr/bin:/bin /bin/sh -c "$request"
         ;;
     juniper) exec /bin/sleep 30 ;;
     *) exit 9 ;;
@@ -40,11 +50,12 @@ esac
     );
 }
 
-/// Block a real guest cat and distinguish its destination timeout from the SSH caller deadline.
+/// Block a real controller cat and distinguish its destination timeout from the SSH caller deadline.
 #[cfg(target_os = "linux")]
 pub(super) fn assert_controller_destination_timeout(
     report: &std::path::Path,
     sample: &impl Fn(&str) -> std::process::Output,
+    transport: &str,
 ) {
     use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
     fs::remove_file(report).unwrap();
@@ -52,7 +63,7 @@ pub(super) fn assert_controller_destination_timeout(
     // SAFETY: the C string lives through mkfifo and names a disposable fixture path.
     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
     let start = std::time::Instant::now();
-    let reply = sample("wsl");
+    let reply = sample(transport);
     assert!(
         start.elapsed() >= std::time::Duration::from_secs(4),
         "{reply:?}"

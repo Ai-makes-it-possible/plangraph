@@ -17,7 +17,9 @@ mod hand_writer;
 mod hand_writer_report;
 #[path = "automatic_walk.rs"]
 mod walk;
-pub use hand_writer_report::{hand_writer_summary, AutomaticDetails};
+pub use hand_writer_report::{
+    hand_writer_summary, scheduled_hand_writer_summary, AutomaticDetails,
+};
 #[cfg(test)]
 #[path = "automatic_tests.rs"]
 mod tests;
@@ -187,6 +189,17 @@ impl Cleanup<'_> {
 
     /// Protect paths referenced by local state, user units, or a live process.
     fn check_use(&self, path: &Path) -> io::Result<()> {
+        self.check_ownership(path)?;
+        if (self.in_use)(path, self.end)
+            .map_err(|error| unavailable("process inventory unavailable", error))?
+        {
+            return Err(io::Error::other("in use by a live process"));
+        }
+        self.check_time()
+    }
+
+    /// Check pins, runs, and user units independently of process evidence.
+    fn check_ownership(&self, path: &Path) -> io::Result<()> {
         self.check_time()?;
         if self.guards.protects(path)
             || !sweep_facts::unit_names(&self.units, path, path).is_empty()
@@ -195,12 +208,7 @@ impl Cleanup<'_> {
                 "pinned or referenced by a run or user unit",
             ));
         }
-        if (self.in_use)(path, self.end)
-            .map_err(|error| unavailable("process inventory unavailable", error))?
-        {
-            return Err(io::Error::other("in use by a live process"));
-        }
-        self.check_time()
+        Ok(())
     }
 
     /// Refresh run, unit and pin ownership immediately before an applied unlink.
@@ -384,19 +392,7 @@ impl Cleanup<'_> {
             removed
         };
         if removed {
-            let (verb, credit) = if apply {
-                report.freed_bytes = report.freed_bytes.saturating_add(bytes);
-                ("removed", bytes)
-            } else {
-                ("would remove", report.projected.project(path, bytes))
-            };
-            report.automatic.removed.push(hand_writer_report::Removal {
-                path: path.to_string_lossy().into_owned(),
-                bytes: credit,
-            });
-            report
-                .actions
-                .push(format!("{verb} {} bytes={credit}", path.display()));
+            report.automatic_removal(path, bytes, apply);
         }
         Ok(removed)
     }
