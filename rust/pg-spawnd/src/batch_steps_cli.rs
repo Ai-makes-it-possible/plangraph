@@ -206,7 +206,7 @@ impl ReceiptOutcome {
             | Self::NotSaved { reason, .. }
             | Self::Invalid { reason, .. } => Some(reason),
             Self::CiRed { .. } => Some("pull request checks are red"),
-            Self::FixRoundsExhausted { .. } => Some("writer fix rounds exhausted"),
+            Self::FixRoundsExhausted { .. } => Some("round_cap: writer fix rounds exhausted"),
             Self::Joined { .. } => None,
         }
     }
@@ -326,4 +326,12 @@ fn run<A: StepActions>(
     writeln!(out).map_err(output)?;
     out.flush().map_err(output)?;
     Ok(code)
+}
+
+#[cfg(test)]
+#[test]
+fn an_exhausted_journal_reports_the_round_cap_reason() {
+    let (code, outcome) = ReceiptOutcome::report(Outcome::FixRoundsExhausted { rounds: 3 });
+    assert_eq!(code, 5);
+    assert!(outcome.reason().unwrap().starts_with("round_cap:"));
 }

@@ -65,6 +65,14 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(last_turn_head);
         let reviewed = record["review"]["head"].as_str().map(str::to_owned);
         if let Some(head) = reviewed.filter(|_| record["review"]["verdict"] == "REQUEST_CHANGES") {
+            // The saved review opens its repair round in the ledger like a fresh one, or stops.
+            let text = record["review"]["text"].as_str().unwrap_or("").to_owned();
+            if rounds::tracked(record) {
+                if let Some(reason) = rounds::review_stop(driver, record, &head, &text)? {
+                    record["round_stop"] = json!(reason);
+                    return Ok(3);
+                }
+            }
             resume_review_fix(driver, record, session, &head, prompt)?;
         } else {
             resume(driver, record, session, prompt)?;
@@ -266,8 +274,16 @@ pub(super) fn writer_attempt(
             if review["status"] == REVIEW_DEFERRED {
                 if let Err(failure) = stage::run_checked_head(driver, record, &head)? {
                     fixes += 1;
-                    if fixes > FAST_CHECK_FIXES || session.is_empty() {
+                    if session.is_empty() || (!rounds::tracked(record) && fixes > FAST_CHECK_FIXES)
+                    {
                         return Err((7, format!("fast checks failed on {head}: {failure}")));
+                    }
+                    let failed = driver.failed_check_count(&head);
+                    if rounds::observe(driver, record, &head, "fast_check", failed, &failure)
+                        .map_err(|reason| (7, reason))?
+                        .is_some()
+                    {
+                        return Ok(3);
                     }
                     resume(driver, record, &session, &format!(
                         "The fast checks failed on {head}:\n{failure}\nFix the cause, commit and end your turn."

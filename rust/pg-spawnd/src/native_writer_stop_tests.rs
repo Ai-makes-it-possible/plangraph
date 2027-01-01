@@ -145,3 +145,13 @@ fn a_saved_tracked_run_at_the_limit_keeps_its_stop_and_queues_one_replan() {
     // A saved record with the stop refuses the next resume by it, with no new job.
     assert_eq!(rounds::resume_stop(&saved), Some("round_cap"));
 }
+
+#[test]
+fn an_untracked_run_counts_reviews_kept_only_in_the_legacy_list() {
+    let limit = pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS as usize;
+    let record = json!({"reviews": vec![json!({}); limit]});
+    assert_eq!(rounds::review_rounds_used(&record), limit as u64);
+    assert_eq!(rounds::resume_stop(&record), Some("round_cap"));
+    let carried = json!({"review_rounds": 1, "reviews": [{}]});
+    assert_eq!(rounds::review_rounds_used(&carried), 1);
+}

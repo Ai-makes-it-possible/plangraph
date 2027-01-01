@@ -75,10 +75,13 @@ pub(super) fn at_cap(record: &Value) -> bool {
 
 /// Reviews a run without a batch ledger has held, across its resumes.
 pub(crate) fn review_rounds_used(record: &Value) -> u64 {
-    record["review_rounds_carried"]
+    let counted = record["review_rounds_carried"]
         .as_u64()
         .unwrap_or(0)
-        .saturating_add(record["review_rounds"].as_u64().unwrap_or(0))
+        .saturating_add(record["review_rounds"].as_u64().unwrap_or(0));
+    // A run saved before the counter held its reviews only in the list.
+    let listed = record["reviews"].as_array().map_or(0, Vec::len) as u64;
+    counted.max(listed)
 }
 
 /// A saved session cannot bypass its ledger stop, or its review budget, through an explicit resume.

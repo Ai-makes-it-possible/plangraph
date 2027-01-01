@@ -381,34 +381,27 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
         "batch-writer step 10 names the round numbers {:?}",
         stray_round_numbers(&step)
     );
-    // The advisory value of the Python policy is the same constant, never a number of its own.
+    // The Python policy value is display only: its source comment names the Rust rule, and the
+    // documents that quote it call it advisory and state the Rust limit.
     let settings = text("src/plangraph/settings.py");
     let setting = settings
         .lines()
         .find(|line| line.contains("max_rounds: int"))
         .unwrap();
     assert!(
-        settings.contains(&format!("max_rounds: int = {MAX_ROUNDS}")),
-        "settings.py ReviewMethod.max_rounds must equal the repair limit {MAX_ROUNDS}: {setting}"
+        setting.contains("rust/pg-spawnd/src/round_progress.rs"),
+        "settings.py max_rounds names no source: {setting}"
     );
-    assert!(
-        stray_round_numbers(setting).is_empty(),
-        "settings.py names the round numbers {:?}",
-        stray_round_numbers(setting)
-    );
-    // The documents that quote the advisory value follow it.
+    // The documents that quote the advisory value say that the repair limit is the Rust constant.
+    let limit = format!("repair limit is {MAX_ROUNDS}");
     for path in [
         "docs/REVIEW-METHOD.md",
         "docs/operations/spawner-prompt-rules.md",
     ] {
         let doc = text(path);
         assert!(
-            doc.contains("max_rounds")
-                && !doc.contains("max_rounds = 4")
-                && !doc.contains("max_rounds = 8")
-                && !doc.contains("(4 reviews)")
-                && !doc.contains("(8 reviews)"),
-            "{path} quotes an advisory value other than the repair limit"
+            doc.contains(&limit) && doc.contains("MAX_REPAIR_ROUNDS"),
+            "{path} does not state the Rust repair limit {MAX_ROUNDS}"
         );
     }
 }

@@ -339,6 +339,10 @@ impl StepActions for Actions {
             vote::refuse_waiting(&self.host, reason);
         }
         record_outcome(&mut self.record, code, reason);
+        if reason.is_some_and(|reason| reason.starts_with("round_cap:")) {
+            // A replayed journal that ends at the last review keeps the stop a live run records.
+            self.record["round_stop"] = json!("round_cap");
+        }
         self.host.save(&self.record)
     }
 

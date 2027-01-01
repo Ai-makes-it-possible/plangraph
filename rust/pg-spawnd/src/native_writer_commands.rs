@@ -146,6 +146,9 @@ impl Host {
             self.merge_other = Some(other.into());
         }
         self.configure_lab(&request["card"])?;
+        pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+            request["prompt"].as_str().ok_or("prompt missing")?,
+        )?;
         self.brief = pg_spawnd::batch_writer_brief::render_in(
             request["prompt"].as_str().ok_or("prompt missing")?,
             // A fresh launch renders before its worktree exists: the host repository is the checkout.
