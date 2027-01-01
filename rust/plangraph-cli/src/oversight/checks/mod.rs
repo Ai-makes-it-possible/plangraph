@@ -21,6 +21,7 @@ mod ci_waiting;
 #[cfg(test)]
 mod ci_waiting_tests;
 mod disk;
+mod disk_builds_held;
 mod disk_refusals;
 #[cfg(test)]
 mod disk_tests;
@@ -132,6 +133,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     disk_refusals::ID,
     install_current::ID,
     disk_used::ID,
+    disk_builds_held::ID,
     land_queue::ID,
     ci_waiting::ID,
     merged_open::ID,
@@ -209,6 +211,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         disk_refusals::ID => disk_refusals::evaluate(ctx),
         install_current::ID => install_current::evaluate(ctx),
         disk_used::ID => disk_used::evaluate(ctx),
+        disk_builds_held::ID => disk_builds_held::evaluate(ctx),
         land_queue::ID => land_queue::evaluate(ctx),
         ci_waiting::ID => ci_waiting::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),

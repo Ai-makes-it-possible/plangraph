@@ -80,6 +80,9 @@ pub(super) fn execute_with(
             report.keep_boundary(root.clone(), "root_unavailable");
             return false;
         };
+        if std::fs::read_dir(&path).is_err() {
+            report.keep_boundary(path.clone(), "root_unavailable");
+        }
         *root = path;
         true
     });
@@ -146,6 +149,7 @@ pub(super) fn execute_with(
         writer_roots,
         pressure_targets.as_mut(),
     )?;
+    disk_hygiene::count_clone_targets(&mut report, state, &roots, writer_roots, &initial, budget)?;
     let cutoff = SystemTime::now() - disk_hygiene::HYGIENE_IDLE;
     for candidate in &mut candidates {
         candidate.enforce_age_floor(cutoff);

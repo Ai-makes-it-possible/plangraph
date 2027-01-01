@@ -359,6 +359,16 @@ to = ["orchestrator", "overseer"]
 clear_after = 1
 
 [[check]]
+id = "disk.builds-held"
+signal = "Cargo or rustc stopped for lack of disk space for more than ten minutes, read from the host's own pressure record"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "disk.builds-held:<host>"
+to = ["overseer", "orchestrator"]
+clear_after = 1
+
+[[check]]
 id = "landing.queue"
 signal = "the land-queue tick cannot read a source or does not run"
 algorithm = "absence"

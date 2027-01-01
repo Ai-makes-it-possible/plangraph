@@ -1,0 +1,1 @@
+- The disk hygiene scan passes a target that is busy, leased or refused for good instead of stopping at it, reads the age of a clone's output within one candidate's budget, and keeps a path found in the cache folder and a legacy container a stray target.

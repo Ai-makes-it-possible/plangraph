@@ -1,0 +1,1 @@
+- Resume bounded Linux hygiene scans after interruption and report allocated sizes for idle hand-writer and review clone targets.
