@@ -1,0 +1,1 @@
+- Regression checks cover repeated owner answers, review results and session collection so retries count once.

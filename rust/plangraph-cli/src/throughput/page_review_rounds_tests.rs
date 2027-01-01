@@ -162,6 +162,16 @@ fn telemetry_review_rounds_names_missing_result_after_rejecting_wrong_head() {
     fixture.record("exact-head", json!({"role":"review","status":"completed","exit_code":0,"served_family":"claude",
         "round_pr": PR,"head_sha":head(3),"rendered_review_answer":format!("HEAD: {}\nVERDICT: PASS", head(3))}));
     assert_eq!(fixture.rounds().series[0].values[0].value, 1.0);
+    // A rerun produced another verified result for the same head.
+    fixture.record("repeat-head", json!({"role":"review","status":"completed","exit_code":0,"served_family":"claude",
+        "round_pr": PR,"head_sha":head(3),"rendered_review_answer":format!("HEAD: {}\nVERDICT: PASS", head(3))}));
+    let rounds = fixture.rounds();
+    assert_eq!(rounds.series[0].values[0].value, 1.0);
+    assert_eq!(rounds.series[0].values[0].samples, 1);
+    assert!(!rounds
+        .reason
+        .unwrap_or_default()
+        .contains("without recorded"));
 }
 
 #[test]

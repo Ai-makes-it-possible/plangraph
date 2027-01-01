@@ -162,6 +162,7 @@ totals until the session settles again, when each increment returns to its UTC
 day. When the inbox already combined multiple events, the collector has only
 the cumulative reading and its timestamp.
 
+Collecting the same inbox for the same window again leaves both writer time and token totals unchanged.
 Hourly harness time uses the latest recorded writer role and the observed session
 span, with gaps between a recorded close and a later observed resume taken out.
 Native time and native token measurements are reconciled independently, so a

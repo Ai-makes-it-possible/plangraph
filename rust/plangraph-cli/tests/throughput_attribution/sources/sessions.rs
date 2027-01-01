@@ -96,7 +96,10 @@ fn collection_reconciles_session_measurements_in_both_arrival_orders() {
             native();
         }
         Inbox::record(&path, &[host], chrono::Utc::now().timestamp()).unwrap();
-        collect(&queue, WINDOW, &runs);
+        // Reopening the same window and inbox must not add another charge.
+        for _ in 0..2 {
+            collect(&queue, WINDOW, &runs);
+        }
         assert_eq!(
             sum(
                 &queue,

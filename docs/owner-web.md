@@ -225,6 +225,8 @@ It looks every 30 seconds.
   The check returns 1 for missing settings or unusable notice requirements and 2 if configured
   settings fail to read or validate.
 
+Repeating an identical answer with the same request ID returns the saved sequence, even when the notice folder has no listener.
+
 ### Moving the notice folder
 
 Keep the same settings file when changing `pass_dir`. Leave the old folder readable so the service

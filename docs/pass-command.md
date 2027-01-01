@@ -40,6 +40,7 @@ wait counts as registration. A direct fallback notice remains pending until a ne
 The pass folder must allow writes to the delivery record and event locks.
 An existing events file can receive an asker's answer before its first wait.
 A failed append leaves the selected destination on record for the next attempt.
+Retrying the same saved answer leaves its original sequence in the Keeper.
 
 To check the settings used by `plangraph owner serve --config FILE`, run
 `PLANGRAPH_OWNER_WEB_CONFIG=FILE plangraph setup check --component pg-owner-web`. Missing settings or

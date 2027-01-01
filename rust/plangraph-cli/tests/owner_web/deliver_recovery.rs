@@ -362,6 +362,11 @@ fn owner_web_saves_with_each_notice_destination() {
         let (status, reply) = call(&service.socket, &req);
         assert_eq!(status, 200, "{reply}");
         assert_eq!(reply["sent"], json!({"seq": 1, "state": "saved"}));
+        let (status, repeated) = call(&service.socket, &req);
+        assert_eq!(status, 200, "{repeated}");
+        assert_eq!(repeated["saved"], true);
+        assert_eq!(repeated["seq"], 1);
+        assert_eq!(web.keeper().posts, 1);
         assert_eq!(web.keeper().rows[0]["body"]["text"], WORDS);
     }
 }
