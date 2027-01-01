@@ -1726,9 +1726,7 @@ jobs:
       - uses: ./.github/actions/setup-nextest
       - name: Build pg-jail helper
         run: cargo build -p pg-jail
-      # The archive path builds the routing library inside the archive namespace with the archive's feature set (below).
       - name: Build checkout routing library
-        if: needs.select.outputs.affected == 'true'
         run: cargo build --locked -p pg-spawnd --lib
       - &rust-userns-hosted
         name: Allow unprivileged user namespaces on hosted runners
@@ -1757,10 +1755,6 @@ jobs:
           packages=(); for p in $RUST_PACKAGES; do packages+=(-p "$p"); done
           # A warming push archives the whole workspace, whatever its affected selection names.
           if [ "${CI_RUST_WARM:-}" = 1 ]; then packages=(); fi
-          # The routing library the archive carries is built first in the same namespace and with the feature set of
-          # the archive, so its dependencies compile once: the archive reuses them.
-          routing=(cargo build --locked --lib)
-          if [ ${#packages[@]} -eq 0 ]; then routing+=(--workspace); else routing+=("${packages[@]}" -p pg-spawnd); fi
           archive=(cargo nextest archive --profile ci "${packages[@]}" --archive-file "$RUNNER_TEMP/rust-tests.tar.zst")
           compiler_wrapper="${RUSTC_WRAPPER:-}"
           if [ "${compiler_wrapper##*/}" = sccache ]; then
@@ -1768,21 +1762,38 @@ jobs:
             cache_dir=$(mktemp -d "$RUNNER_TEMP/rust-archive-cache.XXXXXX")
             export RUST_ARCHIVE_CACHE="$cache_dir"
             trap 'rm -rf -- "$cache_dir"' EXIT
-            routing=(bash -c 'stop_cache() { "$RUSTC_WRAPPER" --stop-server || true; }; trap stop_cache EXIT; "$@"' -- "${routing[@]}")
             archive=(bash -c 'stop_cache() { "$RUSTC_WRAPPER" --stop-server || true; }; trap stop_cache EXIT; "$@"' -- "${archive[@]}")
           fi
-          # The cargo output of both builds is kept for the report of the next step.
-          "$RUST_ARCHIVE_NAMESPACE" "${routing[@]}" 2> >(tee "$RUNNER_TEMP/rust-archive-build.log" >&2)
-          "$RUST_ARCHIVE_NAMESPACE" "${archive[@]}" 2> >(tee -a "$RUNNER_TEMP/rust-archive-build.log" >&2)
+          # The cargo output is kept for the report of the next step, which reads it only after the copy has ended.
+          log="$RUNNER_TEMP/rust-archive-build.log"
+          : > "$log"
+          status=0
+          "$RUST_ARCHIVE_NAMESPACE" "${archive[@]}" 2> >(tee -a "$log" >&2) || status=$?
+          wait $! || true
+          exit "$status"
       - name: Report dependencies compiled despite a cache hit
         if: ${{ !cancelled() && steps.archive.outcome == 'success' && steps.rust-cache.outputs.cache-hit == 'true' }}
+        env:
+          RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
         run: |
+          log="$RUNNER_TEMP/rust-archive-build.log"
+          text=$(sed 's/\x1b\[[0-9;]*m//g' "$log" 2>/dev/null || true)
+          # Without a finished build log the count is unknown, and unknown is reported, never counted as zero.
+          if ! grep -qE '^ *Finished ' <<< "$text"; then
+            echo "Third-party crates compiled after a dependency cache hit: unavailable (no finished build log)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Dependency cache check unavailable::the build log is missing or unfinished"
+            if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+              echo "::error title=URGENT dependency cache check unavailable::no finished build log on ${GITHUB_REF_NAME}"
+            fi
+            exit 0
+          fi
           # A third-party line of cargo names no path in brackets. After an exact cache hit none may be compiled.
-          compiled=$(sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/rust-archive-build.log" | grep -cE '^ *Compiling [^ ]+ v[^ ]+$' || true)
+          compiled=$(grep -cE '^ *Compiling [^ ]+ v[^ ]+$' <<< "$text" || true)
           echo "Third-party crates compiled after a dependency cache hit: $compiled" >> "$GITHUB_STEP_SUMMARY"
           if [ "$compiled" -gt 0 ]; then
             echo "::warning title=Dependency cache is not used::$compiled third-party crates were compiled although the cache key hit"
-            if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            # A run that builds only selected crates may legitimately need other features: only a whole-workspace run is urgent.
+            if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -z "$RUST_PACKAGES" ]; then
               echo "::error title=URGENT broken dependency cache::$compiled third-party crates compiled after a cache hit on ${GITHUB_REF_NAME}"
             fi
           fi
@@ -1906,12 +1917,13 @@ jobs:
         if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_SELF_HOSTED_RUN != '1' && steps.rust-cache.outputs.cache-hit != 'true'
         run: echo "CI_RUST_WARM=1" >> "$GITHUB_ENV"
       - name: cargo check (windows-gnu)
-        if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd ') || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
+        if: env.CI_RUST_WARM == '1' || needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd ') || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
         run: cargo check --target x86_64-pc-windows-gnu -p pg-worker-core -p pg-spawnd --all-targets
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       # Nextest runs no doc tests: they run here, for the selected crates that have a library.
       - name: cargo test --doc
+        id: doctest
         if: needs.select.outputs.affected != 'true' || env.CI_RUST_WARM == '1'
         env:
           RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
@@ -1919,8 +1931,39 @@ jobs:
           if [ "${CI_RUST_WARM:-}" = 1 ]; then RUST_PACKAGES=""; fi
           libraries=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print("\n".join(p["name"] for p in json.load(sys.stdin)["packages"] if any("lib" in t["kind"] for t in p["targets"])))')
           packages=(); for p in $RUST_PACKAGES; do if grep -Fxq "$p" <<< "$libraries"; then packages+=(-p "$p"); fi; done
-          if [ -n "$RUST_PACKAGES" ] && [ ${#packages[@]} -eq 0 ]; then echo "no selected crate has a library"; exit 0; fi
-          cargo test --doc "${packages[@]}"
+          log="$RUNNER_TEMP/rust-doctest-build.log"
+          : > "$log"
+          if [ -n "$RUST_PACKAGES" ] && [ ${#packages[@]} -eq 0 ]; then echo "no selected crate has a library"; echo "    Finished no selected crate has a library" > "$log"; exit 0; fi
+          status=0
+          cargo test --doc "${packages[@]}" 2> >(tee -a "$log" >&2) || status=$?
+          wait $! || true
+          exit "$status"
+      - name: Report dependencies compiled despite a cache hit (doc tests)
+        if: ${{ !cancelled() && steps.doctest.outcome == 'success' && steps.rust-cache.outputs.cache-hit == 'true' }}
+        env:
+          RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
+        run: |
+          log="$RUNNER_TEMP/rust-doctest-build.log"
+          text=$(sed 's/\x1b\[[0-9;]*m//g' "$log" 2>/dev/null || true)
+          # Without a finished build log the count is unknown, and unknown is reported, never counted as zero.
+          if ! grep -qE '^ *Finished ' <<< "$text"; then
+            echo "Third-party crates compiled after a dependency cache hit: unavailable (no finished build log)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Dependency cache check unavailable::the build log is missing or unfinished"
+            if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+              echo "::error title=URGENT dependency cache check unavailable::no finished build log on ${GITHUB_REF_NAME}"
+            fi
+            exit 0
+          fi
+          # A third-party line of cargo names no path in brackets. After an exact cache hit none may be compiled.
+          compiled=$(grep -cE '^ *Compiling [^ ]+ v[^ ]+$' <<< "$text" || true)
+          echo "Third-party crates compiled after a dependency cache hit: $compiled" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$compiled" -gt 0 ]; then
+            echo "::warning title=Dependency cache is not used::$compiled third-party crates were compiled although the cache key hit"
+            # A run that builds only selected crates may legitimately need other features: only a whole-workspace run is urgent.
+            if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -z "$RUST_PACKAGES" ]; then
+              echo "::error title=URGENT broken dependency cache::$compiled third-party crates compiled after a cache hit on ${GITHUB_REF_NAME}"
+            fi
+          fi
       - uses: ./.github/actions/cache-save
         if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_SELF_HOSTED_RUN != '1' && steps.rust-cache.outputs.cache-hit != 'true' }}
         with:
