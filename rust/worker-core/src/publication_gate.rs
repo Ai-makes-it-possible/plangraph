@@ -40,12 +40,12 @@ pub fn require(evidence: Evidence) -> Result<(), String> {
 /// A `Plan-Item-Part` opens nothing. Every open item the range names must be complete.
 pub fn proof(root: &Path, base: &str, head: &str) -> Result<(), String> {
     let until = Instant::now() + std::time::Duration::from_secs(600);
+    if !done_proofs::claimed(root, base, head, "Plan-Item-Part", until)?.is_empty() {
+        return Err("a Plan-Item-Part in the range opens no pull request".into());
+    }
     // A base that never adopted the proof rule leaves proof checking off, as in the policy gate.
     if !done_proofs::adopted(root, base, until)? {
         return Ok(());
-    }
-    if !done_proofs::claimed(root, base, head, "Plan-Item-Part", until)?.is_empty() {
-        return Err("a Plan-Item-Part in the range opens no pull request".into());
     }
     let keys = done_proofs::claimed(root, base, head, "Plan-Item", until)?;
     if keys.is_empty() {
@@ -64,7 +64,14 @@ pub fn proof(root: &Path, base: &str, head: &str) -> Result<(), String> {
             .and_then(|items| items.iter().find(|item| item["key"].as_str() == Some(&key)))
         {
             Some(item) if matches!(item["state"].as_str(), Some("done" | "cancelled")) => continue,
-            Some(item) => done_proofs::points(item["done_criteria"].as_str().unwrap_or_default()),
+            Some(item) => {
+                let done = done_proofs::points(item["done_criteria"].as_str().unwrap_or_default());
+                if done.is_empty() {
+                    faults.push(format!("{key}: the item has no usable done text"));
+                    continue;
+                }
+                done
+            }
             None => {
                 // The proof file is no checklist of its own: without the done text, nothing is complete.
                 faults.push(format!(
