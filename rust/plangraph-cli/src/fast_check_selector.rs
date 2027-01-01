@@ -180,17 +180,38 @@ pub(crate) fn lint_commands(root: &Path, paths: &[String]) -> Result<Vec<Vec<Str
     Ok(steps.into_iter().map(|step| step.args).collect())
 }
 
-/// Print affected Cargo argv for hosted CI, which owns its execution environment.
-pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
+/// The affected Cargo argv for hosted CI, which owns its execution environment.
+fn rust_test_commands(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>> {
     let packages = packages(root, paths, true, false)?;
     let references = affected_rust::references(root, paths)?;
     let steps = affected_cargo_steps(root, paths, &references, &packages);
-    let commands = steps.into_iter().map(|step| step.args).collect::<Vec<_>>();
+    Ok(steps.into_iter().map(|step| step.args).collect())
+}
+
+/// Print affected Cargo argv for hosted CI, which owns its execution environment.
+pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
+    let commands = rust_test_commands(root, paths)?;
     println!(
         "{}",
         serde_json::to_string(&commands).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+/// Test programs the affected plan starts: one per `--test` target and one per unit-test step.
+pub(crate) fn program_count(commands: &[Vec<String>]) -> usize {
+    commands
+        .iter()
+        .map(|args| {
+            let named = args.iter().filter(|arg| *arg == "--test").count();
+            named + usize::from(args.iter().any(|arg| arg == "--bins"))
+        })
+        .sum()
+}
+
+/// Test programs the affected plan for `paths` starts; an unreadable plan is an error.
+pub(crate) fn rust_test_programs(root: &Path, paths: &[String]) -> Result<usize> {
+    rust_test_commands(root, paths).map(|commands| program_count(&commands))
 }
 
 /// Project checkout selection into repository lint and test steps.

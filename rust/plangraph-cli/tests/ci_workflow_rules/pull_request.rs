@@ -1,4 +1,5 @@
-use super::{jobs, needs, step_named, steps, workflow};
+use super::{jobs, needs, shared_helper::condition::holds, step_named, steps, workflow};
+use std::collections::BTreeMap;
 
 /// An ordinary PR needs the repository guards even when Rust is unselected or CI reuses a result.
 #[test]
@@ -46,4 +47,57 @@ fn pull_request_body_and_title_edits_do_not_start_the_required_workflow() {
     assert!(!types.iter().any(|action| action == "edited"));
     assert_eq!(types, &["opened", "synchronize", "reopened", "labeled"]);
     assert_eq!(wf["jobs"]["ci-gate"]["if"], "${{ always() }}");
+}
+
+/// A plan over the program limit leaves `affected` unset: the archive, its three shards, the doc tests,
+/// the Windows core job and the worker jobs then run, and the serial step does not.
+#[test]
+fn a_wide_affected_plan_runs_the_archive_the_shards_the_doc_tests_and_the_worker_jobs() {
+    let wf = workflow();
+    let jobs = jobs(&wf);
+    let values: BTreeMap<String, String> = [
+        ("rust", "true"),
+        ("rust-worker", "true"),
+        ("windows-required", "true"),
+        ("rust-packages", ""),
+        ("affected", ""),
+    ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .into();
+    for id in [
+        "rust",
+        "rust-cross",
+        "rust-test",
+        "rust-windows-core",
+        "rust-worker",
+        "rust-worker-guard",
+    ] {
+        let job_if = jobs[id]["if"].as_str().unwrap();
+        assert!(holds(job_if, &values), "{id}: {job_if}");
+        for step in steps(&jobs[id]) {
+            let Some(step_if) = step["if"].as_str() else {
+                continue;
+            };
+            // Partition 1 is the one that runs every step of the worker jobs.
+            let step_if = step_if.replace("matrix.partition == 1", "1");
+            let step_if = step_if.as_str();
+            // The Python install is the one step that `affected` only adds to: a full
+            // run (empty rust-packages) needs it too.
+            if step["name"].as_str()
+                == Some("Install pinned Python dependencies for Rust integration tests")
+            {
+                assert!(holds(step_if, &values), "{id}: {step_if}");
+            } else if step_if.contains("affected == 'true'") {
+                assert!(!holds(step_if, &values), "{id}: {step_if}");
+            } else if step_if.contains("affected != 'true'") {
+                assert!(holds(step_if, &values), "{id}: {step_if}");
+            }
+        }
+    }
+    let archive = step_named(&jobs["rust"], "Affected Rust tests").unwrap();
+    assert!(!holds(archive["if"].as_str().unwrap(), &values));
+    let matrix = jobs["rust-worker"]["strategy"]["matrix"]["partition"]
+        .as_str()
+        .unwrap();
+    assert!(matrix.contains("&& '[1]' || '[1,2]'"), "{matrix}");
 }

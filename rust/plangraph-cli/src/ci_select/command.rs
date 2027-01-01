@@ -8,8 +8,8 @@ use pg_worker_core::git::git_bytes;
 use serde_json::Value;
 
 use super::{
-    affected, args::Args, by_base, dispatch, entry, evidence, facts, gate, guards, merge_only,
-    selection, test_loss,
+    affected, affected_fit, args::Args, by_base, dispatch, entry, evidence, facts, gate, guards,
+    merge_only, selection, test_loss,
 };
 
 /// Append a GitHub Actions output or environment record.
@@ -217,6 +217,7 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     } else {
         selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
     };
+    let affected = affected_fit::keeps_affected(root, changed.as_deref(), selected, affected);
     let mut report = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
     if schedule_idle {
         eprintln!("Scheduled full suite skipped: main is unchanged since its last green full run ({head})");

@@ -1,6 +1,7 @@
 //! GitHub CI suite selection, gate verdict and full-run evidence.
 
 mod affected;
+mod affected_fit;
 mod args;
 mod by_base;
 mod command;
@@ -25,6 +26,8 @@ mod selection;
 mod test_loss;
 pub(crate) use test_loss::lost as lost_tests;
 
+#[cfg(test)]
+mod affected_fit_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

@@ -313,7 +313,7 @@ The affected tier uses the PR diff or the push to `main` from
 `github.event.before` to `github.sha`. A manual dispatch on `main` pins the affected suites and range guards to the dispatched commit's first parent. An unsuccessful selection without a base reports `ci-dispatch-refused`. The selector records explicit bases, including an empty value. The Python jobs run
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
-tests or builds the full-run nextest archive. An empty package list uses the
+tests or builds the full-run nextest archive. A pull request whose affected plan starts more than 100 test programs (`AFFECTED_PROGRAM_LIMIT` in `ci_select/affected_fit.rs`), or whose plan cannot be counted, leaves `affected` unset and takes the archive path with its three shards; the tree-guard mode still follows the affected diff.  An empty package list uses the
 whole workspace. A blank one counts as empty: the selection step publishes it as
 empty, and the gate and the union of two selections read it so. Historical bases retain separate Windows jobs for
 `pg-spawnd` and `pg-worker-core`.
