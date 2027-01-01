@@ -60,21 +60,24 @@ fn repository(other: &[Value]) -> Fake {
 #[test]
 fn queue_hand_out_gives_one_job_to_each_free_runner() {
     let mut api = repository(&[]);
-    assert_eq!(assign(&mut api, &pool(true), RUN, all).unwrap(), ["rust"]);
     assert_eq!(
-        assign(&mut api, &two(), RUN, all).unwrap(),
-        ["rust", "rust-spike"]
+        assign(&mut api, &pool(true), RUN, all).unwrap(),
+        ["rust-spike"]
     );
+    assert_eq!(assign(&mut api, &two(), RUN, all).unwrap(), ["rust-spike"]);
     let mut one_offline = two();
     one_offline.runners[1].online = false;
-    assert_eq!(assign(&mut api, &one_offline, RUN, all).unwrap(), ["rust"]);
+    assert_eq!(
+        assign(&mut api, &one_offline, RUN, all).unwrap(),
+        ["rust-spike"]
+    );
 }
 
-/// `rust` comes first, then the replay tests; the two builds that broke their limit on the pool run on GitHub.
+/// Only the replay tests use the pool; the builds that broke their limit there and the Rust workspace job run on GitHub.
 #[test]
-fn queue_hand_out_prefers_rust_and_keeps_the_builds_on_github() {
-    assert_eq!(names(), ["rust", "rust-spike"]);
-    for job in ["postgres-fixtures-build", "helper"] {
+fn queue_hand_out_keeps_the_builds_and_the_rust_workspace_on_github() {
+    assert_eq!(names(), ["rust-spike"]);
+    for job in ["postgres-fixtures-build", "helper", "rust"] {
         assert!(!names().contains(&job), "{job}");
     }
 }
@@ -96,17 +99,17 @@ fn queue_hand_out_never_lists_a_test_shard() {
 fn queue_hand_out_skips_a_job_this_run_does_not_start() {
     let mut api = repository(&[]);
     let without = |off: &'static [&str]| move |suite: &str| !off.contains(&suite);
-    for (off, want) in [
-        (&["CI_QUEUE_RUST"][..], vec!["rust-spike"]),
-        (&["CI_QUEUE_RUST_SPIKE"], vec!["rust"]),
-        (
-            &["CI_QUEUE_PYTEST", "CI_QUEUE_PYTEST_POSTGRES"],
-            vec!["rust", "rust-spike"],
-        ),
+    for off in [
+        &["CI_QUEUE_RUST"][..],
+        &["CI_QUEUE_PYTEST", "CI_QUEUE_PYTEST_POSTGRES"],
     ] {
         let handed = assign(&mut api, &three(), RUN, without(off));
-        assert_eq!(handed.unwrap(), want, "{off:?}");
+        assert_eq!(handed.unwrap(), ["rust-spike"], "{off:?}");
     }
+    assert_eq!(
+        assign(&mut api, &three(), RUN, without(&["CI_QUEUE_RUST_SPIKE"])),
+        Err("no_pool_job_selected")
+    );
     assert_eq!(
         assign(&mut api, &three(), RUN, |_| false),
         Err("no_pool_job_selected")
@@ -149,7 +152,7 @@ fn queue_hand_out_subtracts_the_pool_jobs_of_other_runs() {
         let mut api = repository(std::slice::from_ref(&busy));
         assert_eq!(
             assign(&mut api, &two(), RUN, all).unwrap(),
-            ["rust"],
+            ["rust-spike"],
             "{busy}"
         );
         assert_eq!(
@@ -164,11 +167,11 @@ fn queue_hand_out_subtracts_the_pool_jobs_of_other_runs() {
         job("in_progress", "ubuntu-24.04", Some(1000)),
     ]);
     api.list(&jobs_of(RUN), "jobs", vec![job("queued", POOL, None)]);
-    assert_eq!(assign(&mut api, &two(), RUN, all).unwrap().len(), 2);
+    assert_eq!(assign(&mut api, &two(), RUN, all).unwrap().len(), 1);
     // A run that moves between the two listings counts once.
     let mut api = repository(&[job("queued", POOL, None)]);
     api.list(QUEUED, "workflow_runs", vec![json!({"id": 9})]);
-    assert_eq!(assign(&mut api, &two(), RUN, all).unwrap(), ["rust"]);
+    assert_eq!(assign(&mut api, &two(), RUN, all).unwrap(), ["rust-spike"]);
 }
 
 #[test]
@@ -177,11 +180,14 @@ fn queue_hand_out_counts_an_assigned_job_against_its_own_runner() {
     offline_busy.runners[0].online = false;
     // The offline runner still lists its job; the online one is idle.
     let mut api = repository(&[job("in_progress", POOL, Some(7))]);
-    assert_eq!(assign(&mut api, &offline_busy, RUN, all).unwrap(), ["rust"]);
+    assert_eq!(
+        assign(&mut api, &offline_busy, RUN, all).unwrap(),
+        ["rust-spike"]
+    );
     // Two jobs on one runner leave the other free; a job on a runner outside the pool takes nothing.
     let held = job("in_progress", POOL, Some(7));
     let mut api = repository(&[held.clone(), held, job("in_progress", POOL, Some(99))]);
-    assert_eq!(assign(&mut api, &two(), RUN, all).unwrap(), ["rust"]);
+    assert_eq!(assign(&mut api, &two(), RUN, all).unwrap(), ["rust-spike"]);
 }
 
 #[test]
@@ -216,7 +222,7 @@ fn queue_hand_out_serves_only_the_first_attempt() {
 
 #[test]
 fn queue_hand_out_prints_one_line_of_plain_words() {
-    let jobs = ["rust".to_owned(), "rust-spike".to_owned()];
-    assert_eq!(line(POOL, &jobs), format!("{POOL} rust rust-spike"));
+    let jobs = ["rust-spike".to_owned()];
+    assert_eq!(line(POOL, &jobs), format!("{POOL} rust-spike"));
     assert_eq!(line(HOSTED, &[]), "ubuntu-24.04");
 }
