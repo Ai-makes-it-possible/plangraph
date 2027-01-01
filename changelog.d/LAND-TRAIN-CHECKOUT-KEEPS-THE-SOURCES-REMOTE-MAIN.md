@@ -1,0 +1,1 @@
+- A train checkout takes over the source repository's `refs/remotes/origin/main`, so a writer clone without a local `main` resolves `origin/main` for the changelog and docs check.

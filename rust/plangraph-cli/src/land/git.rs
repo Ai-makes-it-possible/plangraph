@@ -310,6 +310,19 @@ impl Checkout {
                         &target,
                     ],
                 )?;
+                // A writer clone has no local main: the checkout takes over the source's remote main, so
+                // that a base of `origin/main` resolves to the value the source holds, never to an older main.
+                if let Ok(main) = out(
+                    Path::new(&source),
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        "-q",
+                        "refs/remotes/origin/main^{commit}",
+                    ],
+                ) {
+                    step(dir, &["update-ref", "refs/remotes/origin/main", &main])?;
+                }
                 step(dir, &["checkout", "-q", "--detach", commit])
             },
         )
@@ -357,3 +370,7 @@ impl Checkout {
         .map(|_| ())
     }
 }
+
+#[cfg(test)]
+#[path = "git_checkout_tests.rs"]
+mod checkout_tests;
