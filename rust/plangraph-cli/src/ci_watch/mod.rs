@@ -9,6 +9,7 @@ mod fix_key;
 mod fix_key_tests;
 mod flake_artifact;
 pub(crate) mod github;
+pub(crate) mod github_budget;
 pub(crate) mod keeper;
 #[cfg(test)]
 mod ledger_tests;
@@ -216,6 +217,9 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
         );
     }
     let dry = args.iter().any(|a| a == "--dry-run");
+    if dry {
+        github::read_only();
+    }
     let use_keeper = args.iter().any(|a| a == "--keeper");
     let remote = github::command("git", &["remote", "get-url", "origin"])?;
     let repo = github::repository(&remote)?;
