@@ -70,9 +70,30 @@ pub(crate) fn gated(command: &Command) -> Option<String> {
     budget::gate(command)
 }
 
+/// `gh api rate_limit` with the refused request's credential, inside the caller's deadline (else
+/// 30 seconds): the probe never outlasts the bounded call that found the refusal.
+fn probe(token: Option<&str>) -> impl FnMut(&[&str]) -> Result<Output, String> + '_ {
+    move |args| {
+        let mut command = Command::new("gh");
+        command.args(args).stdin(Stdio::null());
+        if let Some(token) = token {
+            command.env_remove("GITHUB_TOKEN").env("GH_TOKEN", token);
+        }
+        let left = DEADLINE
+            .get()
+            .map_or(Duration::from_secs(30), |at| at.saturating_duration_since(Instant::now()))
+            .min(Duration::from_secs(30));
+        if left.is_zero() {
+            return Err("gh time limit reached".into());
+        }
+        pg_worker_core::host_command::capture_with_stdout_limit(&mut command, left, 1 << 20)
+            .map_err(|_| "cannot execute gh".to_owned())
+    }
+}
+
 /// The clear refusal when a failed GraphQL `gh` call was answered with the request limit.
 pub(crate) fn limit_refusal(output: &Output) -> Option<String> {
-    budget::refusal(output, true, None)
+    budget::refusal(output, true, None, &mut probe(None))
 }
 
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
@@ -98,7 +119,7 @@ pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, Str
 fn stdout(program: &str, output: Output, token: Option<&str>) -> Result<String, String> {
     if !output.status.success() {
         if program == "gh" {
-            if let Some(refusal) = budget::refusal(&output, false, token) {
+            if let Some(refusal) = budget::refusal(&output, false, token, &mut probe(token)) {
                 return Err(refusal);
             }
         }
@@ -422,14 +443,14 @@ impl Github for Gh {
         let reply = serde_json::from_slice::<Value>(&output.stdout).ok();
         if let Some(refusal) = reply
             .as_ref()
-            .and_then(|reply| budget::graphql_refusal(reply, None))
+            .and_then(|reply| budget::graphql_refusal(reply, None, &mut probe(None)))
         {
             return Err(refusal);
         }
         reply
             .filter(|reply| output.status.success() || reply["errors"].is_array())
             .ok_or_else(|| {
-                budget::refusal(&output, true, None)
+                budget::refusal(&output, true, None, &mut probe(None))
                     .unwrap_or_else(|| "gh request failed (details suppressed)".into())
             })
     }

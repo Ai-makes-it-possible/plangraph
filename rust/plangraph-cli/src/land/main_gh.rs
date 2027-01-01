@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// The expected jobs per tier; one file for the watcher, the gates and the tests.
 pub const MATRIX: &str = include_str!("../../../../deploy/ci-watch/matrix.toml");
-pub(super) const WORKFLOW: &str = "actions/workflows/tests.yml/runs";
+const WORKFLOW: &str = "actions/workflows/tests.yml/runs";
 
 /// The matrix file `deploy/ci-watch/matrix.toml`: tier name -> job display name -> suite.
 pub fn matrix_from_toml(text: &str) -> Result<Matrix, String> {
@@ -425,23 +425,6 @@ pub fn answer_for(repo: String, branch: &str, ledger_path: PathBuf, matrix: &Mat
         land_app: land_app_from_env(),
     };
     observe(&mut source, &mut ledger, matrix)
-}
-
-/// `answer_for` for the timed readers: the answer another timed reader stored for the same tip a
-/// moment ago is taken instead of reading every run and attempt again.
-pub fn answer_shared(repo: String, branch: &str, ledger_path: PathBuf, matrix: &Matrix) -> Answer {
-    let live = Gh { repo: repo.clone() }
-        .value(&format!("git/ref/heads/{branch}"))
-        .ok()
-        .and_then(|v| v["object"]["sha"].as_str().map(str::to_owned));
-    let shared = repo.clone();
-    super::main_shared::through(
-        &shared,
-        branch,
-        live.as_deref(),
-        || super::main_shared::listing(&shared, live.as_deref()?),
-        || answer_for(repo, branch, ledger_path, matrix),
-    )
 }
 
 /// The repository named by `--repo` or by the `origin` remote, and where its tip ledger lives.

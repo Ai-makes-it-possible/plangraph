@@ -188,11 +188,11 @@ that carries an ETag and a body up to 4 MiB is stored in `~/.cache/plangraph/git
 (`PG_GITHUB_CACHE` moves the base), where `<scope>` is a one-way digest of forge and login (no token or
 part of it is written), and repeats as a conditional request; GitHub does not count the 304 answer.
 A listing with a next page is paged without a stored answer, and GraphQL reads are not cached. A
-completed run attempt, its completed jobs (only once the attempt itself is stored as completed) and a
-commit object are read once. The folder keeps at most 1,500 files; a `ci-watch --dry-run` writes none.
-The tick and ci-watch read main's state once for the same tip while the stored answer is younger than
-45 seconds at the moment of the decision, and only while a fresh read of the tip's run listing still
-shows the same runs, attempts and statuses; an unreadable state is never stored.
+completed run attempt, the completed jobs of an attempt that was already stored as completed before the jobs were requested, and a commit object that parsed (and only after `gh` ended successfully) are read once. The folder keeps at most 1,500 files; a `ci-watch --dry-run` writes none.
+Main's state is never stored: each tick of the land queue and of ci-watch computes it again from fresh
+reads with every check of `main_state.rs`; the saving comes only from the stored ETags (a 304 is not counted).
+The reset time is read through the caller's bounded executor, and the queue admission checks the limit
+before it records the send, so a refused head stays retryable.
 When GitHub refuses a request for its limit (a REST or GraphQL refusal, or an `errors` entry of type
 `RATE_LIMITED`), the client reads the reset time from the free `rate_limit` endpoint with the refused
 request's own credential, sends nothing of that pool before it, and the error says when reads

@@ -170,9 +170,19 @@ fn limited(text: &str) -> bool {
     text.contains("api rate limit") || text.contains("secondary rate limit")
 }
 
-/// Whether a finished answer can never change: a completed run attempt, its completed jobs and a
-/// commit object.
-fn immutable(dir: &Path, path: &str, body: &str, more: bool) -> bool {
+/// Whether the attempt a jobs listing belongs to was stored as completed. The caller reads this
+/// BEFORE it requests the jobs: a marker that appears while the request is in flight says nothing
+/// about the snapshot that request returns.
+fn attempt_done(dir: &Path, path: &str) -> bool {
+    let bare = path.split('?').next().unwrap_or(path);
+    bare.strip_suffix("/jobs")
+        .is_some_and(|attempt| dir.join(format!("imm-{}", key(attempt))).exists())
+}
+
+/// Whether a finished answer can never change: a completed run attempt, the completed jobs of an
+/// attempt that was known completed before they were requested (`done`), and a commit object that
+/// parses and names its own id and tree.
+fn immutable(done: bool, path: &str, body: &str, more: bool) -> bool {
     let bare = path.split('?').next().unwrap_or(path);
     let segments: Vec<&str> = bare.split('/').collect();
     let numeric = |s: Option<&&str>| {
@@ -183,7 +193,11 @@ fn immutable(dir: &Path, path: &str, body: &str, more: bool) -> bool {
             && segments.get(at + 2).is_some_and(|sha| sha.len() == 40)
             && segments.len() == at + 3
         {
-            return true;
+            let commit = serde_json::from_str::<Value>(body).ok();
+            return commit.is_some_and(|commit| {
+                commit["sha"].as_str() == segments.get(at + 2).copied()
+                    && commit["tree"]["sha"].is_string()
+            });
         }
     }
     let Some(at) = segments.iter().position(|s| *s == "actions") else {
@@ -203,10 +217,8 @@ fn immutable(dir: &Path, path: &str, body: &str, more: bool) -> bool {
         [] => value["status"] == "completed",
         ["jobs"] => {
             let jobs = value["jobs"].as_array();
-            // The jobs of an attempt that is not yet stored as completed can still grow.
-            let attempt = bare.strip_suffix("/jobs").unwrap_or(bare);
-            dir.join(format!("imm-{}", key(attempt))).exists()
-                && !more
+            // The jobs of an attempt that was not yet completed can still grow.
+            done && !more
                 && jobs.is_some_and(|jobs| {
                     !jobs.is_empty()
                         && jobs.iter().all(|job| job["status"] == "completed")
@@ -262,6 +274,8 @@ fn read(output: &Output) -> Got {
     }
     match split(&raw) {
         Some((304, ..)) => Got::Same,
+        // A dropped response after the headers leaves a 2xx line and a failed exit: no answer.
+        Some((200..=299, ..)) if !output.status.success() => Got::Failed,
         Some((200..=299, headers, body)) => Got::Fresh(
             Reply {
                 body: body.to_owned(),
@@ -286,6 +300,7 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
             more: entry.more,
         });
     }
+    let done = attempt_done(dir, path);
     let etag_file = format!("etag-{name}");
     let stored = read_entry(&dir.join(&etag_file)).filter(|entry| !entry.etag.is_empty());
     let attempts: &[bool] = if stored.is_some() {
@@ -308,7 +323,7 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
                     more: reply.more,
                     body: reply.body.clone(),
                 };
-                if immutable(dir, path, &reply.body, reply.more) {
+                if immutable(done, path, &reply.body, reply.more) {
                     store(dir, &format!("imm-{name}"), &entry);
                 } else if !entry.etag.is_empty() {
                     store(dir, &etag_file, &entry);
@@ -317,6 +332,15 @@ pub(super) fn fetch(dir: &Path, path: &str, now: i64, run: &mut Run<'_>) -> Resu
             }
             Got::Same => {
                 if let Some(entry) = tag {
+                    // An unchanged listing of a completed attempt is final from now on.
+                    if immutable(done, path, &entry.body, entry.more) {
+                        let kept = Entry {
+                            etag: entry.etag.clone(),
+                            more: entry.more,
+                            body: entry.body.clone(),
+                        };
+                        store(dir, &format!("imm-{name}"), &kept);
+                    }
                     // A full page proves no last page: a 304 does not say a next page stayed away.
                     return Ok(Reply {
                         body: entry.body.clone(),
@@ -381,14 +405,10 @@ fn note_limit(dir: &Path, now: i64, run: &mut Run<'_>, graphql: bool) -> String 
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let fallback = now + 60;
-    match (core, graph) {
-        (None, None) if graphql => limit.graphql = fallback,
-        (None, None) => limit.core = fallback,
-        (core, graph) => {
-            limit.core = core.unwrap_or(limit.core.min(now));
-            limit.graphql = graph.unwrap_or(limit.graphql.min(now));
-        }
-    }
+    // The refused pool always gets a reset ahead of now (a minute when GitHub names none); the
+    // other pool keeps what it had.
+    limit.core = core.or((!graphql).then_some(fallback)).unwrap_or(limit.core);
+    limit.graphql = graph.or(graphql.then_some(fallback)).unwrap_or(limit.graphql);
     if !read_only() && std::fs::create_dir_all(dir).is_ok() {
         if let Ok(bytes) = serde_json::to_vec(&limit) {
             let _ = crate::atomic::write(&dir.join("limit.json"), &bytes);
@@ -425,42 +445,32 @@ pub(super) fn gate(command: &Command) -> Option<String> {
     )
 }
 
-/// `gh api rate_limit` with the credential of the refused request.
-fn probe(token: Option<&str>) -> impl FnMut(&[&str]) -> Result<Output, String> + '_ {
-    move |args| {
-        let mut command = Command::new("gh");
-        command.args(args);
-        if let Some(token) = token {
-            command.env_remove("GITHUB_TOKEN").env("GH_TOKEN", token);
-        }
-        command.output().map_err(|_| "cannot execute gh".to_owned())
-    }
-}
-
-/// The clear refusal for a failed `gh` call that GitHub answered with its request limit.
-pub(super) fn refusal(output: &Output, graphql: bool, token: Option<&str>) -> Option<String> {
-    if !limited(&String::from_utf8_lossy(&output.stderr)) {
+/// The clear refusal for a failed `gh` call that GitHub answered with its request limit. `run` is
+/// the caller's bounded executor for the free `rate_limit` read.
+pub(super) fn refusal(
+    output: &Output,
+    graphql: bool,
+    token: Option<&str>,
+    run: &mut Run<'_>,
+) -> Option<String> {
+    if !limited(&String::from_utf8_lossy(&output.stderr))
+        && !limited(&String::from_utf8_lossy(&output.stdout))
+    {
         return None;
     }
-    Some(note_limit(
-        &scoped_dir(token)?,
-        now(),
-        &mut probe(token),
-        graphql,
-    ))
+    Some(note_limit(&scoped_dir(token)?, now(), run, graphql))
 }
 
 /// The refusal for a GraphQL answer whose `errors` name the request limit.
-pub(super) fn graphql_refusal(reply: &Value, token: Option<&str>) -> Option<String> {
+pub(super) fn graphql_refusal(
+    reply: &Value,
+    token: Option<&str>,
+    run: &mut Run<'_>,
+) -> Option<String> {
     if !names_limit(reply) {
         return None;
     }
-    Some(note_limit(
-        &scoped_dir(token)?,
-        now(),
-        &mut probe(token),
-        true,
-    ))
+    Some(note_limit(&scoped_dir(token)?, now(), run, true))
 }
 
 /// Whether a GraphQL answer's `errors` name the request limit.

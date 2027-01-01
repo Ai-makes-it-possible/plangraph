@@ -388,20 +388,8 @@ fn run_main_freeze(
         now: || chrono::Utc::now().timestamp(),
         land_app: crate::land::main_gh::land_app_from_env(),
     };
-    let matrix = matrix_from_toml(MATRIX)?;
-    let live = Gh {
-        repo: repo.to_owned(),
-    }
-    .value("git/ref/heads/main")
-    .ok()
-    .and_then(|v| v["object"]["sha"].as_str().map(str::to_owned));
-    let answer = crate::land::main_shared::through(
-        repo,
-        "main",
-        live.as_deref(),
-        || crate::land::main_shared::listing(repo, live.as_deref()?),
-        || crate::land::main_state::observe(&mut source, &mut ledger, &matrix),
-    );
+    let answer =
+        crate::land::main_state::observe(&mut source, &mut ledger, &matrix_from_toml(MATRIX)?);
     let mut gh = Gh {
         repo: repo.to_owned(),
     };

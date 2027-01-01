@@ -160,6 +160,33 @@ fn parse(args: &[String]) -> Result<(BTreeMap<String, String>, bool), String> {
     Ok((flags, apply))
 }
 
+/// The request limit is checked BEFORE the send is recorded: a refused send leaves no receipt, so
+/// the same head stays retryable once the limit resets.
+fn send_allowed(
+    refusal: Option<String>,
+    before_enqueue: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    match refusal {
+        Some(refusal) => Err(refusal),
+        None => before_enqueue(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_limited_send_records_no_receipt() {
+    let mut recorded = false;
+    let mut record = || {
+        recorded = true;
+        Ok(())
+    };
+    let error = send_allowed(Some("limit used up".into()), &mut record).unwrap_err();
+    assert_eq!(error, "limit used up");
+    assert!(!recorded);
+    assert!(send_allowed(None, &mut record).is_ok());
+    assert!(recorded);
+}
+
 pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, String> {
     run_hooked(home, args, &mut || Ok(()))
 }
@@ -215,7 +242,9 @@ pub(crate) fn run_hooked(
     match candidate.read()? {
         Pull::Queued(position) => lines.push(candidate.queued(position)),
         Pull::Ready(node) => {
-            before_enqueue()?;
+            let mut command = Command::new("gh");
+            command.args(["api", "graphql"]);
+            send_allowed(crate::ci_watch::github::gated(&command), before_enqueue)?;
             lines.push(candidate.enqueue(&node)?);
         }
     }
