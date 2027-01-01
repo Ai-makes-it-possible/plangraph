@@ -10,11 +10,7 @@ fn start(fast_free: u64, slow_free: u64, percent: Option<&str>) -> Option<String
     let mounts = std::env::join_paths(["/fast", "/slow"]).unwrap();
     let sample = |path: &Path| {
         Ok(DiskSpace {
-            free: (if path.ends_with("fast") {
-                fast_free
-            } else {
-                slow_free
-            }) << 30,
+            free: (if path == "fast" { fast_free } else { slow_free }) << 30,
             total: 1000 << 30,
         })
     };
@@ -26,7 +22,14 @@ fn start(fast_free: u64, slow_free: u64, percent: Option<&str>) -> Option<String
         sample,
     )
     .ok()?
-    .map(|(path, _)| path.to_string_lossy().into_owned())
+    .map(|(path, _)| {
+        path.to_string_lossy()
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .unwrap()
+            .to_owned()
+    })
 }
 
 #[test]
@@ -35,27 +38,23 @@ fn the_first_drive_is_filled_to_its_floor_then_the_next_and_the_first_again_afte
     let mut used = Vec::new();
     for _ in 0..4 {
         used.push(start(fast.get(), 400, None).unwrap());
-        fast.set(fast.get() - 60);
+        fast.set(fast.get().saturating_sub(60));
     }
-    let names: Vec<_> = used
-        .iter()
-        .map(|p| p.rsplit('/').next().unwrap().to_owned())
-        .collect();
     assert_eq!(
-        names,
+        used,
         ["fast", "fast", "fast", "slow"],
         "free on fast: 200, 140, 80, 20"
     );
     assert!(
-        start(90, 400, None).unwrap().ends_with("fast"),
+        start(90, 400, None).unwrap() == "fast",
         "cleaned up: back to the fast one"
     );
     assert!(
-        start(49, 400, None).unwrap().ends_with("slow"),
+        start(49, 400, None).unwrap() == "slow",
         "one GiB under the floor"
     );
     assert!(
-        start(50, 400, None).unwrap().ends_with("fast"),
+        start(50, 400, None).unwrap() == "fast",
         "exactly at the floor"
     );
     assert!(
@@ -67,6 +66,6 @@ fn the_first_drive_is_filled_to_its_floor_then_the_next_and_the_first_again_afte
 #[test]
 fn no_percentage_applies_to_a_listed_drive_unless_one_is_set_explicitly() {
     // 1000 GiB total: a 10 percent rule would ask for 100 GiB, the listed floors ask for 50 and 30.
-    assert!(start(60, 400, None).unwrap().ends_with("fast"));
-    assert!(start(60, 400, Some("10")).unwrap().ends_with("slow"));
+    assert!(start(60, 400, None).unwrap() == "fast");
+    assert!(start(60, 400, Some("10")).unwrap() == "slow");
 }
