@@ -313,8 +313,14 @@ pub(crate) fn drift(home: &Path, profile: &HostProfile) -> io::Result<Vec<String
     if let Err(error) = crate::env::parse(&base) {
         findings.push(format!("plangraph.env is refused by the reader: {error}"));
     }
-    if projected_env(&base, &generated)? != base {
-        findings.push("generated block in plangraph.env differs from the profile".into());
+    match projected_env(&base, &generated) {
+        Ok(projected) if projected != base => {
+            findings.push("generated block in plangraph.env differs from the profile".into());
+        }
+        Ok(_) => {}
+        Err(error) => findings.push(format!(
+            "plangraph.env cannot take the profile block: {error}"
+        )),
     }
     let drop_in_text = share::in_slice(drop_in_contents(&expected), profile);
     for unit in UNITS {

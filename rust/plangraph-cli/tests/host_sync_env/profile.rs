@@ -189,6 +189,10 @@ fn an_installed_profile_leaves_a_file_the_reader_accepts() {
             "UNRELATED=keep\nOTHER=\"private-value\n",
             "unclosed quote on line 2 (OTHER)",
         ),
+        (
+            "UNRELATED=keep\nlower=private-value\n",
+            "invalid env key on line 2 (lower)",
+        ),
     ] {
         fs::write(&env, text).unwrap();
         let output = apply();
@@ -205,4 +209,32 @@ fn an_installed_profile_leaves_a_file_the_reader_accepts() {
         assert!(stdout.contains(refusal), "{stdout}");
         assert!(!format!("{output:?}{drift:?}").contains("private-value"));
     }
+}
+
+/// A file whose generated block cannot be replaced still has its reader refusal reported by drift.
+#[test]
+fn drift_reports_the_reader_refusal_of_a_file_whose_block_is_broken() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let profile = home.join("profile.toml");
+    fs::write(&profile, "host = \"fixture\"\nwriter_places = 4\n").unwrap();
+    let config = home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let text = "# BEGIN plangraph host profile\nUNRELATED=keep\nUNRELATED=private-value\n";
+    fs::write(config.join("plangraph.env"), text).unwrap();
+    let drift = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", home)
+        .args(["host-profile", "drift", profile.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(drift.status.code(), Some(1), "{drift:?}");
+    let stdout = String::from_utf8_lossy(&drift.stdout);
+    assert!(
+        stdout.contains("duplicate env key UNRELATED on line 3"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("cannot take the profile block"), "{stdout}");
+    assert!(!format!("{drift:?}").contains("private-value"));
 }

@@ -1,0 +1,26 @@
+item = "plangraph:LE-HOST-PROFILE-WRITES-AN-ENV-FILE-THE-READER-REFUSES"
+
+[[point]]
+text = "By test: a profile key that also stands as an operator line gives a file the reader accepts, with the operator value"
+state = "proved"
+proof = "rust/plangraph-cli/tests/host_sync_env/profile.rs::an_installed_profile_leaves_a_file_the_reader_accepts"
+
+[[point]]
+text = "the installer refuses a text the reader refuses, with line number and key name and never the value, and the old file stays"
+state = "proved"
+proof = "rust/plangraph-cli/tests/host_sync_env/profile.rs::an_installed_profile_leaves_a_file_the_reader_accepts"
+
+[[point]]
+text = "`host-profile drift` reports such a file"
+state = "proved"
+proof = "rust/plangraph-cli/tests/host_sync_env/profile.rs::drift_reports_the_reader_refusal_of_a_file_whose_block_is_broken"
+
+[[point]]
+text = "a feeder whose every tick ends with an error for 15 minutes gives one oversight finding"
+state = "proved"
+proof = "rust/plangraph-cli/src/oversight/checks/feeder_schedule_tests.rs::feeder_ticks_that_all_fail_for_fifteen_minutes_are_one_finding"
+
+[[point]]
+text = "Live: the profile is installed on ws-build and dell-build and one feeder decision of each is read back"
+state = "live"
+proof = "the install record of the profile on ws-build and dell-build and one feeder decision of each read back"

@@ -18,7 +18,8 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
             || key.as_bytes()[0].is_ascii_digit()
         {
-            return Err(format!("invalid env key on line {}", i + 1));
+            let key: String = key.chars().take(48).collect();
+            return Err(format!("invalid env key on line {} ({key})", i + 1));
         }
         if !key.ends_with("_FILE")
             && (["TOKEN", "SECRET", "PASSWORD", "API_KEY"]

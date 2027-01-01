@@ -8,6 +8,15 @@ const FAILING_SECONDS: i64 = 900;
 /// Older than this the feeder no longer ticks, which `feeder.silent` reports.
 const RECENT_SECONDS: i64 = 600;
 
+/// Whether a live error finding, open at `limit` consecutive errors, covers the last 15 minutes:
+/// its newest event is that recent. Refusals of settings that leave only shadow rows never end
+/// the live streak, so an old streak covers nothing.
+pub(super) fn live_covers(streak: i64, limit: i64, last_event: Option<i64>, now: i64) -> bool {
+    streak > 0
+        && streak >= limit
+        && last_event.is_some_and(|at| now.saturating_sub(at) <= FAILING_SECONDS)
+}
+
 /// Whether the newest recorded tick ended without an error.
 pub(super) fn recovered(samples: &[Shadow]) -> bool {
     samples.last().is_some_and(|row| !row.error)

@@ -1,0 +1,21 @@
+item = "plangraph:LE-FRICTION-WITHOUT-A-GATE-REPORTED-EACH-PASS"
+
+[[point]]
+text = "By test: two run records with the same reason and different shas give one finding with count 2"
+state = "proved"
+proof = "rust/plangraph-cli/tests/oversight.rs::friction_groups_run_records_and_honors_open_keeper_links"
+
+[[point]]
+text = "a signature linked to an open item gives none"
+state = "proved"
+proof = "rust/plangraph-cli/tests/oversight.rs::friction_groups_run_records_and_honors_open_keeper_links"
+
+[[point]]
+text = "handoff-check refuses a card with an unlinked finding and accepts it after `oversight ack`"
+state = "proved"
+proof = "rust/plangraph-cli/tests/oversight.rs::friction_handoff_refuses_an_unacknowledged_signature"
+
+[[point]]
+text = "Live: the timer's inbox on the controller names the failed units of that hour"
+state = "live"
+proof = "one inbox line of the timer on the controller that names the failed units of its hour; delivery of several units is tested in rust/plangraph-cli/src/oversight/outbox_tests.rs"

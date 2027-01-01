@@ -242,7 +242,15 @@ fn an_unnamed_pass_asks_a_review_of_a_seated_item() {
         .unwrap();
     session.refresh = refresh;
     let request = serde_json::from_value(json!({"apply":false})).unwrap();
-    let pages = super::super::pages(&session, None, &request, &mut false).unwrap();
+    let pages = super::super::pages(
+        &session,
+        None,
+        &request,
+        &mut false,
+        None,
+        &mut super::super::Next::default(),
+    )
+    .unwrap();
     assert!(pages.would_close.is_empty(), "{:?}", pages.would_close);
     assert_eq!(pages.listed.len(), 1, "{:?}", pages.listed);
 }

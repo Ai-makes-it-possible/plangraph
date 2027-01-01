@@ -408,3 +408,29 @@ fn feeder_ticks_that_all_fail_for_fifteen_minutes_are_one_finding() {
     assert_eq!(live.signals.len(), 1, "{:?}", live.signals);
     assert_ne!(live.signals[0].subject, "every-tick-failed");
 }
+
+/// A live error streak that ended long ago does not hide repeated refusals that leave only
+/// shadow rows; one whose newest event lies in the window still does.
+#[test]
+fn an_old_live_error_streak_does_not_hide_failing_shadow_ticks() {
+    let path = format!("{HOME}/.local/state/plangraph/feeder/shadow.json");
+    let rows = [9_000, 9_500, 10_000].map(|at| {
+        serde_json::json!({"at":at, "host":"fixture", "batches":[], "idle_slots":0,
+            "reason":"settings refused", "refusals":[], "error":true})
+    });
+    for (last_event, found) in [(1_000, 1), (9_900, 0)] {
+        let mut probe = FakeProbe::default();
+        probe.file(&path, 7, 10_000, Value::Array(rows.to_vec()).to_string());
+        let prior = serde_json::json!({"offset":0,"streak":1000,"last_event":last_event});
+        let observed = check("feeder.error", &probe, 10_000, prior);
+        assert_eq!(
+            observed.signals.len(),
+            found,
+            "{last_event}: {:?}",
+            observed.signals
+        );
+        if found == 1 {
+            assert_eq!(observed.signals[0].subject, "every-tick-failed");
+        }
+    }
+}

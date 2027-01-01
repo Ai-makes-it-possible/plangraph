@@ -5,6 +5,7 @@ use super::{Ledger, Object, Options, Python, Result, Session};
 mod daemon_pages;
 use daemon_pages::{publish_snapshot, Pages};
 mod admission;
+mod portion;
 use admission::{failed, lock_pass, refreshing, Request};
 pub(super) mod named;
 #[cfg(test)]
@@ -213,7 +214,17 @@ fn run_pass(
             }
         }
     }
-    let report = pages(&session, scope.as_ref(), &request, apply_started);
+    let position = (request.apply && !request.full && request.scheduled)
+        .then(|| portion::Position::beside(&settings.cursor_state));
+    let mut resumed = Next::default();
+    let report = pages(
+        &session,
+        scope.as_ref(),
+        &request,
+        apply_started,
+        position.as_ref(),
+        &mut resumed,
+    );
     // Individual transactions can commit before a later page or cursor settlement fails.
     if *apply_started {
         if let Err(error) = publish_snapshot(&session) {
@@ -221,6 +232,12 @@ fn run_pass(
         }
     }
     let mut report = report?;
+    // Keys of this portion's scope that no page reached stay owed and are counted.
+    let unlooked = match (&resumed.after, scope.as_ref()) {
+        (Some(after), Some(scope)) => scope.keys_after(after),
+        _ => Vec::new(),
+    };
+    report.pending.extend(unlooked.iter().cloned());
     let mut seeded_from = BTreeMap::new();
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
@@ -260,6 +277,12 @@ fn run_pass(
         "scan_errors": report.errors, "deployment_pending": report.deployments,
         "parts": report.parts, "merged_not_done": report.pending.len(),
     });
+    if resumed.after.is_some() {
+        response["portion"] = json!({
+            "complete": false, "not_yet_looked": unlooked.len(),
+            "closed": report.closed.len(), "refused": report.listed.len(),
+        });
+    }
     if !seeded_from.is_empty() {
         response["seeded_from"] = json!(seeded_from);
     }
@@ -280,6 +303,8 @@ fn pages(
     scope: Option<&scope::Selection>,
     request: &Request,
     apply_attempted: &mut bool,
+    position: Option<&portion::Position>,
+    resumed: &mut Next,
 ) -> Result<Pages> {
     let py = session.py;
     let apply = request.apply;
@@ -301,9 +326,8 @@ fn pages(
         )?
     };
     let mut pages = Pages::default();
-    let mut after = None::<String>;
-    loop {
-        let cursor = after.as_deref().map(|key| py.text(key)).transpose()?;
+    let mut one_page = |after: Option<&str>| -> Result<Option<String>> {
+        let cursor = after.map(|key| py.text(key)).transpose()?;
         let cursor = cursor.as_ref().unwrap_or(&session.none);
         let timing = py.module("plangraph.keeper.timing")?;
         let budget = timing.method("io_budget", &[&py.int(90)?])?;
@@ -342,17 +366,31 @@ fn pages(
         })?;
         let page: Value = page.decode_json()?;
         pages.add(&page)?;
-        let Some(next) = page["next_after"].as_str() else {
-            if !page["next_after"].is_null() {
-                return Err("Keeper returned an invalid close cursor".into());
-            }
-            return Ok(pages);
-        };
-        if next.is_empty() || after.as_deref().is_some_and(|prior| prior >= next) {
-            return Err("Keeper close cursor did not advance".into());
+        match page["next_after"].as_str() {
+            Some(next) => Ok(Some(next.to_owned())),
+            None if page["next_after"].is_null() => Ok(None),
+            None => Err("Keeper returned an invalid close cursor".into()),
         }
-        after = Some(next.to_owned());
-    }
+    };
+    let Some(position) = position else {
+        portion::walk_all(&mut one_page)?;
+        return Ok(pages);
+    };
+    let walked = portion::walk(
+        position.read(),
+        portion::PORTION,
+        position,
+        std::time::Instant::now,
+        &mut one_page,
+    )?;
+    resumed.after = walked.next;
+    Ok(pages)
+}
+
+/// Where a bounded pass stopped.
+#[derive(Default)]
+struct Next {
+    after: Option<String>,
 }
 
 /// Apply a page against the frozen bundle and restore the writer's previous view.

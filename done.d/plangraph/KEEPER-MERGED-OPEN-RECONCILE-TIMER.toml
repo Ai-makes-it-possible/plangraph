@@ -1,0 +1,21 @@
+item = "plangraph:KEEPER-MERGED-OPEN-RECONCILE-TIMER"
+
+[[point]]
+text = "By test: a fixture keeper with merged-open items produces one proposal batch and an alert after two passes"
+state = "proved"
+proof = "rust/plangraph-cli/tests/merge_close.rs::completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run"
+
+[[point]]
+text = "zero items raise no alert"
+state = "proved"
+proof = "rust/plangraph-cli/src/oversight/checks/merged_open_tests.rs::a_closed_key_does_not_alarm"
+
+[[point]]
+text = "Live: after deploy (own D-id) the hourly count is reported and falls to zero within a day of routing's applies"
+state = "live"
+proof = "the hourly count of merged-but-open items on the controller falls to zero within a day of routing's applies"
+
+[[point]]
+text = "By test: with one project moved during the scan the others are reported and the moved one is named, exit 0"
+state = "proved"
+proof = "rust/plangraph-cli/src/merge_close/proposals.rs::a_held_deployment_is_a_duty"

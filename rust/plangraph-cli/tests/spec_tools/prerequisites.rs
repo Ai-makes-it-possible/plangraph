@@ -238,3 +238,52 @@ fn prerequisites_report_lists_spec_keeper_drift() {
     snapshot["snapshot"]["aliases"]["demo:LOST"] = json!("demo:ABSENT");
     spec_refusal(run(&snapshot), "invalid Keeper snapshot alias");
 }
+
+/// A masked or malformed Keeper row is one finding; the report still lists the rest.
+#[test]
+fn prerequisites_report_names_a_bad_keeper_row_and_still_reports() {
+    use prerequisite_fixture::{git, repo, scaffold};
+    use serde_json::{json, Value};
+    let repo = repo();
+    let root = repo.path();
+    scaffold(root, "demo:SAMPLE");
+    git(root, &["add", "docs"]);
+    git(root, &["commit", "-qm", "reviewed spec"]);
+    let rev = git(root, &["rev-parse", "HEAD"]);
+    let row = |key: &str, state: &str, deps: Value| {
+        json!({"key":key,"kind":"lane","state":state,"depends_on":deps,"design_ref":null})
+    };
+    let rows = [
+        row("demo:SAMPLE", "open", json!([])),
+        row("demo:[REDACTED]", "cancelled", json!([])),
+        row("demo:ODD-STATE", "odd", json!([])),
+        row("demo:DEP", "open", json!(["demo:[MASKED]"])),
+    ];
+    let run = |rows: &[Value]| {
+        let snapshot = json!({"route":"/v1/snapshot?fmt=json","record_count":rows.len(),
+            "snapshot":{"head_seq":40,"aliases":{},"items":rows}});
+        fs::write(root.join("export.json"), snapshot.to_string()).unwrap();
+        spec(
+            root,
+            &["prerequisites-report", "--rev", &rev, "--snapshot", "export.json"],
+        )
+    };
+    let out = run(&rows);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let bad: Vec<_> = result["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["reason"] == "invalid_keeper_row")
+        .map(|finding| finding["key"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(bad, ["demo:[REDACTED]", "demo:ODD-STATE", "demo:DEP"]);
+    assert!(result["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|finding| finding["key"] == "demo:DEP" && finding["reason"] == "lane_without_packet"));
+    let twice = [rows[0].clone(), rows[0].clone()];
+    spec_refusal(run(&twice), "duplicate Keeper snapshot row");
+}

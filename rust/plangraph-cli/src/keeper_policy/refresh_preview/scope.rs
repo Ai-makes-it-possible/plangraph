@@ -253,6 +253,14 @@ impl Selection {
         )
     }
 
+    /// The selected keys that sort after `after` and so have not had their turn yet.
+    pub(super) fn keys_after(&self, after: &str) -> Vec<String> {
+        self.keys
+            .range::<str, _>((Excluded(after), Unbounded))
+            .cloned()
+            .collect()
+    }
+
     /// Read only the selected active keys in this committed preview transaction.
     pub(super) fn bind_page<'py>(
         &self,
