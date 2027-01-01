@@ -9,6 +9,8 @@ pub(super) struct Options {
     pub tmp_root: Option<PathBuf>,
     pub shm_root: Option<PathBuf>,
     pub apply: bool,
+    /// Remove run output whose final head is not on an origin ref.
+    pub force: bool,
     pub thresholds: StatedThresholds,
     pub cap: u64,
 }
@@ -19,7 +21,7 @@ impl Options {
         let (mut repo, mut pins) = (None, None);
         let mut roots = Vec::new();
         let (mut tmp_root, mut shm_root) = (None, None);
-        let (mut apply, mut dry) = (false, false);
+        let (mut apply, mut dry, mut force) = (false, false, false);
         let mut thresholds = StatedThresholds::default();
         let mut cap = pg_worker_core::cargo_pool::configured_cap_bytes();
         let mut args = args.iter();
@@ -38,6 +40,7 @@ impl Options {
                     }
                 }
                 "--apply" => apply = true,
+                "--force" => force = true,
                 "--dry-run" => dry = true,
                 "--repo" | "--root" | "--pins" | "--tmp-root" | "--shm-root" | "--state" => {
                     let value = PathBuf::from(
@@ -57,6 +60,9 @@ impl Options {
                 _ => return Err(io::Error::other("unknown option")),
             }
         }
+        if force && !apply {
+            return Err(io::Error::other("--force needs --apply"));
+        }
         if apply && dry {
             return Err(io::Error::other("conflicting --apply --dry-run"));
         }
@@ -73,6 +79,7 @@ impl Options {
             tmp_root,
             shm_root,
             apply,
+            force,
             thresholds,
             cap,
         })

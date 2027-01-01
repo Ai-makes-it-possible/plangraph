@@ -37,6 +37,7 @@ pub(super) fn execute_with(
         tmp_root,
         shm_root,
         apply,
+        force,
         thresholds,
         cap,
     } = Options::parse(args)?;
@@ -156,6 +157,7 @@ pub(super) fn execute_with(
         pins: &pins,
         cutoff,
         apply,
+        force,
         run_folders: stages::run_folders(state),
         writer_roots,
     };

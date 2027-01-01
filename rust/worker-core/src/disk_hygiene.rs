@@ -9,7 +9,8 @@ mod finished_targets;
 mod plan;
 #[cfg(target_os = "linux")]
 pub use crate::disk_finished_runs::{
-    sweep_finished_runs, sweep_finished_runs_in, sweep_finished_runs_with_units,
+    sweep_finished_runs, sweep_finished_runs_forced, sweep_finished_runs_in,
+    sweep_finished_runs_with_units,
 };
 #[cfg(target_os = "linux")]
 pub use crate::sweep_runs::RunIndex;

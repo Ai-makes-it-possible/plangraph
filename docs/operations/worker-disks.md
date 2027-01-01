@@ -305,3 +305,5 @@ exits separately.
 The same pidfd signalling ends a session that the caller itself started: the
 agent inventory's measurement sends KILL to every process of its own session,
 in whatever process group of it, before the inventory is printed.
+
+Run build output expires in the finished-run stage of `pg-disk-hygiene`: seven days after a terminal run ended, and only when its final head is on an `origin` ref, the Cargo build output and the tool homes of the run are removed, each line naming run and bytes and the pass ending with one total per host. `--apply --force` lifts only the head check for that output; the checkout removal keeps its proof. Details: `docs/disk-hygiene-scan.md`.

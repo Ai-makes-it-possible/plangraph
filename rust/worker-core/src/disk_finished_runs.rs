@@ -73,6 +73,35 @@ pub fn sweep_finished_runs_with_units(
     referenced_by_unit: impl Fn(&Path) -> io::Result<bool>,
     unlink: &dyn Fn() -> bool,
 ) -> io::Result<(Report, BTreeMap<u64, u64>)> {
+    sweep_finished_runs_forced(
+        state,
+        pins,
+        now,
+        end,
+        apply,
+        inventory,
+        managed,
+        referenced_by_unit,
+        unlink,
+        false,
+    )
+}
+
+/// [`sweep_finished_runs_with_units`]; `force` lets the run output of a run whose final head is
+/// not on an origin ref go too (the checkouts still need their published head).
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_finished_runs_forced(
+    state: &Path,
+    pins: &Path,
+    now: SystemTime,
+    end: Instant,
+    apply: bool,
+    inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
+    managed: &[PathBuf],
+    referenced_by_unit: impl Fn(&Path) -> io::Result<bool>,
+    unlink: &dyn Fn() -> bool,
+    force: bool,
+) -> io::Result<(Report, BTreeMap<u64, u64>)> {
     let mut freed = BTreeMap::<u64, u64>::new();
     let mut report = Report {
         dry_run: !apply,
@@ -279,6 +308,7 @@ pub fn sweep_finished_runs_with_units(
             now,
             end,
             apply,
+            force,
             unlink,
             referenced_by_unit: &referenced_by_unit,
         };
@@ -313,7 +343,7 @@ fn registered_copies() -> io::Result<Option<RegisteredCopies>> {
 }
 
 /// Require local evidence of publication to origin, including a pushed lane awaiting merge.
-fn verify_published_head(repo: &Path, head: &str, end: Instant) -> io::Result<()> {
+pub(super) fn verify_published_head(repo: &Path, head: &str, end: Instant) -> io::Result<()> {
     // Ignore origin's default-branch alias. Ask for one extra match in case it appears first.
     let references = git_by(
         repo,

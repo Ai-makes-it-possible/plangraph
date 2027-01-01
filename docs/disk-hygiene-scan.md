@@ -37,8 +37,12 @@ those two folders do not block its proof. Any other ignored, untracked or change
 it, also a file or link that itself has one of these names. The merged-worktree sweep keeps the
 strict proof.
 
-In the same stage, a terminal run that ended more than seven days ago loses the build output
-`worktree/target`, `worktree/rust/target` and `worktree/rust/worker/target`. The names live in
+In the same stage, a terminal run that ended more than seven days ago, and whose final head is on an
+`origin` ref, loses the build output `worktree/target`, `worktree/rust/target` and
+`worktree/rust/worker/target` and the tool homes `.toolhome` and `.opencode-data` of the run folder. A run
+whose head is not placed keeps everything and the pass counts it in one skipped line; `--force` (with
+`--apply`) lifts only that check, never the checkout removal. Every removal line names the run and the bytes,
+and the pass ends with one line per host with the runs and bytes of run output. The names live in
 one list, `disk_finished_runs_expire.rs`; the logs (an ended session is resumed from them),
 `record.json`, the ledger, the requests, the witnesses, the delivery markers and every unlisted
 name stay. The project is the repository of the record, or else the one prefix of its item

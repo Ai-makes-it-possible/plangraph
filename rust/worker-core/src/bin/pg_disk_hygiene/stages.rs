@@ -10,6 +10,8 @@ pub(super) struct Stage<'a> {
     pub pins: &'a Path,
     pub cutoff: SystemTime,
     pub apply: bool,
+    /// Run output goes without its final head on an origin ref (`--force`).
+    pub force: bool,
     /// Checkouts that are judged and removed whole, never cache by cache.
     pub run_folders: Vec<PathBuf>,
     pub writer_roots: &'a [PathBuf],
@@ -95,7 +97,7 @@ impl Stage<'_> {
     ) -> io::Result<()> {
         watchdog::stage("finished_runs");
         let end = self.end();
-        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_with_units(
+        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_forced(
             self.state,
             self.pins,
             SystemTime::now(),
@@ -111,6 +113,7 @@ impl Stage<'_> {
                 }
             },
             &|| self.budget.before_unlink(end),
+            self.force,
         )?;
         if maintenance.freed_bytes != 0 {
             for (id, bytes) in freed {

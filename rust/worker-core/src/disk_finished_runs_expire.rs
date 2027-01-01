@@ -1,4 +1,5 @@
-//! Build output of old terminal runs. Everything else in a run folder stays, logs included.
+//! Build output and tool homes of old terminal runs whose final head is on an origin ref.
+//! Everything else in a run folder stays, logs included.
 use crate::{
     cleanup_policy::{self, Policy},
     disk_hygiene::{scan_hygiene_tree, Guards, HygieneInventory, Report},
@@ -22,6 +23,10 @@ pub(crate) const BUILD_OUTPUT: &[&str] = &[
     "worktree/rust/worker/target",
 ];
 
+/// Tool homes of a run folder. They hold no commits and are rebuilt by the next session; they go
+/// with the build output, under the same conditions.
+const SANDBOX_HOMES: &[&str] = &[".toolhome", ".opencode-data"];
+
 /// The terminal runs' output is reclaimed this long after the run ended.
 const AGE: Duration = RETENTION;
 
@@ -32,12 +37,16 @@ pub(super) struct Pass<'a> {
     pub now: SystemTime,
     pub end: Instant,
     pub apply: bool,
+    /// Skip the check that the final head is on an origin ref. Nothing under `worktree` beyond
+    /// the build output goes either way.
+    pub force: bool,
     pub unlink: &'a dyn Fn() -> bool,
     pub referenced_by_unit: &'a dyn Fn(&Path) -> io::Result<bool>,
 }
 
 /// A path of a run folder and what it frees.
 struct Found {
+    run: String,
     path: PathBuf,
     bytes: u64,
     device: u64,
@@ -58,7 +67,7 @@ pub(super) fn sweep(
         return;
     };
     let mut processes: Option<HygieneInventory> = None;
-    let mut unknown = 0usize;
+    let mut counts = Counts::default();
     for entry in entries {
         let Ok(entry) = entry else { continue };
         let run = entry.path();
@@ -79,12 +88,14 @@ pub(super) fn sweep(
             &run,
             inventory,
             &mut processes,
-            &mut unknown,
+            &mut counts,
             &mut found,
         );
         for item in &found {
             record_found(pass, report, freed, item);
+            counts.bytes = counts.bytes.saturating_add(item.bytes);
         }
+        counts.runs += usize::from(!found.is_empty());
         if let Err(error) = result {
             report.skip_failed(&run, "run output: ", &error);
             if error.to_string() == INVENTORY {
@@ -92,11 +103,37 @@ pub(super) fn sweep(
             }
         }
     }
-    if unknown > 0 {
+    if counts.unknown > 0 {
         report.skipped.push(format!(
-            "{unknown} terminal runs older than seven days kept: project cannot be read"
+            "{} terminal runs older than seven days kept: project cannot be read",
+            counts.unknown
         ));
     }
+    if counts.unplaced > 0 {
+        report.skipped.push(format!(
+            "{} terminal runs older than seven days kept: final head is not on an origin ref",
+            counts.unplaced
+        ));
+    }
+    if counts.runs > 0 {
+        let host = crate::work_copies::local_host().unwrap_or_else(|_| "unknown".into());
+        report.actions.push(format!(
+            "run output total host={host} runs={} bytes={}",
+            counts.runs, counts.bytes
+        ));
+    }
+}
+
+/// What one pass over the run folders saw.
+#[derive(Default)]
+struct Counts {
+    /// Terminal old runs with no readable project.
+    unknown: usize,
+    /// Terminal old runs whose final head is not on an origin ref.
+    unplaced: usize,
+    /// Runs that lost (or would lose) output, and the bytes.
+    runs: usize,
+    bytes: u64,
 }
 
 const INVENTORY: &str = "process inventory unavailable";
@@ -108,12 +145,13 @@ fn record_found(
     item: &Found,
 ) {
     report.actions.push(format!(
-        "{} {} bytes={}",
+        "{} run={} {} bytes={}",
         if pass.apply {
             "removed"
         } else {
             "would-remove"
         },
+        item.run,
         item.path.display(),
         item.bytes
     ));
@@ -134,8 +172,9 @@ enum Verdict {
     Keep,
     /// Terminal and old, but no project can be derived from the record.
     ProjectUnknown,
-    /// Terminal, old and unprotected; the repository when the record names one.
-    Clean(Option<PathBuf>),
+    /// Terminal, old and unprotected; the repository when the record names one and the final
+    /// head when it is a full object name.
+    Clean(Option<PathBuf>, Option<String>),
 }
 
 /// The projects a record names: its repository and the prefixes of its item keys. None when the
@@ -204,14 +243,18 @@ fn eligible(pass: &Pass<'_>, run: &Path) -> io::Result<Verdict> {
     {
         return Ok(Verdict::Keep);
     }
-    Ok(Verdict::Clean(repo.map(Path::to_path_buf)))
+    let head = row["final_head"]
+        .as_str()
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned);
+    Ok(Verdict::Clean(repo.map(Path::to_path_buf), head))
 }
 
 /// The listed directories that exist as real directories, untouched for the age.
 fn candidates(pass: &Pass<'_>, run: &Path) -> io::Result<Vec<Found>> {
     let cutoff = pass.now.checked_sub(AGE).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut found = Vec::new();
-    for relative in BUILD_OUTPUT {
+    for relative in BUILD_OUTPUT.iter().chain(SANDBOX_HOMES) {
         let mut path = run.to_path_buf();
         let parts: Vec<_> = relative.split('/').collect();
         let mut real = true;
@@ -237,6 +280,10 @@ fn candidates(pass: &Pass<'_>, run: &Path) -> io::Result<Vec<Found>> {
             continue;
         }
         found.push(Found {
+            run: run
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             path,
             bytes,
             device: meta.dev(),
@@ -245,24 +292,52 @@ fn candidates(pass: &Pass<'_>, run: &Path) -> io::Result<Vec<Found>> {
     Ok(found)
 }
 
+/// Whether the run's final head is on an origin ref of its repository, or of its own checkout when
+/// the record names no repository. A run whose head cannot be placed keeps its output; `force`
+/// skips the question. A check that ran out of time is an error, not an answer.
+fn placed(
+    pass: &Pass<'_>,
+    run: &Path,
+    repo: Option<&Path>,
+    head: Option<&str>,
+) -> io::Result<bool> {
+    if pass.force {
+        return Ok(true);
+    }
+    let checkout = run.join("worktree");
+    let home = repo.or_else(|| checkout.join(".git").exists().then_some(checkout.as_path()));
+    let Some((home, head)) = home.zip(head) else {
+        return Ok(false);
+    };
+    match super::verify_published_head(home, head, pass.end) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Err(error),
+        Err(_) => Ok(false),
+    }
+}
+
 fn one_run(
     pass: &Pass<'_>,
     run: &Path,
     inventory: &dyn Fn(Instant) -> io::Result<HygieneInventory>,
     processes: &mut Option<HygieneInventory>,
-    unknown: &mut usize,
+    counts: &mut Counts,
     out: &mut Vec<Found>,
 ) -> io::Result<()> {
-    let repo = match eligible(pass, run)? {
+    let (repo, head) = match eligible(pass, run)? {
         Verdict::Keep => return Ok(()),
         Verdict::ProjectUnknown => {
-            *unknown += 1;
+            counts.unknown += 1;
             return Ok(());
         }
-        Verdict::Clean(repo) => repo,
+        Verdict::Clean(repo, head) => (repo, head),
     };
     let found = candidates(pass, run)?;
     if found.is_empty() {
+        return Ok(());
+    }
+    if !placed(pass, run, repo.as_deref(), head.as_deref())? {
+        counts.unplaced += 1;
         return Ok(());
     }
     let guards = Guards::load(pass.pins, pass.state)?;
@@ -292,7 +367,8 @@ fn one_run(
     // Under the writer locks the run must still qualify and show the same paths.
     let fresh = eligible(pass, run)?;
     let again = candidates(pass, run)?;
-    if fresh != Verdict::Clean(repo.clone())
+    if fresh != Verdict::Clean(repo.clone(), head.clone())
+        || !placed(pass, run, repo.as_deref(), head.as_deref())?
         || again.len() != found.len()
         || again
             .iter()

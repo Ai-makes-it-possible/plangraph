@@ -8,6 +8,36 @@ struct Fixture {
     state: PathBuf,
     pins: PathBuf,
     repo: PathBuf,
+    /// The final head of every run: on an origin ref of `repo`.
+    head: String,
+}
+
+/// A repository with one commit that a remote-tracking ref holds.
+fn placed_repo(path: &Path) -> String {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    fs::create_dir_all(path).unwrap();
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "head"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/lane", &head]);
+    head
 }
 
 fn fixture() -> Fixture {
@@ -16,7 +46,7 @@ fn fixture() -> Fixture {
     let state = root.join("state");
     fs::create_dir_all(state.join("runs")).unwrap();
     let repo = root.join("plangraph");
-    fs::create_dir(&repo).unwrap();
+    let head = placed_repo(&repo);
     let pins = root.join("pins.json");
     fs::write(&pins, "[]").unwrap();
     Fixture {
@@ -24,6 +54,7 @@ fn fixture() -> Fixture {
         state,
         pins,
         repo,
+        head,
     }
 }
 
@@ -84,6 +115,7 @@ fn terminal(fixture: &Fixture, days_ago: u64) -> serde_json::Value {
     serde_json::json!({
         "status": "failed",
         "repo": fixture.repo,
+        "final_head": fixture.head,
         "item_key": "plangraph:SOME-ITEM",
         "ended": ended,
     })
@@ -109,6 +141,7 @@ fn pass_with(
         now: SystemTime::now(),
         end: Instant::now() + Duration::from_secs(60),
         apply,
+        force: false,
         unlink: &|| true,
         referenced_by_unit: &|_| Ok(false),
     };
@@ -125,6 +158,12 @@ fn processes_clone(source: &HygieneInventory) -> HygieneInventory {
     let mut copy = HygieneInventory::default();
     copy.open_paths = source.open_paths.clone();
     copy
+}
+
+/// The lines that name a removal: the pass also ends with a per-host total.
+fn removals(report: &Report) -> Vec<&String> {
+    let named = |line: &&String| line.starts_with("removed ") || line.starts_with("would-remove ");
+    report.actions.iter().filter(named).collect()
 }
 
 /// Every listed path is present.
@@ -160,7 +199,7 @@ fn an_old_terminal_run_loses_only_its_build_output_and_keeps_its_logs() {
         assert!(!dir.join(name).exists(), "{name} stayed: {report:?}");
     }
     unlisted_kept(&dir);
-    assert_eq!(report.actions.len(), 3, "{report:?}");
+    assert_eq!(removals(&report).len(), 3, "{report:?}");
     assert!(report.freed_bytes >= 3 * 4096, "{report:?}");
     assert_eq!(freed.values().sum::<u64>(), report.freed_bytes);
     let journal = fs::read_to_string(fixture.state.join("cleanup.ndjson")).unwrap();
@@ -174,11 +213,11 @@ fn a_dry_run_names_the_bytes_and_removes_nothing() {
     let (report, freed) = pass(&fixture, false);
     assert!(all_present(&dir));
     unlisted_kept(&dir);
-    assert_eq!(report.actions.len(), 3, "{report:?}");
+    assert_eq!(removals(&report).len(), 3, "{report:?}");
     assert!(report
         .actions
         .iter()
-        .all(|line| line.starts_with("would-remove ")));
+        .all(|line| !line.starts_with("removed ")));
     assert!(freed.is_empty() && report.freed_bytes == 0);
 }
 
@@ -261,6 +300,7 @@ fn a_run_without_a_repository_takes_its_project_from_an_unambiguous_item_key() {
         let mut record = terminal(&fixture, 10);
         record.as_object_mut().unwrap().remove("repo");
         record.as_object_mut().unwrap().remove("item_key");
+        record.as_object_mut().unwrap().remove("final_head");
         for (name, value) in keys.as_object().unwrap() {
             record[name] = value.clone();
         }
@@ -286,6 +326,16 @@ fn a_run_without_a_repository_takes_its_project_from_an_unambiguous_item_key() {
         "run-bare",
         keyed(serde_json::json!({"item_key": "no-colon"})),
     );
+    // Without a repository the run's own checkout answers for its head.
+    for dir in [&one, &many] {
+        let head = placed_repo(&dir.join("worktree"));
+        let path = dir.join("record.json");
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        record["final_head"] = head.into();
+        fs::write(&path, record.to_string()).unwrap();
+        old(&path);
+    }
     let (report, _) = pass(&fixture, true);
     assert!(!one.join(BUILD_OUTPUT[0]).exists(), "{report:?}");
     assert!(!many.join(BUILD_OUTPUT[0]).exists(), "{report:?}");
@@ -397,4 +447,90 @@ fn the_finished_runs_stage_calls_the_step() {
     assert!(!dir.join(BUILD_OUTPUT[2]).exists(), "{report:?}");
     unlisted_kept(&dir);
     assert!(report.freed_bytes >= 3 * 4096);
+}
+
+/// A terminal run with the listed output and both tool homes.
+fn run_with_homes(fixture: &Fixture, id: &str, record: serde_json::Value) -> PathBuf {
+    let dir = run(fixture, id, record);
+    for name in SANDBOX_HOMES {
+        fs::create_dir_all(dir.join(name).join("cache")).unwrap();
+        fs::write(dir.join(name).join("cache/blob"), vec![1u8; 2048]).unwrap();
+    }
+    age_tree(&dir);
+    dir
+}
+
+#[test]
+fn the_tool_homes_go_with_the_build_output_of_a_placed_run() {
+    let fixture = fixture();
+    let dir = run_with_homes(&fixture, "run-homes", terminal(&fixture, 10));
+    let (report, _) = pass(&fixture, true);
+    for name in SANDBOX_HOMES {
+        assert!(!dir.join(name).exists(), "{name} stayed: {report:?}");
+    }
+    assert_eq!(removals(&report).len(), 5, "{report:?}");
+    unlisted_kept(&dir);
+}
+
+#[test]
+fn a_run_whose_final_head_is_not_on_an_origin_ref_keeps_everything_and_is_counted() {
+    let fixture = fixture();
+    let mut without = terminal(&fixture, 10);
+    without.as_object_mut().unwrap().remove("final_head");
+    let mut unknown = terminal(&fixture, 10);
+    unknown["final_head"] = "0".repeat(40).into();
+    let none = run_with_homes(&fixture, "run-none", without);
+    let missing = run_with_homes(&fixture, "run-unknown", unknown);
+    let (report, _) = pass(&fixture, true);
+    for dir in [&none, &missing] {
+        assert!(all_present(dir), "{report:?}");
+        assert!(SANDBOX_HOMES.iter().all(|name| dir.join(name).exists()));
+    }
+    assert!(removals(&report).is_empty(), "{report:?}");
+    assert!(report.skipped.contains(
+        &"2 terminal runs older than seven days kept: final head is not on an origin ref".into()
+    ));
+}
+
+#[test]
+fn force_removes_the_output_of_a_run_whose_head_is_not_placed_but_nothing_else() {
+    let fixture = fixture();
+    let mut record = terminal(&fixture, 10);
+    record.as_object_mut().unwrap().remove("final_head");
+    let dir = run_with_homes(&fixture, "run-force", record);
+    let forced = |force: bool| {
+        crate::disk_hygiene::sweep_finished_runs_forced(
+            &fixture.state,
+            &fixture.pins,
+            SystemTime::now(),
+            Instant::now() + Duration::from_secs(60),
+            true,
+            |_| Ok(Default::default()),
+            &[],
+            |_| Ok(false),
+            &|| true,
+            force,
+        )
+        .unwrap()
+        .0
+    };
+    let report = forced(false);
+    assert!(all_present(&dir), "{report:?}");
+    let report = forced(true);
+    assert!(!dir.join(BUILD_OUTPUT[0]).exists(), "{report:?}");
+    assert!(SANDBOX_HOMES.iter().all(|name| !dir.join(name).exists()));
+    unlisted_kept(&dir);
+}
+
+#[test]
+fn every_removal_names_its_run_and_the_pass_ends_with_a_total() {
+    let fixture = fixture();
+    run(&fixture, "run-named", terminal(&fixture, 10));
+    let (report, _) = pass(&fixture, true);
+    assert!(removals(&report)
+        .iter()
+        .all(|line| line.starts_with("removed run=run-named ") && line.contains(" bytes=")));
+    let total = report.actions.last().unwrap();
+    assert!(total.starts_with("run output total host="), "{total}");
+    assert!(total.contains(" runs=1 bytes="), "{total}");
 }
