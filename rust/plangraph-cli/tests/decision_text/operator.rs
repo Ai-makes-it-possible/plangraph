@@ -604,7 +604,10 @@ fn saved_delivery_stops_when_the_plangraph_command_is_missing_or_fails() {
     assert_eq!(missing.status.code(), Some(2), "{missing:?}");
     let failing = root.path().join("failing");
     fs::create_dir(&failing).unwrap();
-    fs::copy("/bin/false", failing.join("plangraph")).unwrap();
+    pg_worker_core::executable_test_support::write_ready_executable(
+        failing.join("plangraph"),
+        fs::read("/bin/false").unwrap(),
+    );
     let failed = run(&failing);
     assert!(!failed.status.success(), "{failed:?}");
     for output in [missing, failed] {

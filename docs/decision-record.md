@@ -73,6 +73,11 @@ verify the operator order again for the actual Keeper endpoint. When the
 review command supplies only a Keeper URL, its configured router profile
 can supply the read credential for that same URL.
 
+The saved-delivery regression checks two failures separately. With no
+`plangraph` on the search path, the caller exits with status 2. With a
+runnable command that exits unsuccessfully, delivery also stops before
+contacting the Keeper.
+
 ## Decision record
 
 ```
