@@ -83,14 +83,6 @@ def _audit_text(value):
     return text[:_DENIAL_TEXT_CAP]
 
 
-def _waives(row) -> list:
-    try:
-        values = json.loads(row["waives"] or "[]")
-    except (ValueError, TypeError):
-        return []
-    return values if isinstance(values, list) else []
-
-
 def _remember_prepared(digest, record) -> None:
     """Register one validated prepare for the commit phase (this process)."""
     _PREPARED[digest] = record
@@ -200,22 +192,7 @@ def audit_oversight_expired_auth(conn, principal_name, token_id, generation, now
 
 
 def grants(conn, decision_id, scope=GRANT_SCOPE, decisions=None) -> bool:
-    """Does ``decision_id`` grant *scope* (R7: table + adapter, adapter wins).
-
-    The ``decisions`` table is the source that works in the admin CLI.  When the
-    configured DECISIONS.md adapter knows the same id it is authoritative on a
-    conflict; an unknown/unreadable adapter falls back to the table.
-    """
-    row = conn.execute(
-        "SELECT kind,waives FROM decisions WHERE id=?", (decision_id,)).fetchone()
-    if row is None or row["kind"] != "operator":
-        return False
-    from_table = scope in _waives(row)
-    has = getattr(decisions, "has", None)
-    waives = getattr(decisions, "waives", None)
-    if callable(has) and callable(waives) and has(decision_id):
-        return bool(waives(decision_id, scope))
-    return from_table
+    return json.loads(__import__("subprocess").run(["plangraph", "decision", "oversight-store-grant", decision_id, scope, getattr(decisions, "_path", "")], capture_output=True, text=True, check=True, timeout=210).stdout)
 
 
 class OversightMixin:

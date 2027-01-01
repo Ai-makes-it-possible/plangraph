@@ -116,6 +116,10 @@ no extension: the token expires after 3600 s; minting again revokes every live
 token of the principal and starts generation N+1. The plaintext is returned once,
 written 0600 to `--token-out`, and never stored, logged or printed.
 
+The standalone Store asks `plangraph decision oversight-store-grant` to check
+the decision ID and scope. With the log source, it passes the configured file
+so the check reads its protected version.
+
 The verb seam (`Store._run`) lets an oversight principal call reads and exactly
 one write verb, `apply_ops`; every other write verb is `403
 oversight:verb_denied`. Inside `apply_ops` (batch_ref is required) the pure
