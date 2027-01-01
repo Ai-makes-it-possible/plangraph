@@ -13,8 +13,10 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,InactiveEnterTimestamp,InvocationID";
+const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp,InvocationID";
 /// A hung manager must not stall the rollout or the fleet read that asks it.
+/// How long a one-shot run may take before its run in progress counts as not run.
+const RUN_LIMIT_US: i64 = 15 * 60 * 1_000_000;
 const MANAGER_DEADLINE: Duration = Duration::from_secs(3);
 
 /// Separate facts from one read of a unit; none of them stands in for another. The record only
@@ -62,6 +64,8 @@ pub(crate) enum Run {
     TimerInactive,
     /// No good run since the installation yet.
     Pending,
+    /// A run of the installed definition is in progress; it proves nothing and has not failed.
+    Running,
     OldProcess,
     Missing,
     #[default]
@@ -134,23 +138,28 @@ fn program<'a>(props: &Properties<'a>) -> Option<&'a Path> {
     Some(Path::new(rest.split_once(" ;")?.0))
 }
 
-/// Whether the last run started after the installed definition was written and succeeded.
-/// A run in progress has no exit time yet; then the run before it stands, which left its
-/// `Result` and the time the unit went inactive, and must have ended after the definition was written.
+/// Whether the last run started after the installed definition was written and ended well.
+/// While a run is in progress systemd has already reset `Result` to success and shows no exit
+/// time, so nothing about the run before it can be read: a run in progress proves nothing.
 fn ran_well(props: &Properties<'_>, fragment: &Path) -> bool {
     let at = |key| props.get(key).and_then(exit_micros);
-    if props.get("Result") != Some("success") || started_after(props, &[fragment]) != Some(true) {
-        return false;
-    }
-    match (at("ExecMainStartTimestamp"), at("ExecMainExitTimestamp")) {
-        (Some(start), Some(exit)) => exit >= start,
-        (Some(_), None) if props.get("ActiveState") == Some("activating") => {
-            at("InactiveEnterTimestamp")
-                .zip(written(fragment))
-                .is_some_and(|(ended, installed)| ended >= installed)
-        }
-        _ => false,
-    }
+    props.get("Result") == Some("success")
+        && started_after(props, &[fragment]) == Some(true)
+        && at("ExecMainStartTimestamp")
+            .zip(at("ExecMainExitTimestamp"))
+            .is_some_and(|(start, exit)| exit >= start)
+}
+
+/// Whether a run of the installed definition is in progress and still within its limit.
+fn running(props: &Properties<'_>, fragment: &Path, now: i64) -> bool {
+    let start = props.get("ExecMainStartTimestamp").and_then(exit_micros);
+    props.get("ActiveState") == Some("activating")
+        && props
+            .get("ExecMainExitTimestamp")
+            .and_then(exit_micros)
+            .is_none()
+        && started_after(props, &[fragment]) == Some(true)
+        && start.is_some_and(|start| now.saturating_sub(start) <= RUN_LIMIT_US)
 }
 
 struct Release<'a> {
@@ -159,6 +168,7 @@ struct Release<'a> {
     handlers: BTreeSet<String>,
     shown: BTreeMap<String, String>,
     published_us: Option<i64>,
+    now: i64,
 }
 
 /// The timer of the same family that starts this service.
@@ -184,6 +194,7 @@ fn released_state(failed: bool, current: Option<bool>, run: Run) -> &'static str
         (_, Run::Proven, _) => "ok",
         (_, Run::Inactive, _) => "inactive",
         (_, Run::TimerInactive, _) => "timer_inactive",
+        (_, Run::Running, _) => "running",
         (_, Run::Pending | Run::OldProcess, _) => "not_run",
     }
 }
@@ -278,9 +289,22 @@ impl Release<'_> {
             return Run::Proven;
         }
         if timer.is_some() || props.get("Type") == Some("oneshot") {
-            return match fragment.is_some_and(|fragment| ran_well(props, fragment)) {
-                true => Run::Proven,
-                false => Run::Pending,
+            let Some(fragment) = fragment else {
+                return Run::Pending;
+            };
+            // A run proves the release only if it began after the new programs were published.
+            let after_publish = self.published_us.is_none_or(|published| {
+                props
+                    .get("ExecMainStartTimestamp")
+                    .and_then(exit_micros)
+                    .is_some_and(|start| start > published)
+            });
+            return if ran_well(props, fragment) && after_publish {
+                Run::Proven
+            } else if running(props, fragment, self.now) {
+                Run::Running
+            } else {
+                Run::Pending
             };
         }
         if !active(props) {
@@ -301,13 +325,22 @@ impl Release<'_> {
     }
 }
 
+/// The current time in microseconds after the epoch.
+fn now_micros() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_micros()).ok())
+        .unwrap_or(0)
+}
+
 /// Observe the units of this host, giving each manager call a deadline.
 pub(super) fn observe_host(
     repo: &Path,
     head: &str,
     published_us: Option<i64>,
 ) -> BTreeMap<String, UnitHealth> {
-    observe(repo, head, published_us, &|argv| {
+    observe(repo, head, published_us, now_micros(), &|argv| {
         manager(argv, MANAGER_DEADLINE)
     })
 }
@@ -317,6 +350,7 @@ fn observe(
     repo: &Path,
     head: &str,
     published_us: Option<i64>,
+    now: i64,
     systemctl: &Systemctl,
 ) -> BTreeMap<String, UnitHealth> {
     let blob = |path: &str| {
@@ -371,6 +405,7 @@ fn observe(
         handlers,
         shown,
         published_us,
+        now,
     };
     units
         .iter()

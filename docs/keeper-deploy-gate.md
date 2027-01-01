@@ -83,7 +83,7 @@ invocation identity and start. The legacy gate continues to use these facts:
 
 | Unit | `proven` requires |
 | --- | --- |
-| service with a timer of its family, or `Type=oneshot` | last run started after the definition was written and succeeded (while it runs again, the run before it counts when it ended after the definition was written and the running one started after it); a family timer is active |
+| service with a timer of its family, or `Type=oneshot` | last run started after the definition was written and succeeded (a run in progress reads as pending until 15 minutes, and a run proves the release only if it started after the programs were published); a family timer is active |
 | service started only by another unit's `OnFailure=` | nothing further |
 | any other service | active, and its main process started after the definition and the `ExecStart` program were written, to the microsecond; else `old process` |
 | a family timer that is not read | nothing is proven and the unit is not known to be off |

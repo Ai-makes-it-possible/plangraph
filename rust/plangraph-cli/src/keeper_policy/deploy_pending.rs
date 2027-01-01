@@ -256,6 +256,7 @@ fn state_text(health: &UnitHealth) -> Option<&'static str> {
         (_, _, Some(false)) => "unit stale",
         (_, Run::Inactive, _) => "unit inactive",
         (_, Run::TimerInactive, _) => "timer inactive",
+        (_, Run::Running, _) => "first run in progress",
         (_, Run::Pending, _) => "no successful run since install",
         (_, Run::OldProcess, _) => "old process",
         (_, Run::Proven, _) => return None,

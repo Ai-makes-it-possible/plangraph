@@ -1,1 +1,1 @@
-Read a timer-driven oneshot that runs now as proven by the run before it, so the host-sync receipt no longer shows it as never run for the seconds each run lasts.
+Read a oneshot that runs now as pending (not proven, not failed) and let only a finished run that started after the programs were published prove a release, so a run in progress and an old program's run no longer pass the deploy gate.

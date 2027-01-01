@@ -52,6 +52,8 @@ struct Host {
     root: tempfile::TempDir,
     head: String,
     shown: Vec<(String, String)>,
+    published: Option<i64>,
+    now: i64,
 }
 
 impl Host {
@@ -113,6 +115,8 @@ impl Host {
             root,
             head,
             shown: Vec::new(),
+            published: None,
+            now: INSTALLED as i64 + 120_000_000,
         }
     }
 
@@ -137,9 +141,11 @@ impl Host {
 
     fn health(&self, unit: &str) -> UnitHealth {
         let repo = self.root.path().join("repo");
-        observe(&repo, &self.head, None, &|argv| Some(self.answer(argv)))
-            .remove(unit)
-            .unwrap()
+        observe(&repo, &self.head, self.published, self.now, &|argv| {
+            Some(self.answer(argv))
+        })
+        .remove(unit)
+        .unwrap()
     }
 
     /// The facts of a unit that is current and did not fail.
@@ -186,28 +192,62 @@ fn a_timer_driven_service_is_proven_after_a_good_run_of_the_installed_definition
     assert_eq!(host.run_of("job.service"), Run::Unknown);
 }
 
-/// A oneshot that is running now: no exit time yet, the run before it left the end time.
-fn running(start: &str, ended: &str, result: &str) -> String {
-    format!("Type=oneshot\nActiveState=activating\nResult={result}\nExecMainStartTimestamp={start}\nExecMainExitTimestamp=\nInactiveEnterTimestamp={ended}\n")
+/// A oneshot that is running now: systemd has reset `Result` and shows no exit time.
+fn running(start: &str) -> String {
+    format!("Type=oneshot\nActiveState=activating\nResult=success\nExecMainStartTimestamp={start}\nExecMainExitTimestamp=\n")
+}
+
+const LATER: &str = "Thu 2026-01-01 00:02:00 UTC";
+
+#[test]
+fn a_oneshot_that_runs_now_is_pending_whatever_the_run_before_it_did() {
+    let mut host = Host::new();
+    host.show("job.timer", "ActiveState=active\n");
+    // The run before it failed, but systemd shows success while the next run is in progress.
+    host.show("job.service", &running(AFTER));
+    let health = host.health("job.service");
+    assert_eq!((health.run, health.failed), (Run::Running, false));
+    assert!(!health.activation_proven);
+    // A run that started before the definition was written is no run of it.
+    host.show("job.service", &running(BEFORE));
+    assert_eq!(host.run_of("job.service"), Run::Pending);
+    host.show("job.service", &run(AFTER, "exit-code", "failed"));
+    assert!(host.health("job.service").failed);
 }
 
 #[test]
-fn a_timer_driven_service_that_runs_now_is_proven_by_the_run_before_it() {
-    const ENDED: &str = "Thu 2026-01-01 00:00:30 UTC";
+fn a_long_run_stays_pending_until_its_limit_and_then_counts_as_not_run() {
     let mut host = Host::new();
     host.show("job.timer", "ActiveState=active\n");
-    host.show("job.service", &running(AFTER, ENDED, "success"));
+    host.show("job.service", &running(AFTER));
+    host.now = INSTALLED as i64 + 60_000_000 + RUN_LIMIT_US;
+    assert_eq!(host.run_of("job.service"), Run::Running);
+    host.now += 1;
+    let health = host.health("job.service");
+    assert_eq!(
+        (health.run, health.state.as_str()),
+        (Run::Pending, "not_run")
+    );
+}
+
+#[test]
+fn only_a_run_that_started_after_the_programs_were_published_and_ended_well_proves_them() {
+    let mut host = Host::new();
+    host.show("job.timer", "ActiveState=active\n");
+    // The unit file did not change; the programs were published after its last run began.
+    host.published = Some(INSTALLED as i64 + 90_000_000);
+    host.show("job.service", &run(AFTER, "success", "inactive"));
+    let old = host.health("job.service");
+    assert_eq!(old.run, Run::Pending);
+    assert!(!old.activation_proven);
+    // The first run with the new programs is still going: not proven.
+    host.show("job.service", &running(LATER));
+    let going = host.health("job.service");
+    assert_eq!(going.run, Run::Running);
+    assert!(!going.activation_proven);
+    // It ended well after the publishing: proven.
+    host.show("job.service", &run(LATER, "success", "inactive"));
     assert_eq!(host.run_of("job.service"), Run::Proven);
-    // The run before it ended before the definition was written: nothing proves the definition yet.
-    host.show("job.service", &running(AFTER, BEFORE, "success"));
-    assert_eq!(host.run_of("job.service"), Run::Pending);
-    host.show("job.service", &running(AFTER, "", "success"));
-    assert_eq!(host.run_of("job.service"), Run::Pending);
-    // A run that started before the definition was written does not prove it either.
-    host.show("job.service", &running(BEFORE, ENDED, "success"));
-    assert_eq!(host.run_of("job.service"), Run::Pending);
-    host.show("job.service", &running(AFTER, ENDED, "exit-code"));
-    assert!(host.health("job.service").failed);
 }
 
 #[test]
@@ -349,7 +389,8 @@ fn artifact_readback_binds_success_and_failure_to_binary_publication() {
         let older = read();
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
         assert_eq!(older["activation_boot"], boot.trim());
-        assert_eq!(older["unit_health"]["job.service"]["run"], "proven");
+        // A run that began before the programs were published proves nothing about them.
+        assert_eq!(older["unit_health"]["job.service"]["run"], "pending");
         assert_ne!(
             older["unit_health"]["job.service"]["activation_proven"],
             true

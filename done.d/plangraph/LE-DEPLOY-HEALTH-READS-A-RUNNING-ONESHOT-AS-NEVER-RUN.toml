@@ -1,0 +1,9 @@
+item = "plangraph:LE-DEPLOY-HEALTH-READS-A-RUNNING-ONESHOT-AS-NEVER-RUN"
+[[point]]
+text = "By test: a oneshot that runs now reads Run::Running and never as never run, whatever the run before it did, and is neither failed nor activation_proven; a run in progress past its limit reads Pending; with the unit file unchanged, a finished run that started before the programs were published reads Pending and one that started after it and ended well reads Proven; a run that ended with exit-code stays failed."
+state = "proved"
+proof = "rust/plangraph-cli/src/host_sync_release/receipt_health_tests.rs::a_oneshot_that_runs_now_is_pending_whatever_the_run_before_it_did; rust/plangraph-cli/src/host_sync_release/receipt_health_tests.rs::a_long_run_stays_pending_until_its_limit_and_then_counts_as_not_run; rust/plangraph-cli/src/host_sync_release/receipt_health_tests.rs::only_a_run_that_started_after_the_programs_were_published_and_ended_well_proves_them"
+[[point]]
+text = "Live: ten looks in a row on tower-1 with plangraph host-sync --check-release REPO --current in which pg-oversight and pg-feeder are never reported as no successful run since install."
+state = "live"
+proof = "on tower-1 after the next release: ten times plangraph host-sync --check-release REPO --current, each showing pg-oversight.service and pg-feeder.service as ok or running and never not_run"
