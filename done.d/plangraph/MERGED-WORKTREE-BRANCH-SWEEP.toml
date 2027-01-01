@@ -1,0 +1,21 @@
+item = "plangraph:MERGED-WORKTREE-BRANCH-SWEEP"
+
+[[point]]
+text = "one --apply run removes the merged backlog on all 3 hosts with a restore tsv"
+state = "live"
+proof = "pg-worktree-sweep --apply on each host; the restore tsv under the state sweep folder lists the removed rows"
+
+[[point]]
+text = "afterwards no worktree whose branch has a merged PR remains"
+state = "live"
+proof = "git worktree list against the merged pull request head branches on each host shows none"
+
+[[point]]
+text = "merge-part deletes branch+worktree on merge (test)"
+state = "proved"
+proof = "rust/worker-core/tests/merged_sweep.rs::apply_removes_the_folder_and_branch_of_a_merged_pull_request_with_a_restore_row"
+
+[[point]]
+text = "daily timer active on each host"
+state = "live"
+proof = "systemctl --user list-timers pg-worktree-sweep.timer on each host after the next host-sync"

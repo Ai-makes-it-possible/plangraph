@@ -184,6 +184,16 @@ fn run_using(
                 return Err(io::Error::other("outside exact targets"));
             }
             crate::cleanup_policy::Policy::load()?.check(path, Some(options.repo))?;
+            // A reserved project name anywhere in the folder or repository path keeps it.
+            if [path, options.repo].iter().any(|p| {
+                p.components().any(|c| {
+                    crate::cleanup_policy::Policy::contains_reserved_project_name(
+                        &c.as_os_str().to_string_lossy(),
+                    )
+                })
+            }) {
+                return Err(crate::cleanup_policy::protected());
+            }
             sweep_facts::terminal_run(options.state, path)?;
             let branch = current.branch.as_deref().unwrap_or(&current.head);
             let (protection, prs) = authority(options, branch)?;

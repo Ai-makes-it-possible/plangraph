@@ -442,3 +442,171 @@ fn merged_sweep_treats_a_squash_merged_head_as_merged_and_keeps_later_commits() 
         "a commit after the merged head stays"
     );
 }
+
+/// A repository whose `topic` worktree was squash-merged into the pushed main, under `parent`.
+struct Squashed {
+    _tmp: tempfile::TempDir,
+    repo: std::path::PathBuf,
+    root: std::path::PathBuf,
+    state: std::path::PathBuf,
+    tree: std::path::PathBuf,
+    head: String,
+}
+
+fn squashed(parent: &str) -> Squashed {
+    let tmp = tempfile::tempdir().unwrap();
+    let origin = tmp.path().join("origin.git");
+    git(
+        tmp.path(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            origin.to_str().unwrap(),
+        ],
+    );
+    let repo = tmp.path().join("repo");
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            repo.to_str().unwrap(),
+        ],
+    );
+    git(&repo, &["checkout", "-qb", "main"]);
+    fs::write(repo.join("one"), "one").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "initial"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    let root = tmp.path().join("roots");
+    let tree = root.join(parent).join("tree");
+    fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        &repo,
+        &["worktree", "add", "-qb", "topic", tree.to_str().unwrap()],
+    );
+    fs::write(tree.join("two"), "two").unwrap();
+    git(&tree, &["add", "."]);
+    git(&tree, &["commit", "-qm", "topic"]);
+    let head = git(&tree, &["rev-parse", "HEAD"]).trim().to_string();
+    git(&repo, &["merge", "--squash", "topic"]);
+    git(&repo, &["commit", "-qm", "squash of topic"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    let state = tmp.path().join("state");
+    let root = root.canonicalize().unwrap();
+    let tree = root.join(parent).join("tree");
+    Squashed {
+        _tmp: tmp,
+        repo,
+        root,
+        state,
+        tree,
+        head,
+    }
+}
+
+/// One `--apply` pass with a merged pull request recorded at `pull_head`.
+fn apply_pass(fx: &Squashed, pull_head: &str, cwds: Vec<std::path::PathBuf>) -> String {
+    let pins = fx.state.join("pins.json");
+    fs::create_dir_all(&fx.state).unwrap();
+    fs::write(&pins, "[]").unwrap();
+    let roots = [fx.root.clone()];
+    let options = pg_worker_core::merged_sweep::Options {
+        repo: &fx.repo,
+        roots: &roots,
+        targets: &[],
+        remote_targets: &[],
+        idle_minutes: 0,
+        pins: &pins,
+        state: &fx.state,
+        claims_reader: Some(Path::new("/unused")),
+        apply: true,
+        include_merged: false,
+        delete_remote: false,
+    };
+    pg_worker_core::merged_sweep::run_with_authority(&options, |_, _| {
+        Ok((
+            Protection {
+                guards: Guards::default(),
+                claims: Claims {
+                    paths: vec![],
+                    branches: vec![],
+                    unbound_runs: 0,
+                },
+                units: vec![],
+                unit_refs: vec![],
+                cwds: cwds.clone(),
+            },
+            vec![Pull {
+                number: 5,
+                state: "MERGED".into(),
+                sha: pull_head.into(),
+            }],
+        ))
+    })
+    .unwrap()
+}
+
+/// After the merge the apply pass removes the folder and its branch and writes the restore list.
+#[test]
+fn apply_removes_the_folder_and_branch_of_a_merged_pull_request_with_a_restore_row() {
+    let fx = squashed("work");
+    let report = apply_pass(&fx, &fx.head.clone(), vec![]);
+    assert!(report.contains("removed "), "{report}");
+    assert!(!fx.tree.exists());
+    assert!(git(&fx.repo, &["branch", "--list", "topic"])
+        .trim()
+        .is_empty());
+    let restore: Vec<_> = fs::read_dir(fx.state.join("sweep")).unwrap().collect();
+    assert_eq!(restore.len(), 1);
+    let row = fs::read_to_string(restore[0].as_ref().unwrap().path()).unwrap();
+    assert!(row.contains(&fx.head) && row.contains("\t5\n"), "{row}");
+}
+
+/// A pull request recorded at another head than the folder's head proves nothing.
+#[test]
+fn apply_keeps_a_folder_whose_head_is_not_the_merged_pull_head() {
+    let fx = squashed("work");
+    let report = apply_pass(&fx, &"1".repeat(40), vec![]);
+    assert!(fx.tree.exists(), "{report}");
+    fs::write(fx.tree.join("three"), "three").unwrap();
+    git(&fx.tree, &["add", "."]);
+    git(&fx.tree, &["commit", "-qm", "later local work"]);
+    let report = apply_pass(&fx, &fx.head.clone(), vec![]);
+    assert!(fx.tree.exists(), "{report}");
+    assert!(report.contains("protected "), "{report}");
+}
+
+/// Uncommitted, untracked work and a process inside both keep the folder.
+#[test]
+fn apply_keeps_a_folder_with_uncommitted_untracked_work_or_a_process_inside() {
+    let fx = squashed("work");
+    fs::write(fx.tree.join("untracked"), "x").unwrap();
+    apply_pass(&fx, &fx.head.clone(), vec![]);
+    assert!(fx.tree.join("untracked").exists());
+    fs::remove_file(fx.tree.join("untracked")).unwrap();
+    fs::write(fx.tree.join("two"), "edited").unwrap();
+    apply_pass(&fx, &fx.head.clone(), vec![]);
+    assert_eq!(fs::read_to_string(fx.tree.join("two")).unwrap(), "edited");
+    git(&fx.tree, &["checkout", "--", "two"]);
+    apply_pass(&fx, &fx.head.clone(), vec![fx.tree.join("sub")]);
+    assert!(fx.tree.exists(), "a process inside keeps the folder");
+}
+
+/// Nothing below a basic-analysis folder is touched, at any path.
+#[test]
+fn apply_never_touches_a_basic_analysis_folder() {
+    for parent in [
+        "basic-analysis",
+        "notes-basic-analysis-data",
+        "basic_analysis",
+    ] {
+        let fx = squashed(parent);
+        let report = apply_pass(&fx, &fx.head.clone(), vec![]);
+        assert!(fx.tree.exists(), "{parent}: {report}");
+    }
+}
