@@ -19,8 +19,8 @@ A new `rust/pg-hook/tests/*.rs` file starts with `#![cfg(unix)]` unless `tests/p
 The Rust test `tests/unix_header.rs` names files that lack the line. The native Windows CI
 job targets the spawner and worker core packages.
 The guard-hook tests give a guard that must finish a 20 s budget, so a loaded host reports "crashed", not "timed out".
-The deployed Bash runner checks for full-command-line process waits before
-passing the original payload to Python. See the [PreToolUse guard](guard-hooks.md).
+The Bash runner checks for full-command-line process waits and evaluates rule 3.55
+before passing the original payload to Python. See the [PreToolUse guard](guard-hooks.md).
 Python's exit code, stdout and stderr remain authoritative; Rust errors, unwind panics
 and log-write failures cannot change that result. Logs append JSONL `{entry, same, py, rust}`;
 successful outputs use the existing parity fields `exit`, `stdout`, `stderr`.

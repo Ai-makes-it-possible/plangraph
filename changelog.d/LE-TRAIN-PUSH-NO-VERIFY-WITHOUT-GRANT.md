@@ -1,0 +1,1 @@
+- Require a live scoped grant for hook-suppressing protected pushes, protected dry runs and bypass instructions on handoff cards.

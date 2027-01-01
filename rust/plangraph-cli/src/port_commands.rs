@@ -1,4 +1,4 @@
-//! Command entry points used by the Python-to-Rust bridges.
+//! Thin entry points for native utility commands and Python-to-Rust bridges.
 use pg_worker_core::pytest_postgres;
 
 /// Execute a named bridge with its expected arguments and output format.
@@ -6,6 +6,7 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
     let command = args.first()?.as_str();
     let rest = &args[1..];
     let result = match (command, rest) {
+        ("push-grant", rest) => return Some(pg_hook::push_grant::cli(rest)),
         ("affected-tree-hash", [root]) => {
             return Some(plangraph_cli::affected_test_run::print_tree_hash(
                 root.as_ref(),

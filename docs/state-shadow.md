@@ -32,7 +32,8 @@ The service reads GitHub via `gh` and spawner host history via
 legacy spawner and watchdog environments before starting shadow observation.
 Set `PLANGRAPH_LIFECYCLE_PUBLISHER` to the installed `pg-spawnd` binary. The initial decision and GitHub
 positions should cover the shadow observation window. The source checkout
-synchronizer refreshes `origin/main`. The collector follows the committed launch
+synchronizer refreshes `origin/main`. The collector reads committed history through the
+shared bounded [routing Git reader](guard-hooks.md#check-a-scoped-grant). The collector follows the committed launch
 record when a session is recycled or the watchdog adopts a replacement. It looks
 for the new session ID across Claude project directories. Decision rows are included when they address the role or
 reference one of its explicitly scoped item keys. A scoped Keeper profile receives

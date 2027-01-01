@@ -33,6 +33,7 @@ test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound
 The Rust workflow replay checks uncapped queue pytest selection and verifies
 the whole PostgreSQL partition runs when the queue selects that suite.
 The workflow tests cover push, merge queue, schedule and manual dispatch triggers.
+Rule 3.55 uses the `pg-hook` push-guard target and the `plangraph-cli` push-grant target.
 Writer admission tests set `PLANGRAPH_PROC_ROOT` to a shared idle sample and
 use private busy samples to test refusals, claim return and resume.
 The shared replay uses real Git commits to check queue selection and the full

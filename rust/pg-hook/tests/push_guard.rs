@@ -188,6 +188,7 @@ fn ordinary_pushes_and_topic_refs_are_unchanged() {
         "git commit -n -m 'git push --no-verify origin land/x'",
         "git config --get core.hooksPath && git push origin land/x",
         "git push origin land/x 2>&1",
+        "git push origin -- --no-verify:refs/heads/land/x",
     ] {
         assert_allowed(repo.path(), command);
     }
@@ -224,4 +225,14 @@ fn a_bypass_follows_the_configured_destinations() {
         ],
     );
     assert_refused(repo.path(), "git push --no-verify origin topic");
+}
+
+/// The normal guard ingress screens an on-disk hook override even when the folder exists.
+#[test]
+fn existing_noncanonical_hook_directory_is_screened_at_ingress() {
+    let repo = repository("topic");
+    std::fs::create_dir(repo.path().join("other-hooks")).unwrap();
+    git(repo.path(), &["config", "core.hooksPath", "other-hooks"]);
+    assert_refused(repo.path(), "git push origin land/train-x");
+    assert_allowed(repo.path(), "git push origin topic:topic");
 }

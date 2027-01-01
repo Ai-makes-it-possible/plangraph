@@ -1,0 +1,5 @@
+["guard-hook bash push policy"]
+documentation = "docs/guard-hooks.md#pushes-that-skip-their-hook-rule-355"
+
+["handoff-check rule 3.55 card validation"]
+documentation = "docs/fleet-sync.md#handoff-check"

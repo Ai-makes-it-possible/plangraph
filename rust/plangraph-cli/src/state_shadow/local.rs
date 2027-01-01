@@ -1,10 +1,10 @@
-use super::sources::{command, level, urgent_message, CAP};
+use super::sources::{level, urgent_message, CAP};
 use super::{Config, Event, Observation, Result};
+use pg_worker_core::routing_log;
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::process::Command;
 use std::time::Instant;
 
 fn open_regular(path: &Path) -> Result<File> {
@@ -80,14 +80,15 @@ pub(super) fn lines(
     ))
 }
 
+/// Validate a full Git object ID stored in an advisory cursor.
 pub(super) fn sha(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    routing_log::full_oid(value)
 }
 
+/// Read advisory Git history through the same bounded, isolated Git reader as the ledger.
 fn git(config: &Config, args: &[&str], deadline: Instant) -> Result<String> {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(&config.data_repo).args(args);
-    command(cmd, deadline)
+    routing_log::text(routing_log::command(&config.data_repo).args(args), deadline)
+        .map_err(|error| error.to_string())
 }
 
 /// Observe the configured decision source using the shadow's authenticated Keeper client.
@@ -218,8 +219,9 @@ fn decisions(
     } else {
         bookmark
     };
-    let tip = git(config, &["rev-parse", "refs/remotes/origin/main"], deadline)?;
-    decisions_through(config, since, tip.trim(), deadline)
+    let tip = routing_log::tracked_main(&config.data_repo, deadline)
+        .map_err(|error| error.to_string())?;
+    decisions_through(config, since, &tip, deadline)
 }
 
 /// Project at most one page of Git changes without advancing beyond the requested commit.
@@ -238,7 +240,7 @@ fn decisions_through(
         deadline,
     )?;
     let range = format!("{since}..{tip}");
-    let path = crate::land::finish_row::DECISIONS_LOG;
+    let path = routing_log::DECISIONS_LOG;
     let commits = git(
         config,
         &[

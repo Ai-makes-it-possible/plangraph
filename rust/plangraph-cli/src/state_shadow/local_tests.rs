@@ -1,5 +1,6 @@
 //! File and decision-source observations for the shadow collector.
 use super::*;
+use std::process::Command;
 
 #[test]
 fn a_stale_quota_file_fails_the_source_and_a_fresh_one_reads() {
@@ -34,7 +35,8 @@ fn rollback_maps_keeper_bookmark_to_export_commit() {
             .env("GIT_COMMITTER_NAME", "Fixture")
             .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
             .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
-        super::command(command, Instant::now() + std::time::Duration::from_secs(5)).unwrap()
+        super::super::sources::command(command, Instant::now() + std::time::Duration::from_secs(5))
+            .unwrap()
     };
     git(&["init", "-qb", "main"]);
     let remote = tempfile::tempdir().unwrap();

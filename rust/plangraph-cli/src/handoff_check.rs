@@ -97,6 +97,10 @@ pub(crate) fn check_card(text: &str) -> (Vec<String>, Option<Card>) {
         ));
     }
     let header = card_header(text);
+    reasons.extend(pg_hook::push_grant::card_refusals(
+        text,
+        header.map(|(_, session, _)| session),
+    ));
     if header.is_none() {
         reasons.push("line 1 must be `# <role> card · <session> · <YYYY-MM-DDTHH:MMZ>`".into());
     }

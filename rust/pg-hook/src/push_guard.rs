@@ -1,13 +1,24 @@
-//! Refuse a push that switches off the pre-push hook on a protected branch (rule 3.55).
+//! Apply rule 3.55 to protected pushes before the Bash tool can run them.
 
+mod scope;
+mod sessions;
 mod target;
 
+#[cfg(all(test, unix))]
+mod grant_tests;
+
 use crate::{
+    push_grant::{self, Authority, Error},
     shell_argv::{shell_scripts, shell_time_modes, ShellTiming},
     shell_walk::{self, relative_directory, Call},
-    shell_words::base,
+    shell_words::{base, command_steps, CommandStep},
 };
-use std::path::{Path, PathBuf};
+use sessions::Sessions;
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+use target::moves_repository;
 
 /// Shells, `eval` and aliases are followed this many levels.
 const DEPTH: u8 = 3;
@@ -27,26 +38,47 @@ const DRY_RUN: &str = "bash-guard: DENIED (rule 3.55) - dry-run screening: this 
 
 /// The refusal for one Bash hook payload, `None` to let it through.
 pub fn refusal(payload: &[u8]) -> Option<String> {
+    refusal_with(payload, &Authority::load, &Sessions::load)
+}
+
+/// Inspect the real event, using only host-supplied loaders for authority.
+fn refusal_with(
+    payload: &[u8],
+    authority: &dyn Fn() -> Result<Authority, Error>,
+    sessions: &dyn Fn() -> Result<Sessions, Error>,
+) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     if value["tool_name"] != "Bash" {
         return None;
     }
     let command = value["tool_input"]["command"].as_str()?;
     let lower = command.to_ascii_lowercase();
+    let cwd = value["cwd"].as_str().map(Path::new);
+    let session = value["session_id"].as_str();
+    let deadline = Instant::now() + push_grant::TIMEOUT;
+    let single = matches!(command_steps(command, ShellTiming::Bash).as_slice(),
+        [CommandStep::Words(words)] if !words.iter().any(|word| word.contains(['<', '>'])));
+    let authorize = |push: &target::Push<'_>, git: &Git| {
+        scope::authorize(push, git, cwd?, session?, authority, sessions, deadline)
+    };
     let mut scan = Scan {
         mentions: lower.contains("no-veri")
             || lower.contains("hookspath")
             || command.contains("GIT_CONFIG"),
         overridden: false,
-        moved: false,
+        moved: std::env::vars_os().any(|(key, _)| key.to_str().is_some_and(moves_repository)),
         around: Git::default(),
+        deadline,
+        single,
+        authorize: &authorize,
     };
-    let cwd = value["cwd"].as_str().map(Path::new);
     scan.script(command, cwd, 0, ShellTiming::Bash)
 }
 
+type Authorize<'a> = dyn Fn(&target::Push<'_>, &Git) -> Option<()> + 'a;
+
 /// What the whole input and its earlier commands established for later ones.
-struct Scan {
+struct Scan<'a> {
     /// The text names an override, so a word the shell expands may carry it.
     mentions: bool,
     /// An earlier command changed the hook setting or where Git reads it.
@@ -55,6 +87,9 @@ struct Scan {
     moved: bool,
     /// What the command that started the current script established for it.
     around: Git,
+    deadline: Instant,
+    single: bool,
+    authorize: &'a Authorize<'a>,
 }
 
 /// How one Git invocation was started.
@@ -69,6 +104,11 @@ struct Git {
     moved: bool,
     /// Another program or a substitution supplies operands.
     fed: bool,
+    /// A wrapper, alias or option can change how Git resolves the scope.
+    opaque: bool,
+    /// Configuration may remap even a literal destination.
+    remapped: bool,
+    deadline: Option<Instant>,
 }
 
 /// Whether setting this variable changes which configuration Git reads.
@@ -76,17 +116,12 @@ fn replaces_config(name: &str) -> bool {
     name.starts_with("GIT_CONFIG") || matches!(name, "HOME" | "XDG_CONFIG_HOME")
 }
 
-/// Whether setting this variable changes which repository Git works on.
-fn moves_repository(name: &str) -> bool {
-    matches!(name, "GIT_DIR" | "GIT_WORK_TREE" | "GIT_COMMON_DIR")
-}
-
 /// Whether a word is assigned by the shell and therefore unknown here.
 fn expands(word: &str) -> bool {
     word.contains(['$', '`'])
 }
 
-impl Scan {
+impl Scan<'_> {
     /// Inspect every command of one script.
     fn script(
         &mut self,
@@ -109,6 +144,14 @@ impl Scan {
         };
         let (assigned, moved) = (prefixed(replaces_config), prefixed(moves_repository));
         let verb = base(call.verb).trim_end_matches(".exe");
+        let unsafe_config = std::env::var_os("GIT_CONFIG").is_some()
+            || std::env::var_os("GIT_CONFIG_PARAMETERS").is_some()
+            || std::env::var_os("GIT_CONFIG_COUNT").is_some_and(|count| count != "0")
+            || call.prefix.iter().any(|word| {
+                word.split_once('=').is_some_and(|(key, value)| {
+                    replaces_config(key) && !(key == "GIT_CONFIG_GLOBAL" && value == "/dev/null")
+                })
+            });
         let git = Git {
             cwd: call.cwd.map(Path::to_owned),
             inline: Vec::new(),
@@ -117,6 +160,16 @@ impl Scan {
             fed: call.split
                 || self.around.fed
                 || call.prefix.iter().any(|word| base(word) == "xargs"),
+            opaque: self.around.opaque
+                || unsafe_config
+                || depth != 0
+                || !matches!(call.verb, "git" | "/usr/bin/git")
+                || call
+                    .prefix
+                    .iter()
+                    .any(|word| word != "command" && word != "exec"),
+            remapped: self.around.remapped || unsafe_config || self.overridden,
+            deadline: Some(self.deadline),
         };
         match verb {
             "" => {
@@ -207,22 +260,35 @@ impl Scan {
                     git.cwd = (!expands(next))
                         .then(|| relative_directory(git.cwd.as_deref(), next))
                         .flatten();
+                    git.moved |= git.cwd.is_none();
                 }
                 "-c" => {
                     let (key, value) = next.split_once('=').unwrap_or((next, "true"));
                     git.overridden |= key.eq_ignore_ascii_case("core.hooksPath");
+                    git.opaque |= !key.eq_ignore_ascii_case("core.hooksPath") || expands(value);
                     git.inline
                         .push((key.to_ascii_lowercase(), value.to_owned()));
                 }
-                "--config-env" => git.overridden |= names_hook_setting(next),
+                "--config-env" => {
+                    git.overridden |= names_hook_setting(next);
+                    git.opaque |= !names_hook_setting(next);
+                    git.remapped |= !names_hook_setting(next);
+                }
                 "--git-dir" | "--work-tree" => git.moved = true,
-                "--namespace" => {}
+                "--namespace" => git.moved = true,
                 other => {
                     taken = 1;
                     if let Some(value) = other.strip_prefix("--config-env=") {
                         git.overridden |= names_hook_setting(value);
-                    } else if other.starts_with("--git-dir=") || other.starts_with("--work-tree=") {
+                        git.opaque |= !names_hook_setting(value);
+                        git.remapped |= !names_hook_setting(value);
+                    } else if ["--git-dir=", "--work-tree=", "--namespace="]
+                        .iter()
+                        .any(|key| other.starts_with(key))
+                    {
                         git.moved = true;
+                    } else if !matches!(other, "--no-pager" | "--paginate" | "-p" | "-P") {
+                        git.opaque = true;
                     }
                 }
             }
@@ -244,12 +310,13 @@ impl Scan {
     }
 
     /// Expand a configured or command-line alias.
-    fn alias(&mut self, name: &str, rest: &[String], git: Git, depth: u8) -> Option<String> {
+    fn alias(&mut self, name: &str, rest: &[String], mut git: Git, depth: u8) -> Option<String> {
         let Some(value) = target::setting(&git, &format!("alias.{name}")) else {
             // An alias of a repository that cannot be read may be any push.
             let unread = git.cwd.is_none() && !expands(name) && !target::is_command(name);
             return unread.then(|| REFUSAL.to_owned());
         };
+        git.opaque = true;
         let rest = rest.iter().map(String::as_str);
         if let Some(script) = value.strip_prefix('!') {
             let tail = shlex::try_join(rest).ok()?;
@@ -267,20 +334,27 @@ impl Scan {
         self.git(&words, git, depth + 1)
     }
 
-    /// Refuse a push that skips its hook, or a dry run, unless every destination is shown to be
-    /// unprotected.
+    /// Screen hook suppression and dry runs, allowing a protected update only through trusted scope.
     fn push(&self, args: &[String], git: &Git) -> Option<String> {
         let push = target::Push::read(args);
         let hidden = self.mentions && args.iter().any(|arg| expands(arg));
         let skipped = push.no_verify
             || git.overridden
             || self.overridden
+            || git.remapped
+            || git.cwd.is_none()
             || hidden
             || target::hooks_disabled(git);
         if !(skipped || push.dry_run) || (!hidden && target::unprotected(&push, git)) {
             return None;
         }
-        Some(if skipped { REFUSAL } else { DRY_RUN }.to_owned())
+        if !hidden && self.single && (self.authorize)(&push, git).is_some() {
+            if push.dry_run {
+                eprintln!("bash-guard: rule 3.55 dry-run screening: scoped grant active");
+            }
+            return None;
+        }
+        Some(if push.dry_run { DRY_RUN } else { REFUSAL }.to_owned())
     }
 }
 

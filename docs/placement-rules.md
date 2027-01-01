@@ -1,7 +1,7 @@
 # Placement rule loader (R8B A)
 
-The same crate also holds `ci_base_policy`, which fetches the base commit's prebuilt policy
-binary for CI and checks its origin and SHA-256; see [the prebuilt policy binary](ci-base-policy.md).
+The worker core also reads the [prebuilt CI policy binary](ci-base-policy.md) and
+the committed [rule 3.55 routing ledger](guard-hooks.md#check-a-scoped-grant).
 
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 

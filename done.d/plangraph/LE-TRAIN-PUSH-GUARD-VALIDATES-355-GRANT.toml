@@ -1,0 +1,11 @@
+item = "plangraph:LE-TRAIN-PUSH-GUARD-VALIDATES-355-GRANT"
+
+[[point]]
+text = "By test: protected refs refuse ungranted bypasses, accept a live matching ref and session grant, and refuse after GO."
+state = "proved"
+proof = "rust/pg-hook/src/push_guard/grant_tests.rs::push_guard_requires_trusted_scope_and_propagates_refusal"
+
+[[point]]
+text = "Ordinary pushes and unrelated topic refs retain their behavior."
+state = "proved"
+proof = "rust/pg-hook/tests/push_guard.rs::ordinary_pushes_and_topic_refs_are_unchanged"

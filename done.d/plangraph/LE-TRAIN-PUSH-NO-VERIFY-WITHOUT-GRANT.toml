@@ -1,0 +1,21 @@
+item = "plangraph:LE-TRAIN-PUSH-NO-VERIFY-WITHOUT-GRANT"
+
+[[point]]
+text = 'By test: guard fixtures: `git push --no-verify origin land/train-x` refused without a grant row, allowed with a matching row, refused again after the GO row;'
+state = "proved"
+proof = "rust/pg-hook/src/push_guard/grant_tests.rs::land_push_changes_decision_only_for_the_live_grant"
+
+[[point]]
+text = "a normal push and a --no-verify push of an unrelated topic ref are unchanged. handoff-check fixtures: a card Traps line 'push --no-verify' without a D-id is refused naming the line;"
+state = "proved"
+proof = "rust/pg-hook/src/push_guard/grant_tests.rs::ordinary_pushes_pass_and_unsigned_handoffs_name_the_line"
+
+[[point]]
+text = "the same line with a live grant D-id passes;"
+state = "proved"
+proof = "rust/pg-hook/src/push_grant/tests.rs::handoff_card_accepts_only_a_live_same_line_grant"
+
+[[point]]
+text = "a line naming a D-id whose GO already ended the grant is refused."
+state = "proved"
+proof = "rust/pg-hook/src/push_grant/tests.rs::handoff_card_accepts_only_a_live_same_line_grant"
