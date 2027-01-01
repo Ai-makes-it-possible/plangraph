@@ -433,7 +433,9 @@ for every known window leaves strictly more than the floor. An incomplete
 account cannot supply headroom. A fresh observation after a reset can
 restore the first model to the top of the order.
 
-The shipped order contains only the native Sol writer. A policy can name
+The shipped order names the native Sol writer first and `claude-sonnet-5-6` second
+(the block in `deploy/feeder/policy.toml` was first written with the second writer change
+and left out of the shipped file until a plan item named it). A policy can name
 a second model, for example `claude-sonnet-5-6` with the `claude` quota
 provider, a floor of 10 percent for every window and an optional
 `weekly_floor_percent` for the weekly window alone (never below the ordinary
