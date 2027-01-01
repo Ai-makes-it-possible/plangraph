@@ -1,6 +1,27 @@
 #![cfg(target_os = "linux")]
-use plangraph_cli::build_cache_experiment::{cli, counts, recommend, run, Config, Sample, Variant};
+use plangraph_cli::build_cache_experiment::{
+    cli, counts, recommend, redact, run, Config, Sample, Variant,
+};
 use std::{fs, path::PathBuf};
+
+/// A URL's credentials and a credential-named setting are not written to the report.
+#[test]
+fn the_report_never_carries_a_credential() {
+    let args: Vec<String> = [
+        "--config",
+        "http.proxy=\"https://user:pw@proxy.example:3128/x\"",
+        "registry.token=abc",
+        "--features=x",
+    ]
+    .map(String::from)
+    .to_vec();
+    let shown = redact(&args).join(" ");
+    assert!(!shown.contains("pw@") && !shown.contains("abc"), "{shown}");
+    assert!(
+        shown.contains("--features=x") && shown.contains("proxy.example"),
+        "{shown}"
+    );
+}
 
 fn sample(variant: &str, round: u32, phase: &str, cpu: f64, bytes: u64) -> Sample {
     Sample {
@@ -209,8 +230,24 @@ fn build_cache_experiment_refuses_duplicates_and_target_overrides() {
     };
     let two = ["--variant", "a", "--variant", "b"];
     assert_eq!(cli(&args(&["--variant", "a", "--variant", "a"])), 2);
-    assert_eq!(cli(&args(&["--variant", "a", "--variant", "b,CARGO_TARGET_DIR=/x"])), 2);
-    assert_eq!(cli(&args(&["--variant", "a", "--variant", "b,CARGO_BUILD_BUILD_DIR=/x"])), 2);
+    assert_eq!(
+        cli(&args(&[
+            "--variant",
+            "a",
+            "--variant",
+            "b,CARGO_TARGET_DIR=/x"
+        ])),
+        2
+    );
+    assert_eq!(
+        cli(&args(&[
+            "--variant",
+            "a",
+            "--variant",
+            "b,CARGO_BUILD_BUILD_DIR=/x"
+        ])),
+        2
+    );
     let mut moved = args(&["--build-args", "--target-dir /x"]);
     moved.extend(two.iter().map(|s| (*s).to_owned()));
     assert_eq!(cli(&moved), 2);

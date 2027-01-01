@@ -19,7 +19,11 @@ pub const THRESHOLD_PERCENT: f64 = 30.0;
 /// A build or a suite that runs longer than this is a failed sample.
 const SAMPLE_LIMIT: Duration = Duration::from_secs(2 * 3600);
 /// Settings that would move the disposable target or its intermediate files elsewhere.
-const TARGET_KEYS: [&str; 3] = ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"];
+const TARGET_KEYS: [&str; 3] = [
+    "CARGO_TARGET_DIR",
+    "CARGO_BUILD_TARGET_DIR",
+    "CARGO_BUILD_BUILD_DIR",
+];
 /// Lock wait seconds below which a variant is not counted as queueing on the host.
 pub const LOCK_TOLERANCE_S: f64 = 0.1;
 
@@ -94,7 +98,10 @@ impl Drop for Owned {
 /// printed to stderr when it is finished.
 pub fn run(config: &Config) -> io::Result<Vec<Sample>> {
     fs::create_dir_all(&config.work)?;
-    let (work, source) = (fs::canonicalize(&config.work)?, fs::canonicalize(&config.source)?);
+    let (work, source) = (
+        fs::canonicalize(&config.work)?,
+        fs::canonicalize(&config.source)?,
+    );
     let owned = Owned::new(&work)?;
     let mut samples = Vec::new();
     for round in 0..config.rounds {
@@ -109,7 +116,11 @@ pub fn run(config: &Config) -> io::Result<Vec<Sample>> {
                 eprintln!("{}", serde_json::to_string(&sample).unwrap_or_default());
                 samples.push(sample);
             }
-            fs::remove_dir_all(&target)?;
+            // A build that failed before it made its target leaves nothing to remove.
+            match fs::remove_dir_all(&target) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
     }
     Ok(samples)
@@ -139,7 +150,13 @@ fn measure(
     let cpu = children_cpu();
     let started = Instant::now();
     // The build and the suite select the same packages, so the suite compiles nothing more.
-    let mut build = cargo(config, source, variant, target, &["test", "--no-run", "--locked"]);
+    let mut build = cargo(
+        config,
+        source,
+        variant,
+        target,
+        &["test", "--no-run", "--locked"],
+    );
     let (mut exit, _) = finished(build.args(&config.suite).args(&config.build));
     let wall_s = started.elapsed().as_secs_f64();
     let cpu_s = children_cpu() - cpu;
@@ -173,7 +190,13 @@ fn measure(
     })
 }
 
-fn cargo(config: &Config, source: &Path, variant: &Variant, target: &Path, args: &[&str]) -> Command {
+fn cargo(
+    config: &Config,
+    source: &Path,
+    variant: &Variant,
+    target: &Path,
+    args: &[&str],
+) -> Command {
     let mut command = Command::new(&config.cargo);
     command
         .args(args)
@@ -393,7 +416,10 @@ fn config(args: &[String]) -> Result<(Config, String), String> {
                             .ok_or_else(|| format!("variant setting {pair} needs KEY=VALUE"))
                     })
                     .collect::<Result<_, _>>()?;
-                if let Some((key, _)) = env.iter().find(|(key, _)| TARGET_KEYS.contains(&key.as_str())) {
+                if let Some((key, _)) = env
+                    .iter()
+                    .find(|(key, _)| TARGET_KEYS.contains(&key.as_str()))
+                {
                     return Err(format!("variant setting {key} would move the owned target"));
                 }
                 if config.variants.iter().any(|v| v.name == name) {
@@ -430,6 +456,29 @@ fn config(args: &[String]) -> Result<(Config, String), String> {
     Ok((config, baseline))
 }
 
+/// The arguments as they are reported: the password of a URL and the value of a setting named
+/// like a credential never reach the report.
+pub fn redact(args: &[String]) -> Vec<String> {
+    const NAMES: [&str; 5] = ["token", "password", "secret", "credential", "auth"];
+    args.iter()
+        .map(|arg| {
+            let mut shown = arg.clone();
+            if let Some((scheme, rest)) = arg.split_once("://") {
+                let host = rest.split('/').next().unwrap_or(rest);
+                if let Some((_, after)) = host.rsplit_once('@') {
+                    shown = format!("{scheme}://<redacted>@{after}{}", &rest[host.len()..]);
+                }
+            }
+            match shown.split_once('=') {
+                Some((key, _)) if NAMES.iter().any(|name| key.to_lowercase().contains(name)) => {
+                    format!("{key}=<redacted>")
+                }
+                _ => shown,
+            }
+        })
+        .collect()
+}
+
 /// What the trials ran on: the source revision, the toolchain and the effective arguments.
 fn inputs(config: &Config) -> serde_json::Value {
     let said = |mut command: Command| {
@@ -445,8 +494,8 @@ fn inputs(config: &Config) -> serde_json::Value {
     serde_json::json!({
         "source_revision": said(git),
         "cargo_version": said(cargo),
-        "build_args": config.build,
-        "suite_args": config.suite,
+        "build_args": redact(&config.build),
+        "suite_args": redact(&config.suite),
         "rounds": config.rounds,
     })
 }
