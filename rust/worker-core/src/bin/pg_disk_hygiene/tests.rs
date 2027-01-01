@@ -399,7 +399,11 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
     assert!(younger.is_dir());
     // At 90 GB free the younger target is kept because the floor is met; under pressure
     // because it is not old enough.
-    let reason = if free == 90 << 30 { "floor_met" } else { "young" };
+    let reason = if free == 90 << 30 {
+        "floor_met"
+    } else {
+        "young"
+    };
     assert!(
         report
             .kept
