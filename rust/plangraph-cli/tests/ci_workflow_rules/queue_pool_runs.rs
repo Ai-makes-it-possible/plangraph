@@ -76,7 +76,7 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
             }
         }
     }
-    assert_eq!(caches_of_jobs, 4);
+    assert_eq!(caches_of_jobs, 5);
     assert!(scripts.windows(2).all(|pair| pair[0] == pair[1]));
 
     let temp = tempfile::tempdir().unwrap();

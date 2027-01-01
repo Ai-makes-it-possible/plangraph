@@ -1,0 +1,1 @@
+The merge-queue hand-out no longer gives `postgres-fixtures-build` and `helper` to the pool: both run on GitHub, where the build fits its limit. The Rust workspace job of a merge run runs on GitHub as well, where it takes 14 to 19 minutes instead of 29 to 30; only `rust-spike` keeps the pool.
