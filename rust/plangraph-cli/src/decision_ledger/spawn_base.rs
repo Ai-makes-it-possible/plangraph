@@ -222,6 +222,20 @@ fn authorize(
     Ok(())
 }
 
+/// A marker must start outside a word or hyphenated label and end at whitespace or end of cell.
+fn has_marker(cell: &str, marker: &str) -> bool {
+    cell.match_indices(marker).any(|(start, _)| {
+        cell[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_' || ch == '-'))
+            && cell[start + marker.len()..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,18 +289,4 @@ mod tests {
             vec![("credential.helper".into(), "fixture-helper".into())]
         );
     }
-}
-
-/// A marker must start outside a word or hyphenated label and end at whitespace or end of cell.
-fn has_marker(cell: &str, marker: &str) -> bool {
-    cell.match_indices(marker).any(|(start, _)| {
-        cell[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_' || ch == '-'))
-            && cell[start + marker.len()..]
-                .chars()
-                .next()
-                .is_none_or(char::is_whitespace)
-    })
 }

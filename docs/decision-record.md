@@ -43,7 +43,11 @@ the configured profile.
 
 The decision number must occur once outside quoted blocks. Its decision cell
 must carry `Source: operator`, `Waives: spawn-base:BASE` and `Origin: ORIGIN`
-with the exact commit IDs. The historical reader's logical line boundaries
+with the exact commit IDs. Each marker must end at whitespace or the end of
+the cell. A letter, digit, underscore or hyphen immediately before a marker
+prevents a match. For example, `Not-Origin:` cannot supply `Origin:`.
+
+The historical reader's logical line boundaries
 apply to withdrawals as well as waiver rows. The reader recognizes decimal
 digits in retirement references as Keeper does. Its 4,300-digit limit also applies
 to numeric decision IDs. A withdrawal, duplicate or missing row, incomplete
