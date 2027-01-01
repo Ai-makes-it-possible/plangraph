@@ -81,7 +81,7 @@ a pool runner does not allow. `postgres-fixtures` runs the archive of the build
 job, or compiles itself when that job was skipped. A failed build job skips
 `postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
-`ci-gate` is red, because a full run needs the helper and every selected suite.
+`ci-gate` is red, because a run that selects Python shards needs the helper and every selected suite.
 Keeper's storage-schema target lists database-dependent daemon fixtures using
 the DSN available to the Nextest run, including when using an archived build.
 
@@ -821,9 +821,10 @@ The clean README container imports the candidate directly from its checkout
 after installing the same locked dependencies.
 
 The Python integration jobs use `pg-spawnd`, `plangraph`, `pg-policy` and
-`pg-placement-rules` from the workflow's exact-tree helper artifact. If the
-artifact is unavailable, each job builds the same binaries from its checkout
-before running pytest. The `fleet-helper` action installs `pg-placement-rules`
+`pg-placement-rules` from the workflow's exact-tree helper artifact. The `helper` job builds it once
+in every run that selects Python shards, full or not, and the shards wait for
+that job. A shard that finds the artifact missing, of another tree or unable to
+run fails; it does not build the binaries itself. The `fleet-helper` action installs `pg-placement-rules`
 as `debug/pg-placement-rules` in the Cargo target folder, newer than the sources,
 so the Python placement fixture starts no build of its own.
 

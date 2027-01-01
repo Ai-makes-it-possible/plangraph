@@ -139,7 +139,7 @@ The archives built by `rust` and `postgres-fixtures-build` run in jobs on other 
 
 ### What a pool run leaves on the computer
 
-The build folder, `CARGO_HOME` (registry and git sources), the pip cache and pip's user packages lie in folders of the run under `RUNNER_TEMP`, which the Actions runner empties between jobs. The run restores and saves no Actions cache, uses no compiler cache, and downloads and verifies cargo-nextest again. The fixture archive and the staged helper binaries are written under `RUNNER_TEMP` too, and reach the jobs that use them only as artifacts of the same run.
+The build folder, `CARGO_HOME` (registry and git sources), the pip cache and pip's user packages lie in folders of the run under `RUNNER_TEMP`, which the Actions runner empties between jobs. The run restores and saves no Actions cache, uses no compiler cache, and downloads and verifies cargo-nextest again. The fixture archive and the staged helper binaries are written under `RUNNER_TEMP` too, and reach the jobs that use them only as artifacts of the same run. The job `helper` saves its release build cache on a push to `main` outside the pool, and the Python shards save none.
 
 The following stays on the computer. Job code runs as the runner's account and can write it, so a later run can read what an earlier one left there:
 

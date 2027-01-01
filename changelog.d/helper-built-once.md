@@ -1,0 +1,1 @@
+The fleet projection helper is built once per run that selects Python shards, not only per full run, and a shard without a whole helper of its tree fails instead of compiling it again. The helper job saves the release build cache on a push to `main`, a Python shard saves none, and `ci-gate` requires the helper in every run that selects a Python shard.

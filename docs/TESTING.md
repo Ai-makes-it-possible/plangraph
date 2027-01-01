@@ -137,8 +137,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   Full runs use four general shards and six on PostgreSQL. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
   The Python shards start after the job that builds the shared release helper,
-  so a waiting shard holds no runner. Affected runs skip that job and run their
-  shards. After a failed helper the shards are skipped and ci-gate is red. A
+  so a waiting shard holds no runner. Every run that selects Python shards, full
+  or affected, builds the helper in that one job; a shard that finds no whole
+  helper of its tree fails and never compiles it. After a failed helper the shards are skipped and ci-gate is red. A
   failed `postgres-fixtures-build` (merge runs only) skips `postgres-fixtures`
   and keeps ci-gate red too; the shared-helper rules replay both verdicts.
   The shared release helper stages its binary from the runner's Cargo target,
