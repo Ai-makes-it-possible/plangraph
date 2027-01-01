@@ -13,6 +13,12 @@ const STALE_SECONDS: i64 = 86_400;
 /// The longest message of one role.
 const MESSAGE_CHARS: usize = 900;
 
+/// The most lines of one check that a message names one by one; a larger group is counted.
+const NAMED_LINES: usize = 4;
+
+/// The longest summary of a line named in a group.
+const NAMED_CHARS: usize = 120;
+
 /// The lines of a run that still wait: their finding is open and not acknowledged.
 pub(super) fn live(store: &Store, urgent: &[Finding]) -> Result<Vec<Finding>, String> {
     let inbox = store.read()?;
@@ -79,7 +85,8 @@ fn stale(line: &Finding, now: i64) -> bool {
 }
 
 /// The one message of a role: its line as it is when that is the only one, else each check with
-/// its number, its oldest and newest time, and the command that lists the lines.
+/// its lines named when a few fit, else with its number, its oldest and newest time, and the
+/// command that lists the lines.
 fn message(role: &str, lines: &[&Finding], now: i64) -> String {
     if let [line] = lines {
         if !stale(line, now) {
@@ -91,23 +98,58 @@ fn message(role: &str, lines: &[&Finding], now: i64) -> String {
     for line in lines {
         checks.entry(&line.check).or_default().push(line);
     }
-    let parts: Vec<_> = checks
-        .iter()
-        .map(|(check, lines)| part(check, lines, now))
+    let mut named: Vec<bool> = checks
+        .values()
+        .map(|lines| lines.len() <= NAMED_LINES)
         .collect();
-    let text = format!(
-        "URGENT {} waiting; list: plangraph oversight inbox --role {role} --open --actionable; {}",
-        counted(lines.len()),
-        parts.join("; ")
-    );
-    one_line(&text, MESSAGE_CHARS)
+    loop {
+        let parts: Vec<_> = checks
+            .iter()
+            .zip(&named)
+            .map(|((check, lines), named)| part(check, lines, now, *named))
+            .collect();
+        let text = format!(
+            "URGENT {} waiting; list: plangraph oversight inbox --role {role} --open --actionable; {}",
+            counted(lines.len()),
+            parts.join("; ")
+        );
+        // Count the largest named group when the message would be cut and lose a line.
+        let largest = checks
+            .values()
+            .zip(&named)
+            .enumerate()
+            .filter(|(_, (lines, named))| **named && lines.len() > 1)
+            .max_by_key(|(_, (lines, _))| lines.len())
+            .map(|(index, _)| index);
+        match largest {
+            Some(index) if text.chars().count() > MESSAGE_CHARS => named[index] = false,
+            _ => return one_line(&text, MESSAGE_CHARS),
+        }
+    }
 }
 
-/// What a message says about the lines of one check.
-fn part(check: &str, lines: &[&Finding], now: i64) -> String {
+/// What a message says about the lines of one check: each line that is not too old with its
+/// summary when `named`, else their number and times.
+fn part(check: &str, lines: &[&Finding], now: i64, named: bool) -> String {
     let old = lines.iter().filter(|line| stale(line, now)).count();
     if let ([line], 0) = (lines, old) {
         return format!("{check} {}: {}", line.id, one_line(&line.summary, 200));
+    }
+    if named && old < lines.len() {
+        let each: Vec<_> = lines
+            .iter()
+            .filter(|line| !stale(line, now))
+            .map(|line| format!("{} {}", line.id, one_line(&line.summary, NAMED_CHARS)))
+            .collect();
+        let mut text = format!(
+            "{check} {}: {}",
+            counted(lines.len() - old),
+            each.join(" | ")
+        );
+        if old > 0 {
+            text.push_str(&format!(", {old} older than a day not sent"));
+        }
+        return text;
     }
     let times = || lines.iter().map(|line| line.waiting_since());
     let stamp = |at: Option<i64>| {

@@ -1,8 +1,10 @@
 //! Bind the read-only preview to a Git scope without changing Keeper's close policy.
+use super::refusals::{fingerprint, Memory};
 use super::{Ledger, Object, Options, Result, Session};
 use crate::keeper_policy::{merge_refresh::order_projects, merge_scope};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ops::Bound::{Excluded, Unbounded},
     path::{Path, PathBuf},
@@ -22,6 +24,8 @@ pub(super) struct Selection {
     pins: BTreeMap<String, (PathBuf, String, merge_scope::Scope)>,
     pub(super) candidate_ms: u64,
     pub(super) fetch_ms: u64,
+    /// Refusals a scheduled pass skips while the evidence under them is unchanged.
+    memory: RefCell<Memory>,
 }
 
 impl Selection {
@@ -144,7 +148,57 @@ impl Selection {
             pins,
             candidate_ms: started.elapsed().saturating_sub(fetch_time).as_millis() as u64,
             fetch_ms: fetch_time.as_millis() as u64,
+            memory: RefCell::default(),
         })
+    }
+
+    /// Skip the remembered refusals whose evidence is unchanged.
+    pub(super) fn use_memory(&mut self, memory: Memory) {
+        *self.memory.get_mut() = memory;
+    }
+
+    /// Hand the memory back to the pass that settles it.
+    pub(super) fn take_memory(&self) -> Memory {
+        self.memory.take()
+    }
+
+    /// True when the row's refusal is remembered and nothing it rests on changed.
+    fn skips<'py>(
+        &self,
+        py: &'py super::Python,
+        view: &Object<'py>,
+        row: &Object<'py>,
+    ) -> Result<bool> {
+        let mut memory = self.memory.borrow_mut();
+        if !memory.active() {
+            return Ok(false);
+        }
+        let Ok(value) = row.decode_json::<Value>() else {
+            return Ok(false);
+        };
+        let Some(key) = value["key"].as_str() else {
+            return Ok(false);
+        };
+        let mut dependencies = Vec::new();
+        for dependency in value["depends_on"].as_array().into_iter().flatten() {
+            let Some(name) = dependency.as_str() else {
+                return Ok(false);
+            };
+            let state = match view
+                .method("_item", &[&py.text(name)?])?
+                .decode_json::<Value>()
+            {
+                Ok(other) => other["state"].as_str().unwrap_or("").to_owned(),
+                Err(_) => return Ok(false),
+            };
+            dependencies.push((name.to_owned(), state));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        Ok(memory
+            .check(key, fingerprint(&value, &dependencies), now)
+            .is_some())
     }
 
     /// Report the seed of each newly evaluated repository before advancing its cursor.
@@ -231,6 +285,8 @@ impl Selection {
     }
 
     /// Commit only scopes the pass verified and retain keys without a successful close receipt.
+    /// A repository that is new to the ledger drops a key only when this pass looked at it: a key
+    /// the portion did not reach stays owed. Returns every key the settled ledger keeps open.
     pub(super) fn settle_applied(
         self,
         ledger: &Ledger,
@@ -238,19 +294,34 @@ impl Selection {
         closed: &BTreeSet<String>,
         pending: &BTreeSet<String>,
         bootstrap: bool,
-    ) -> Result<()> {
+        looked_at: impl Fn(&str) -> bool,
+    ) -> Result<BTreeSet<String>> {
         let mut pins = self.pins;
         for (project, (_, _, scope)) in &mut pins {
             let initializing = bootstrap && !ledger.repositories().contains_key(project);
             scope
                 .keys
-                .retain(|key| !closed.contains(key) && (!initializing || pending.contains(key)));
+                .retain(|key| stays_open(key, closed, pending, initializing, &looked_at));
         }
         ledger.commit(
             path,
             pins.iter()
                 .map(|(project, (_, _, scope))| (project.as_str(), scope)),
-        )
+        )?;
+        // Whatever repository a key belongs to, and whichever portion left it open.
+        Ok(Ledger::read(path)?
+            .repositories()
+            .values()
+            .flat_map(|cursor| cursor.unresolved.iter().cloned())
+            .collect())
+    }
+
+    /// The selected keys that sort after `after` and so have not had their turn yet.
+    pub(super) fn keys_after(&self, after: &str) -> Vec<String> {
+        self.keys
+            .range::<str, _>((Excluded(after), Unbounded))
+            .cloned()
+            .collect()
     }
 
     /// Read only the selected active keys in this committed preview transaction.
@@ -271,6 +342,9 @@ impl Selection {
         for key in self.keys.range::<String, _>((lower, Unbounded)) {
             let row = view.method("_item", &[&py.text(key)?])?;
             if row.truth()? && eligible(py, &row, &states, selected_project.as_deref())? {
+                if self.skips(py, view, &row)? {
+                    continue;
+                }
                 rows.method("append", &[&row])?;
                 count += 1;
                 if count > PAGE_SIZE {
@@ -309,3 +383,45 @@ pub(super) use full::settle_full;
 
 #[cfg(test)]
 pub(super) mod tests;
+
+/// Whether a key of a repository stays unresolved in the ledger after a pass. A repository that is
+/// new to the ledger drops the keys the pass looked at and did not refuse; a key the pass did not
+/// reach is never dropped, so a later portion still owes it.
+fn stays_open(
+    key: &str,
+    closed: &BTreeSet<String>,
+    pending: &BTreeSet<String>,
+    initializing: bool,
+    looked_at: &impl Fn(&str) -> bool,
+) -> bool {
+    !closed.contains(key) && (!initializing || pending.contains(key) || !looked_at(key))
+}
+
+#[cfg(test)]
+mod settlement_tests {
+    use super::*;
+
+    /// A repository that first appears in a resumed portion keeps the keys outside the portion's
+    /// range: the portion never looked at them.
+    #[test]
+    fn a_new_repository_keeps_the_keys_the_portion_did_not_reach() {
+        let set = |keys: &[&str]| {
+            keys.iter()
+                .map(|key| (*key).to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let (closed, pending) = (set(&["b:CLOSED"]), set(&["b:REFUSED"]));
+        let looked_at = |key: &str| key > "b:M" && key <= "b:S";
+        let open =
+            |key: &str, initializing| stays_open(key, &closed, &pending, initializing, &looked_at);
+        // Before the start and after the end: not looked at, kept.
+        assert!(open("b:EARLY", true) && open("b:TAIL", true));
+        // Looked at and not refused: the first scan's baseline drops it.
+        assert!(!open("b:N", true));
+        // Refused in the range: kept. Closed: dropped wherever it lies.
+        assert!(open("b:REFUSED", true));
+        assert!(!open("b:CLOSED", true) && !open("b:CLOSED", false));
+        // A repository the ledger already knows keeps everything not closed.
+        assert!(open("b:N", false));
+    }
+}

@@ -1,0 +1,1 @@
+Name each failed unit in the inbox line of the oversight outbox, show the env key the reader refuses, report a bad Keeper row in the prerequisites report instead of refusing it, stop a live error streak from hiding failing feeder ticks, and walk the scheduled merge close in bounded portions with a stored position so 500 merged items no longer exceed the request limit.

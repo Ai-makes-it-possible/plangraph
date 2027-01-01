@@ -875,7 +875,7 @@ block leaves out its key, so no key stands twice. Before the installer replaces
 the file it reads the new text with the program's own reader. A text the reader
 refuses leaves the old file in place, and the message names the line number and
 the key, never the value. `host-profile drift` reports a `plangraph.env` that the
-reader refuses.
+reader refuses, as a finding of its own with the refusal text.
 
 Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and
