@@ -8,6 +8,7 @@ pub mod batch_merge;
 pub mod batch_size;
 pub mod bench_fetch;
 pub mod brief_tests;
+#[cfg(target_os = "linux")]
 pub mod build_cache_experiment;
 pub mod ci_select;
 pub mod ci_watch;

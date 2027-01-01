@@ -1,4 +1,5 @@
-use plangraph_cli::build_cache_experiment::{counts, recommend, run, Config, Sample, Variant};
+#![cfg(target_os = "linux")]
+use plangraph_cli::build_cache_experiment::{cli, counts, recommend, run, Config, Sample, Variant};
 use std::{fs, path::PathBuf};
 
 fn sample(variant: &str, round: u32, phase: &str, cpu: f64, bytes: u64) -> Sample {
@@ -134,4 +135,96 @@ fn build_cache_experiment_emits_paired_results_and_preserves_targets() {
         .collect();
     assert_eq!(left, vec![config.work.join("experiment.lock")]);
     assert_eq!(fs::read_dir(&source).unwrap().count(), 0);
+}
+
+fn fake(dir: &std::path::Path, body: &str) -> (PathBuf, PathBuf) {
+    let source = dir.join("source");
+    fs::create_dir_all(&source).unwrap();
+    let cargo = dir.join("fake-cargo");
+    pg_worker_core::executable_test_support::write_executable(&cargo, body);
+    (source, cargo)
+}
+
+fn config_of(source: PathBuf, work: PathBuf, cargo: PathBuf, names: &[&str]) -> Config {
+    Config {
+        source,
+        work,
+        cargo,
+        rounds: 1,
+        variants: names
+            .iter()
+            .map(|name| Variant {
+                name: (*name).into(),
+                env: vec![],
+            })
+            .collect(),
+        build: vec![],
+        suite: vec![],
+        home: None,
+    }
+}
+
+const WRITES: &str = "#!/bin/sh\nmkdir -p \"$CARGO_TARGET_DIR\"\nhead -c 400000 /dev/zero > \"$CARGO_TARGET_DIR/artifact\"\nln \"$CARGO_TARGET_DIR/artifact\" \"$CARGO_TARGET_DIR/linked\"\ncase \"$*\" in *--no-run*) ;; *) echo 'test result: ok. 1 passed; 0 failed';; esac\n";
+
+/// A variant name is a label: a name with a path in it neither reaches nor deletes anything outside the run.
+#[test]
+fn build_cache_experiment_never_deletes_outside_its_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, cargo) = fake(dir.path(), WRITES);
+    let keep = dir.path().join("x-0");
+    fs::create_dir(&keep).unwrap();
+    fs::write(keep.join("precious"), "1").unwrap();
+    let config = config_of(source, dir.path().join("work"), cargo, &["../x", "y"]);
+    run(&config).unwrap();
+    assert!(keep.join("precious").exists());
+    let left: Vec<_> = fs::read_dir(&config.work).unwrap().collect();
+    assert_eq!(left.len(), 1, "only the lock file stays");
+}
+
+/// A hard link is one allocation, and a relative work directory measures the target cargo really used.
+#[test]
+fn build_cache_experiment_counts_links_once_and_resolves_relative_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, cargo) = fake(dir.path(), WRITES);
+    let relative = PathBuf::from(format!("bce-relative-{}", std::process::id()));
+    let config = config_of(source, relative.clone(), cargo, &["a", "b"]);
+    let samples = run(&config).unwrap();
+    let _ = fs::remove_dir_all(&relative);
+    for sample in &samples {
+        assert!(sample.exit == 0, "{sample:?}");
+        assert!(sample.target_bytes >= 400_000, "{sample:?}");
+        assert!(sample.target_bytes < 700_000, "{sample:?}");
+    }
+}
+
+/// Duplicate names and settings that would move the owned target are refused before anything runs.
+#[test]
+fn build_cache_experiment_refuses_duplicates_and_target_overrides() {
+    let args = |extra: &[&str]| -> Vec<String> {
+        ["--source", "/tmp", "--work", "/tmp/w"]
+            .iter()
+            .chain(extra)
+            .map(|s| (*s).to_owned())
+            .collect()
+    };
+    let two = ["--variant", "a", "--variant", "b"];
+    assert_eq!(cli(&args(&["--variant", "a", "--variant", "a"])), 2);
+    assert_eq!(cli(&args(&["--variant", "a", "--variant", "b,CARGO_TARGET_DIR=/x"])), 2);
+    assert_eq!(cli(&args(&["--variant", "a", "--variant", "b,CARGO_BUILD_BUILD_DIR=/x"])), 2);
+    let mut moved = args(&["--build-args", "--target-dir /x"]);
+    moved.extend(two.iter().map(|s| (*s).to_owned()));
+    assert_eq!(cli(&moved), 2);
+    let mut open = args(&["--suite", "'unbalanced"]);
+    open.extend(two.iter().map(|s| (*s).to_owned()));
+    assert_eq!(cli(&open), 2);
+}
+
+/// Two rows of one round do not make two rounds.
+#[test]
+fn build_cache_experiment_needs_each_round_once() {
+    let mut rows = matrix(10.0, 100);
+    for row in rows.iter_mut().filter(|s| s.round == 2) {
+        row.round = 1;
+    }
+    assert!(recommend(&rows, "base", 3).iter().all(|v| !v.adopt));
 }

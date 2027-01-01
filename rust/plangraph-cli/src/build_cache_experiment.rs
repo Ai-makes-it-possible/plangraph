@@ -6,15 +6,20 @@
 //! suite. The command never changes a host or CI setting; it only prints a report and a per-variant verdict.
 use serde::Serialize;
 use std::{
+    collections::HashSet,
     fs, io,
     os::unix::{fs::MetadataExt, io::AsRawFd},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// Adoption threshold of the item: at least this percent less median cold CPU seconds or target bytes.
 pub const THRESHOLD_PERCENT: f64 = 30.0;
+/// A build or a suite that runs longer than this is a failed sample.
+const SAMPLE_LIMIT: Duration = Duration::from_secs(2 * 3600);
+/// Settings that would move the disposable target or its intermediate files elsewhere.
+const TARGET_KEYS: [&str; 3] = ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"];
 /// Lock wait seconds below which a variant is not counted as queueing on the host.
 pub const LOCK_TOLERANCE_S: f64 = 0.1;
 
@@ -64,57 +69,93 @@ pub struct Verdict {
     pub reasons: Vec<String>,
 }
 
+/// The run's own folder below the work directory: every target lives in it, and it goes with the run.
+struct Owned(PathBuf);
+
+impl Owned {
+    fn new(work: &Path) -> io::Result<Self> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = work.join(format!("run-{}-{nanos}", std::process::id()));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Run every variant for every round, alternating the order, and return one cold and one warm sample each.
+/// Variant names are labels only: the targets are numbered inside the run's own folder, and each sample is
+/// printed to stderr when it is finished.
 pub fn run(config: &Config) -> io::Result<Vec<Sample>> {
     fs::create_dir_all(&config.work)?;
+    let (work, source) = (fs::canonicalize(&config.work)?, fs::canonicalize(&config.source)?);
+    let owned = Owned::new(&work)?;
     let mut samples = Vec::new();
     for round in 0..config.rounds {
         let shift = round as usize % config.variants.len().max(1);
-        let mut order: Vec<&Variant> = config.variants.iter().collect();
+        let mut order: Vec<usize> = (0..config.variants.len()).collect();
         order.rotate_left(shift);
-        for variant in order {
-            let target = config.work.join(format!("{}-{round}", variant.name));
-            let _ = fs::remove_dir_all(&target);
-            samples.push(measure(config, variant, round, &target, "cold")?);
-            samples.push(measure(config, variant, round, &target, "warm")?);
+        for index in order {
+            let variant = &config.variants[index];
+            let target = owned.0.join(format!("v{index}-r{round}"));
+            for phase in ["cold", "warm"] {
+                let sample = measure(config, (&work, &source), variant, round, &target, phase)?;
+                eprintln!("{}", serde_json::to_string(&sample).unwrap_or_default());
+                samples.push(sample);
+            }
             fs::remove_dir_all(&target)?;
         }
     }
     Ok(samples)
 }
 
+/// Run one cargo command; a stall past the limit or a start that fails is a failed sample.
+fn finished(command: &mut Command) -> (i32, String) {
+    match pg_worker_core::host_command::capture(command.stdin(Stdio::null()), SAMPLE_LIMIT) {
+        Ok(out) => (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ),
+        Err(_) => (-3, String::new()),
+    }
+}
+
 fn measure(
     config: &Config,
+    (work, source): (&Path, &Path),
     variant: &Variant,
     round: u32,
     target: &Path,
     phase: &str,
 ) -> io::Result<Sample> {
-    let (_guard, lock_wait_s) = lock(&config.work.join("experiment.lock"))?;
+    let (_guard, lock_wait_s) = lock(&work.join("experiment.lock"))?;
     let before = cache(config);
     let cpu = children_cpu();
     let started = Instant::now();
-    let built = cargo(config, variant, target, &["test", "--no-run", "--locked"])
-        .args(&config.build)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
+    // The build and the suite select the same packages, so the suite compiles nothing more.
+    let mut build = cargo(config, source, variant, target, &["test", "--no-run", "--locked"]);
+    let (mut exit, _) = finished(build.args(&config.suite).args(&config.build));
     let wall_s = started.elapsed().as_secs_f64();
     let cpu_s = children_cpu() - cpu;
     let after = cache(config);
+    // The size is read right after the timed build, before the suite runs.
+    let size = allocated(target);
     let (mut passed, mut failed) = (0, 0);
-    let mut exit = built.code().unwrap_or(-1);
-    if phase == "warm" && built.success() {
-        let mut args = vec!["test".to_string(), "--locked".to_string()];
-        args.extend(config.suite.iter().cloned());
-        let output = cargo(config, variant, target, &[])
-            .args(&args[..])
-            .stderr(Stdio::null())
-            .output()?;
-        (passed, failed) = counts(&String::from_utf8_lossy(&output.stdout));
-        if !output.status.success() {
-            exit = output.status.code().unwrap_or(-1);
-        }
+    if phase == "warm" && exit == 0 {
+        let mut suite = cargo(config, source, variant, target, &["test", "--locked"]);
+        let (code, stdout) = finished(suite.args(&config.suite).args(&config.build));
+        (passed, failed) = counts(&stdout);
+        exit = code;
+    }
+    if size.is_none() && exit == 0 {
+        // A size that could not be read completely is no size.
+        exit = -2;
     }
     Ok(Sample {
         variant: variant.name.clone(),
@@ -122,7 +163,7 @@ fn measure(
         phase: phase.into(),
         wall_s,
         cpu_s,
-        target_bytes: allocated(target),
+        target_bytes: size.unwrap_or(0),
         cache_hits: after.zip(before).map(|(a, b)| a.0.saturating_sub(b.0)),
         cache_misses: after.zip(before).map(|(a, b)| a.1.saturating_sub(b.1)),
         lock_wait_s,
@@ -132,13 +173,15 @@ fn measure(
     })
 }
 
-fn cargo(config: &Config, variant: &Variant, target: &Path, args: &[&str]) -> Command {
+fn cargo(config: &Config, source: &Path, variant: &Variant, target: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(&config.cargo);
     command
         .args(args)
-        .current_dir(&config.source)
-        .env("CARGO_TARGET_DIR", target)
+        .current_dir(source)
         .envs(variant.env.iter().map(|(k, v)| (k, v)));
+    for key in TARGET_KEYS {
+        command.env(key, target);
+    }
     command
 }
 
@@ -174,26 +217,24 @@ fn children_cpu() -> f64 {
     seconds(usage.ru_utime) + seconds(usage.ru_stime)
 }
 
-/// Allocated bytes below `dir`, counting blocks rather than apparent sizes.
-fn allocated(dir: &Path) -> u64 {
+/// Allocated bytes below `dir`, counting blocks rather than apparent sizes and every hard-linked file
+/// once. `None` when an entry cannot be read.
+fn allocated(dir: &Path) -> Option<u64> {
     let mut total = 0;
+    let mut seen = HashSet::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(path) = pending.pop() {
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        total += meta.blocks() * 512;
+        let meta = fs::symlink_metadata(&path).ok()?;
         if meta.is_dir() {
-            pending.extend(
-                fs::read_dir(&path)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| e.path()),
-            );
+            total += meta.blocks() * 512;
+            for entry in fs::read_dir(&path).ok()? {
+                pending.push(entry.ok()?.path());
+            }
+        } else if seen.insert((meta.dev(), meta.ino())) {
+            total += meta.blocks() * 512;
         }
     }
-    total
+    Some(total)
 }
 
 /// Take the experiment lock, so a second experiment on the host queues and the wait is recorded.
@@ -240,7 +281,9 @@ pub fn recommend(samples: &[Sample], baseline: &str, rounds: u32) -> Vec<Verdict
     let complete = |name: &str| {
         ["cold", "warm"].iter().all(|phase| {
             let rows = rows(name, phase);
-            rows.len() == rounds as usize && rows.iter().all(|s| s.exit == 0)
+            let mut ids: Vec<u32> = rows.iter().map(|s| s.round).collect();
+            ids.sort_unstable();
+            ids.iter().copied().eq(0..rounds) && rows.iter().all(|s| s.exit == 0)
         })
     };
     let results = |name: &str| -> Vec<(u64, u64)> {
@@ -309,6 +352,11 @@ pub fn recommend(samples: &[Sample], baseline: &str, rounds: u32) -> Vec<Verdict
     verdicts
 }
 
+/// Arguments with their boundaries, as a shell would split them.
+fn words(value: &str) -> Result<Vec<String>, String> {
+    shlex::split(value).ok_or_else(|| format!("unbalanced quotes in {value}"))
+}
+
 fn config(args: &[String]) -> Result<(Config, String), String> {
     let mut config = Config {
         source: PathBuf::new(),
@@ -325,26 +373,32 @@ fn config(args: &[String]) -> Result<(Config, String), String> {
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
-            "--source" => config.source = value.into(),
-            "--work" => config.work = value.into(),
+            "--source" => config.source = std::path::absolute(value).map_err(|e| e.to_string())?,
+            "--work" => config.work = std::path::absolute(value).map_err(|e| e.to_string())?,
             "--cargo" => config.cargo = value.into(),
             "--baseline" => baseline = value.clone(),
             "--rounds" => config.rounds = value.parse().map_err(|_| "bad --rounds")?,
-            "--build-args" => config.build = value.split_whitespace().map(String::from).collect(),
-            "--suite" => config.suite = value.split_whitespace().map(String::from).collect(),
+            "--build-args" => config.build = words(value)?,
+            "--suite" => config.suite = words(value)?,
             "--variant" => {
                 let mut parts = value.split(',');
                 let name = parts
                     .next()
                     .filter(|n| !n.is_empty())
                     .ok_or("empty variant")?;
-                let env = parts
+                let env: Vec<(String, String)> = parts
                     .map(|pair| {
                         pair.split_once('=')
                             .map(|(k, v)| (k.to_string(), v.to_string()))
                             .ok_or_else(|| format!("variant setting {pair} needs KEY=VALUE"))
                     })
                     .collect::<Result<_, _>>()?;
+                if let Some((key, _)) = env.iter().find(|(key, _)| TARGET_KEYS.contains(&key.as_str())) {
+                    return Err(format!("variant setting {key} would move the owned target"));
+                }
+                if config.variants.iter().any(|v| v.name == name) {
+                    return Err(format!("variant {name} is given twice"));
+                }
                 config.variants.push(Variant {
                     name: name.into(),
                     env,
@@ -355,6 +409,14 @@ fn config(args: &[String]) -> Result<(Config, String), String> {
     }
     if config.source.as_os_str().is_empty() || config.work.as_os_str().is_empty() {
         return Err("--source and --work are required".into());
+    }
+    let moves = |arg: &String| {
+        ["--target-dir", "--build-dir"]
+            .iter()
+            .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
+    };
+    if config.build.iter().chain(&config.suite).any(moves) {
+        return Err("--target-dir and --build-dir would move the owned target".into());
     }
     if config.variants.len() < 2 || config.rounds == 0 {
         return Err("give at least two --variant and --rounds of 1 or more".into());
@@ -368,6 +430,27 @@ fn config(args: &[String]) -> Result<(Config, String), String> {
     Ok((config, baseline))
 }
 
+/// What the trials ran on: the source revision, the toolchain and the effective arguments.
+fn inputs(config: &Config) -> serde_json::Value {
+    let said = |mut command: Command| {
+        command
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let mut git = Command::new("git");
+    git.args(["rev-parse", "HEAD"]).current_dir(&config.source);
+    let mut cargo = Command::new(&config.cargo);
+    cargo.arg("--version");
+    serde_json::json!({
+        "source_revision": said(git),
+        "cargo_version": said(cargo),
+        "build_args": config.build,
+        "suite_args": config.suite,
+        "rounds": config.rounds,
+    })
+}
+
 /// Entry of `plangraph build-cache-experiment`: print the samples and the verdicts as JSON.
 pub fn cli(args: &[String]) -> i32 {
     if args == ["--help"] || args == ["-h"] {
@@ -378,6 +461,7 @@ pub fn cli(args: &[String]) -> i32 {
         let samples = run(&config).map_err(|error| error.to_string())?;
         let verdicts = recommend(&samples, &baseline, config.rounds);
         serde_json::to_string_pretty(&serde_json::json!({
+            "inputs": inputs(&config),
             "baseline": baseline,
             "threshold_percent": THRESHOLD_PERCENT,
             "samples": samples,
