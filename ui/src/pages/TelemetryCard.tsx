@@ -131,7 +131,7 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
             {chart.id === "disk" && <ul className="mt-1 divide-y">
               {tracks.map((track) => <li key={track.id} className="py-1">
                 <span className="block font-medium">{[track.computer, track.label].filter(Boolean).join(" · ")}</span>
-                Free {driveAmount(track.freeGb, formats.storageNumber)} · Keep free {driveAmount(track.limitGb, formats.storageNumber, "not set")}
+                {track.insideLinux && "Inside Linux · "}Free {driveAmount(track.freeGb, formats.storageNumber)} · Keep free {driveAmount(track.limitGb, formats.storageNumber, "not set")}
               </li>)}
             </ul>}
           </div>

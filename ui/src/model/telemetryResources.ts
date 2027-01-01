@@ -25,7 +25,8 @@ export function diskDetails(agents: AgentsFile | undefined, history: History | u
     ? published : undefined
   const sameRelease = !drive || !history?.generated || !agents?.generatedAt || history.generated === agents.generatedAt
   const matching = sameRelease ? named : undefined
-  return { name: matching?.name, capacity: matching?.totalGb || undefined, freeGb: matching && driveFree(matching), limitGb: matching?.limitGb }
+  return { name: matching?.name, capacity: matching?.totalGb || undefined, freeGb: matching?.freeGb, limitGb: matching?.limitGb,
+    insideLinux: !!(matching?.backingDrive || matching?.backingUnknown) }
 }
 
 /** Free space the filesystem and its Windows backing can both accommodate. */
@@ -33,24 +34,46 @@ export function driveFree(disk: Disk) {
   return disk.backingDrive || disk.backingUnknown ? disk.usableFreeGb : disk.freeGb
 }
 
+/** Express the profile reserve on the usable-free scale while preserving headroom above it. */
+export function driveReserve(disk: Disk) {
+  const { backingDrive, freeGb, limitGb, usableFreeGb } = disk
+  if (!backingDrive || limitGb === null || freeGb === null || usableFreeGb === null || usableFreeGb >= freeGb) return limitGb
+  const reserve = usableFreeGb - (freeGb - limitGb)
+  // A decimal reading at the zero boundary can leave a floating-point remainder.
+  return reserve > Number.EPSILON * freeGb ? reserve : 0
+}
+
 /** Lay out used space from the left, available space from the right and the reserve boundary. */
 export function driveLayout(disk: Disk) {
-  const { usedGb, freeGb, totalGb, limitGb } = disk
+  const { usedGb, freeGb, totalGb } = disk
   if (usedGb === null || freeGb === null || totalGb === null || totalGb <= 0) return null
   const percentage = (amount: number) => Math.min(100, Math.max(0, amount / totalGb * 100))
   const used = percentage(usedGb)
-  return { used, free: Math.min(100 - used, percentage(driveFree(disk) ?? 0)), mark: limitGb === null ? null : percentage(totalGb - limitGb) }
+  const reserve = driveReserve(disk)
+  return { used, free: Math.min(100 - used, percentage(driveFree(disk) ?? 0)), mark: reserve ? percentage(totalGb - reserve) : null }
+}
+
+/** Name a reached reserve on its own scale or the separately forecast backing drive. */
+export function driveReached(disk: Disk, forecast?: DriveForecast) {
+  const free = driveFree(disk) ?? disk.freeGb
+  const reserve = driveReserve(disk)
+  if (free === null) return null
+  if (free <= (reserve ?? 0)) return reserve ? "Keep-free mark reached" : "Full"
+  if (forecast?.status !== "reached") return null
+  if (forecast.full) return "Full"
+  return disk.backingDrive ? `Keep-free mark reached on Windows drive ${disk.backingDrive}` : "Keep-free mark reached"
 }
 
 /** Give each absent estimate its own explanation when the drive has a reading. */
 export function driveForecastText(disk: Disk, forecast?: DriveForecast) {
   if (disk.freeGb === null) return null
+  const reached = driveReached(disk, forecast)
+  if (reached) return reached
   switch (forecast?.status) {
     case "date":
       if (forecast.at !== null) return forecast.full
         ? `Full on about ${utcDay(forecast.at)}` : `Reaches it on about ${utcDay(forecast.at)}`
       break
-    case "reached": return forecast.full ? "Full" : "Keep-free mark reached"
     case "short_history": return "Less than three days of history"
     case "not_filling": return "Not filling"
     case "beyond_year": return forecast.full ? "Full in more than a year" : "Estimated limit is more than 365 days away"

@@ -3,9 +3,9 @@ import type { AgentsFile, Disk } from "@/data/agents"
 import { DAY, type DriveForecast, type readTelemetry } from "@/data/telemetry"
 import { useFormats } from "@/lib/locale"
 import { reasonWords } from "@/model/now"
-import { driveAmount, driveForecastText, driveFree, driveLayout, unknownBacking } from "@/model/telemetryResources"
+import { driveAmount, driveForecastText, driveFree, driveLayout, driveReached, driveReserve, unknownBacking } from "@/model/telemetryResources"
 
-const columns = "min-[1150px]:grid-cols-[minmax(0,1fr)_minmax(12rem,1.25fr)_6rem_11rem_repeat(2,6rem)_minmax(0,1.4fr)]"
+const columns = "min-[1150px]:grid-cols-[minmax(0,1fr)_minmax(16rem,1.25fr)_6rem_11rem_repeat(2,6rem)_minmax(0,1.4fr)]"
 const labels = ["Used", "Free", "Size", "Keep free"] as const
 
 /** Show the reserve and the prediction alongside labeled drive readings. */
@@ -13,12 +13,12 @@ function DriveRow({ disk, forecast, now }: { disk: Disk; forecast?: DriveForecas
   const { storageNumber } = useFormats()
   const bar = driveLayout(disk)
   const estimate = driveForecastText(disk, forecast)
-  const reached = forecast?.status === "reached"
+  const reached = driveReached(disk, forecast)
   const at = forecast?.at
   const soon = at != null && at >= now && at <= now + 30 * DAY
   const backing = reached ? unknownBacking(disk) : null
   const reason = disk.reason && reasonWords(disk.reason)
-  const amounts = [disk.usedGb, driveFree(disk), disk.totalGb, disk.limitGb]
+  const amounts = [disk.usedGb, driveFree(disk), disk.totalGb, driveReserve(disk)]
   const free = disk.backingUnknown && disk.freeGb !== null
     ? <small className="block text-[11px] leading-3 text-muted-foreground">
       <span>{driveAmount(disk.freeGb, storageNumber)}</span> free inside Linux, Windows drive not known
@@ -46,7 +46,10 @@ function DriveRow({ disk, forecast, now }: { disk: Disk; forecast?: DriveForecas
       min-[1150px]:[grid-area:1/3/3/7] min-[1150px]:grid-cols-subgrid">
       {labels.map((label, index) => <div key={label}>
         <dt className="text-muted-foreground min-[1150px]:sr-only">{label}</dt>
-        <dd>{label === "Free" ? free : driveAmount(amounts[index], storageNumber, label === "Keep free" ? "not set" : undefined)}</dd>
+        <dd>{label === "Free" ? free : driveAmount(amounts[index], storageNumber, label === "Keep free" ? "not set" : undefined)}
+          {label === "Keep free" && disk.limitGb !== null && (disk.backingUnknown || (disk.backingDrive && disk.usableFreeGb === null)) &&
+            <> <small className="text-[11px] text-muted-foreground">inside Linux</small></>}
+        </dd>
       </div>)}
     </dl>
     <p className={`col-start-2 row-start-1 self-start text-right wrap-anywhere min-[1150px]:[grid-area:1/7/3/8]
@@ -56,6 +59,7 @@ function DriveRow({ disk, forecast, now }: { disk: Disk; forecast?: DriveForecas
     </p>
     {disk.backingDrive && disk.freeGb !== null && <p className="col-span-2 row-start-4 text-[11px] text-muted-foreground wrap-anywhere min-[1150px]:[grid-area:2/2/3/3]">
       {driveAmount(disk.freeGb, storageNumber)} free inside Linux
+      {disk.limitGb !== null && `, keeps ${driveAmount(disk.limitGb, storageNumber)} there`}
     </p>}
   </li>
 }

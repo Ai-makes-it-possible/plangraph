@@ -34,7 +34,7 @@ test("Drives keeps all computers and reports Windows caps and missing values in 
     await expect(drives.getByText("Keep-free mark reached", { exact: true })).toBeVisible()
     await expect(drives.getByText("12 GiB", { exact: true })).toBeVisible()
     await expect(drives.getByText("on Windows drive E:", { exact: true })).toBeVisible()
-    await expect(drives.getByText("50 GiB free inside Linux", { exact: true })).toBeVisible()
+    await expect(drives.getByText("50 GiB free inside Linux, keeps 5 GiB there", { exact: true })).toBeVisible()
     await expect(drives.getByText("Reaches it on about 2026-12-27", { exact: true })).toBeVisible()
     await expect(drives.getByRole("heading", { name: "coding-vm" }).locator("..")).toContainText(/No result came in time/i)
     expect(await drives.evaluate((a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), await chart.elementHandle())).toBe(true)
@@ -106,7 +106,7 @@ test("drive rows align on wide screens and fit four labeled readings on phones",
     expect(used!.y).toBeGreaterThan(bar!.y)
     expect([free!.y, size!.y, limit!.y]).toEqual([used!.y, used!.y, used!.y])
     expect([used!.x, free!.x, size!.x, limit!.x]).toEqual([used!.x, free!.x, size!.x, limit!.x].sort((a, b) => a - b))
-    const cap = row("soon").getByText("57.6 GiB free inside Linux", { exact: true })
+    const cap = row("soon").getByText("57.6 GiB free inside Linux, keeps 4 GiB there", { exact: true })
     expect((await cap.boundingBox())!.y).toBeGreaterThan(used!.y)
     for (const cell of await row("soon").locator("h4, dd, p").all()) {
       expect(await cell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -131,7 +131,7 @@ test("root shows Windows headroom and labels unverified Linux free space", async
   await expect(free).toContainText("56 GiB")
   await expect(free).toContainText("on Windows drive D:")
   await expect(free).not.toContainText("750.9")
-  await expect(root.getByText("750.9 GiB free inside Linux", { exact: true })).toBeVisible()
+  await expect(root.getByText("750.9 GiB free inside Linux, keeps 70 GiB there", { exact: true })).toBeVisible()
   const unknown = row("/mnt/image")
   const unknownFree = unknown.locator("dd").nth(1)
   await expect(unknownFree).toContainText("free inside Linux, Windows drive not known")
@@ -139,5 +139,52 @@ test("root shows Windows headroom and labels unverified Linux free space", async
   expect(await guest.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(
     await free.getByText("56 GiB", { exact: true }).evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
   )
+  await noSidewaysOverflow(page)
+})
+
+test("WSL reserves share the Free basis in Drives and the guest basis in Disk used", async ({ app, page }) => {
+  const stamp = "2026-12-25T00:00:00Z"
+  const today = 1798156800
+  app.files["agents.json"] = { generated_at: stamp, hosts: [
+    { host: "tower-1", readable: true, disks: [
+      { name: "/", used_gb: 267.5, free_gb: 732.5, total_gb: 1000, limit_gb: 708, backing_drive: "D:", usable_free_gb: 42 },
+      { name: "/mnt/image", used_gb: 107.4, free_gb: 292.6, total_gb: 400, limit_gb: 276, backing_drive: "G:", usable_free_gb: 57.6 },
+      { name: "/mnt/equal", used_gb: 84, free_gb: 16, total_gb: 100, limit_gb: 8, backing_drive: "D:", usable_free_gb: 16 },
+      { name: "/mnt/unknown", used_gb: 20, free_gb: 80, total_gb: 100, limit_gb: 60, backing_unknown: true },
+      { name: "/mnt/clamped", used_gb: 50, free_gb: 50, total_gb: 100, limit_gb: 5, backing_drive: "D:", usable_free_gb: 12 },
+      { name: "/mnt/reached", used_gb: 50, free_gb: 50, total_gb: 100, limit_gb: 50, backing_drive: "D:", usable_free_gb: 12 },
+    ] },
+  ] }
+  app.files["telemetry.json"] = { today, generated_at: today, charts: [
+    { id: "disk", title: "Disk used", unit: "GiB", source: "Fixture", through: today,
+      series: [{ computer: "tower-1", label: "Disk 1", values: [
+        { at: today - 86400, value: 260, samples: 1 }, { at: today, value: 267.5, samples: 1 },
+      ] }] },
+  ], drive_forecasts: { inventory_at: stamp, hosts: [
+    { host: "tower-1", disks: [{ index: 0, status: "date", at: today + 5 * 86400 }] },
+  ] } }
+  await page.clock.setFixedTime(new Date(stamp))
+  await app.open("#/telemetry")
+  const drives = page.getByRole("region", { name: "Drives", exact: true })
+  const row = (name: string) => drives.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) })
+  const keep = (name: string) => row(name).locator("dl > div").filter({ has: page.getByRole("term").filter({ hasText: "Keep free" }) }).locator("dd")
+  const mark = (name: string) => row(name).locator(".border-dashed")
+  await expect(keep("/")).toHaveText("17.5 GiB")
+  await expect(keep("/mnt/image")).toHaveText("41 GiB")
+  await expect(keep("/mnt/equal")).toHaveText("8 GiB")
+  await expect(keep("/mnt/unknown")).toHaveText("60 GiB inside Linux")
+  await expect(keep("/mnt/clamped")).toHaveText("0 GiB")
+  await expect(mark("/mnt/clamped")).toHaveCount(0)
+  await expect(mark("/")).toHaveAttribute("style", /98\.25%/)
+  await expect(row("/").getByText("732.5 GiB free inside Linux, keeps 708 GiB there", { exact: true })).toBeVisible()
+  await expect(row("/mnt/image").getByText("292.6 GiB free inside Linux, keeps 276 GiB there", { exact: true })).toBeVisible()
+  await expect(row("/mnt/reached").getByText("Keep-free mark reached", { exact: true })).toBeVisible()
+  await expect(row("/").getByText("Reaches it on about 2026-12-30", { exact: true })).toBeVisible()
+  const chart = page.getByRole("region", { name: "Disk used", exact: true })
+  const plot = chart.getByRole("img", { name: /^Disk used/ })
+  await plot.press("End")
+  await expect(chart.getByText(/\/ 27 %/)).toBeVisible()
+  await chart.getByLabel("About Disk used").press("Enter")
+  await expect(chart.getByText("Inside Linux · Free 732.5 GiB · Keep free 708 GiB")).toBeVisible()
   await noSidewaysOverflow(page)
 })

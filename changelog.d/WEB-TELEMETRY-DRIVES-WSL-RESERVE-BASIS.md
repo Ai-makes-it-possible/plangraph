@@ -1,0 +1,1 @@
+- Show the WSL drive reserve and its bar mark on the same basis as usable free space. Keep the original Linux readings in the disk chart details.
