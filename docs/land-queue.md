@@ -140,7 +140,7 @@ All files are in `~/.local/state/plangraph/land-queue/`.
 ## When a source cannot be read
 
 The tick then queues nothing and judges nothing. `last.json` names the source: `pull-requests`,
-`merge-queue`, `required-checks`, `keeper-items`, `run-records`, `main-state`, `main-not-fetched`,
+`merge-queue`, `required-checks`, `keeper-items`, `run-records`, `batch-votes`, `main-state`, `main-not-fetched`,
 `queued-json`, `order-file`, `gate-paths`, `writer-families`, `token` or `enqueue`. `merge-runs`
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
 `landing.queue` raises one alarm while the last tick names one or `last.json` is older than

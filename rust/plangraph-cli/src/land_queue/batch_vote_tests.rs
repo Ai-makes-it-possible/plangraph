@@ -1,5 +1,7 @@
 //! The batch vote counts only when the review it names, read back from its folder, agrees.
 use super::batch_votes::{read_roots, Index};
+use super::collect::veto;
+use super::judge::{Facts, Work};
 use pg_worker_core::review_split::digest;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -147,18 +149,38 @@ fn an_unreadable_root_is_an_error_and_not_a_missing_vote() {
     assert!(read_roots(vec![(missing, true)]).is_err());
 }
 
-#[test]
-fn a_high_in_a_mirrored_review_vetoes_the_head() {
+fn mirrored_high(head: &str) -> Index {
     let mirror = tempfile::tempdir().unwrap();
     let run = mirror.path().join("run-00000000000000000000000000000003");
     fs::create_dir_all(&run).unwrap();
-    let record = json!({
-        "run_id":"run-00000000000000000000000000000003","role":"review","status":"completed",
-        "head_sha":HEAD,"served_family":"claude","served_model":"claude-sonnet",
-        "result":"HIGH a.rs:1 breaks it\nTEST-GAMING: no\nVERDICT: REQUEST_CHANGES"
-    });
+    let record = super::tests::fixture::seat(
+        head,
+        "claude",
+        "HIGH a.rs:1 breaks it\nTEST-GAMING: no\nVERDICT: REQUEST_CHANGES",
+    );
     fs::write(run.join("record.json"), record.to_string()).unwrap();
-    let index: Index = read_roots(vec![(mirror.path().to_owned(), true)]).unwrap();
-    // The record shape of a real seat is richer; a record that is no seat vetoes nothing.
-    assert!(!index.vetoed("0000000000000000000000000000000000000000"));
+    read_roots(vec![(mirror.path().to_owned(), true)]).unwrap()
+}
+
+#[test]
+fn a_high_in_a_mirrored_review_vetoes_the_head() {
+    let index = mirrored_high(HEAD);
+    assert!(index.vetoed(HEAD));
+    assert!(!index.vetoed(BASE));
+}
+
+#[test]
+fn a_mirrored_high_on_a_part_of_a_join_vetoes_the_join() {
+    let index = mirrored_high(HEAD);
+    let mut facts = Facts {
+        parts: vec![Work::default(), Work::default()],
+        ..Facts::default()
+    };
+    facts.parts[0].votes.counting = true;
+    facts.parts[1].votes.counting = true;
+    assert!(veto(&index, BASE, &[BASE, HEAD], &mut facts));
+    assert!(facts.high());
+    assert!(!facts.parts[1].votes.counting);
+    assert!(facts.parts[0].votes.counting);
+    assert!(!veto(&index, BASE, &[BASE, BASE], &mut Facts::default()));
 }
