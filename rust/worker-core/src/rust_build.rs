@@ -189,6 +189,13 @@ impl RustBuild {
                 let mut lines = self.env_lines(Some(&primary));
                 lines.push(format!("CARGO_TARGET_DIR={value}"));
                 lines.push(format!("CARGO_BUILD_BUILD_DIR={value}"));
+                // The cap of the host reaches every check of the clone.
+                if let Some(cap) = effective
+                    .get("PLANGRAPH_CARGO_TARGET_CAP_GB")
+                    .filter(|cap| cap.chars().all(|c| c.is_ascii_digit()))
+                {
+                    lines.push(format!("PLANGRAPH_CARGO_TARGET_CAP_GB={cap}"));
+                }
                 return Ok(lines);
             }
         }
