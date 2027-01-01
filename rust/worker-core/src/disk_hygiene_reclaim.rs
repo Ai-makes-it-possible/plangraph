@@ -130,7 +130,7 @@ pub fn reclaim_in_order(
             );
         }
         if !maintenance {
-            oldest_first(&mut rows);
+            oldest_first(&mut rows, budget);
         }
         if maintenance {
             // Keep the device-pressure order and the ordinary pool order. Only the legacy

@@ -39,8 +39,7 @@ pub(super) fn protected_rows(
     let now = budget.clock;
     let ranking_end = budget.start + budget.rank_for;
     let mut usable = true;
-    let mut seen = BTreeSet::new();
-    candidates.retain(|item| seen.insert(item.path.clone()));
+    unique(&mut candidates);
     scan.order(
         &mut candidates,
         initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()),
@@ -145,21 +144,39 @@ pub(in crate::disk_hygiene::plan) fn keep(
     }
 }
 
+/// Keep the first candidate of each path.
+pub(super) fn unique(candidates: &mut Vec<Candidate>) {
+    let mut seen = BTreeSet::new();
+    candidates.retain(|item| seen.insert(item.path.clone()));
+}
+
+/// The newest file date in the output under `path`: a folder's own date moves only when its
+/// direct children do.
+pub(super) fn newest_change(path: &Path, _budget: &Budget<'_>) -> Option<std::time::SystemTime> {
+    crate::disk_hygiene::scan_until(path, &mut |_| true)
+        .ok()
+        .map(|(_, newest)| newest)
+}
+
 /// Put the clone targets that are due for removal in the order of their age, oldest first,
 /// keeping every other row where it is.
-pub(super) fn oldest_first(rows: &mut Vec<(Candidate, Ranked)>) {
+pub(super) fn oldest_first(rows: &mut Vec<(Candidate, Ranked)>, budget: &Budget<'_>) {
     let slots: Vec<usize> = (0..rows.len())
         .filter(|&n| rows[n].0.idle_clone_target() && rows[n].1.reason.is_none())
         .collect();
     if slots.len() < 2 {
         return;
     }
-    // The newest file in the output: a folder's own date moves only when its direct children do.
-    let changed = |n: usize| {
-        crate::disk_hygiene::scan_until(&rows[n].0.path, &mut |_| true).map(|(_, newest)| newest)
-    };
+    // A folder whose newest file is not found within the budget goes last.
+    let keys: std::collections::BTreeMap<usize, (bool, Option<std::time::SystemTime>)> = slots
+        .iter()
+        .map(|&n| {
+            let newest = newest_change(&rows[n].0.path, budget);
+            (n, (newest.is_none(), newest))
+        })
+        .collect();
     let mut by_age = slots.clone();
-    by_age.sort_by_key(|&n| (changed(n).ok(), n));
+    by_age.sort_by_key(|&n| (keys[&n], n));
     let mut place: Vec<usize> = (0..rows.len()).collect();
     for (&slot, &n) in slots.iter().zip(&by_age) {
         place[n] = slot;
@@ -168,3 +185,7 @@ pub(super) fn oldest_first(rows: &mut Vec<(Candidate, Ranked)>) {
     tagged.sort_by_key(|(_, place)| *place);
     rows.extend(tagged.into_iter().map(|(row, _)| row));
 }
+
+#[cfg(test)]
+#[path = "disk_hygiene_rows_tests.rs"]
+mod tests;

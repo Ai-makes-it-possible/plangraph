@@ -218,3 +218,7 @@ fn read(file: &Path) -> io::Result<Saved> {
 fn now() -> u64 {
     UNIX_EPOCH.elapsed().unwrap_or_default().as_secs()
 }
+
+#[cfg(test)]
+#[path = "disk_hygiene_scan_state_tests.rs"]
+mod tests;
