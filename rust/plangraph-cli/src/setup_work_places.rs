@@ -1,6 +1,17 @@
 //! Project site-approved work directories into the environment shared by writers and cleanup.
-use super::{apply, Entry, Mode};
-use crate::site::config::{expand, SiteConfig, WorkPlaces};
+use super::{apply_checked, check_target, Entry, Mode};
+use crate::site::config::{expand, WorkPlaces};
+#[path = "setup_work_places_consumers.rs"]
+mod consumers;
+#[path = "setup_work_places_paths.rs"]
+mod paths;
+use consumers::{consumer_settings, host_places, site_places};
+use paths::{
+    check_boundary, check_consumer, check_output, check_write_target, cleaner_directory,
+    cleaner_roots, legacy_target,
+};
+use pg_worker_core::work_disks::{self, WORKTREE_MOUNTS};
+use pg_worker_core::writer_start;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -15,9 +26,41 @@ const CLONES: &str = "PLANGRAPH_HAND_WRITER_ROOT";
 const BUILD: &str = "PLANGRAPH_CARGO_TARGET_DIR";
 const CLEANER: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
 const KEYS: [&str; 3] = [CLONES, BUILD, CLEANER];
+const SWEEP_ROOTS: [&str; 4] = [
+    "PG_WORKTREES",
+    "PG_CLAUDE_WORKTREES",
+    "PG_RUNS",
+    "PG_RUN_WORKTREES",
+];
 
-/// Apply configured site roots, or report each unset or unusable setting on this computer.
-pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>) {
+type Report = (i32, Vec<String>);
+
+pub(super) struct Pending {
+    host: String,
+    report: Report,
+    settings: BTreeMap<String, String>,
+    defaults: BTreeMap<&'static str, String>,
+    selected: bool,
+}
+
+/// Apply, preview or inspect the explicitly selected component.
+pub(super) fn run(home: &Path, mode: Mode) -> Report {
+    run_for_scope(home, mode, true)
+}
+
+/// Re-read applicable work places after general setup finishes its other repairs.
+pub(super) fn run_general(home: &Path, mode: Mode) -> Report {
+    run_for_scope(home, mode, false)
+}
+
+/// Validate against the current inputs before dispatching the settings writer.
+fn run_for_scope(home: &Path, mode: Mode, selected: bool) -> Report {
+    prepare(home, mode, selected)
+        .map_or_else(|report| report, |pending| finish(home, mode, pending))
+}
+
+/// Validate work places before the general setup dispatch can perform repairs.
+pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<Pending>, Report> {
     let host = env::var("PLANGRAPH_HOST_NAME")
         .ok()
         .filter(|name| !name.is_empty())
@@ -26,41 +69,82 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
     let report = |rows: &mut Vec<String>, key: &str, status: &str| {
         rows.push(format!("{COMPONENT} host={host} {key} {status}"));
     };
-    let site = match SiteConfig::load(home) {
-        Ok(site) => site,
-        Err(_) => {
+    let places = match site_places(home, selected) {
+        Ok(Some(places)) => places,
+        Ok(None) => return Ok(None),
+        Err(()) => {
             report(&mut rows, "site", "invalid-site-config");
-            return (1, rows);
+            return Err((1, rows));
         }
     };
-    let places = match site.work_places {
-        Some(places) => places,
-        None if selected => WorkPlaces::default(),
-        None => return (0, rows),
-    };
+    if check_target(home, &home.join(SETTINGS)).is_err() {
+        report(&mut rows, SETTINGS, "invalid-settings-target");
+        return Err((2, rows));
+    }
+    report(&mut rows, CLONES, "no-placement-reader");
     let blocked = match forbidden_mounts(home, &places) {
         Ok(blocked) => blocked,
         Err(status) => {
             report(&mut rows, "must_not_grow", status);
-            return (1, rows);
+            return Err((1, rows));
         }
     };
     let settings = match read_settings(&home.join(SETTINGS)) {
         Ok(settings) => settings,
         Err(()) => {
             report(&mut rows, SETTINGS, "unreadable-settings");
-            return (2, rows);
+            return Err((2, rows));
         }
     };
     let consumers = match consumer_settings(home, &settings) {
         Ok(settings) => settings,
-        Err(file) => {
-            report(&mut rows, &file, "unreadable-settings");
-            return (2, rows);
+        Err((key, status)) => {
+            report(&mut rows, &key, status);
+            return Err((2, rows));
         }
     };
-    let mut defaults = String::new();
-    let mut additions = Vec::new();
+    let hosts = match consumers
+        .iter()
+        .filter(|consumer| consumer.builds)
+        .map(|consumer| host_places(home, consumer).map(|host| (consumer, host)))
+        .collect::<io::Result<Vec<_>>>()
+    {
+        Ok(hosts) => hosts,
+        Err(_) => {
+            report(&mut rows, "hosts", "build-placement-unavailable");
+            return Err((1, rows));
+        }
+    };
+    let mut defaults = BTreeMap::new();
+    let managed = work_disks::configured_roots()
+        .chain(
+            consumers
+                .iter()
+                .filter_map(|consumer| consumer.values.get(WORKTREE_MOUNTS))
+                .filter(|value| !value.is_empty())
+                .flat_map(|value| {
+                    env::split_paths(value).map(|mount| work_disks::worktree_root(&mount))
+                }),
+        )
+        .chain(
+            SWEEP_ROOTS
+                .into_iter()
+                .flat_map(|key| {
+                    env::var_os(key).map(PathBuf::from).into_iter().chain(
+                        consumers.iter().filter_map(move |consumer| {
+                            consumer.values.get(key).map(PathBuf::from)
+                        }),
+                    )
+                })
+                .filter(|path| path.is_absolute()),
+        )
+        .chain(
+            hosts
+                .iter()
+                .flat_map(|(_, host)| host.managed_roots.iter().cloned()),
+        )
+        .collect::<Vec<_>>();
+    let mut wanted = BTreeMap::new();
     let mut code = 0;
     let mut safe = true;
     for (key, configured) in [
@@ -76,7 +160,7 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
                 let path = expand(home, value);
                 let path = directory(&path, &blocked)?;
                 if key == CLEANER {
-                    cleaner_directory(&path)?;
+                    cleaner_directory(&path, &managed)?;
                 }
                 path.to_str()
                     .filter(|path| supported(path))
@@ -88,7 +172,7 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
         let mut kept = false;
         let configured_values: BTreeSet<_> = consumers
             .iter()
-            .filter_map(|settings| settings.get(key).map(OsStr::new))
+            .filter_map(|consumer| consumer.values.get(key).map(OsStr::new))
             .chain(saved)
             .chain(from_env.as_deref())
             .collect();
@@ -100,13 +184,13 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
                 continue;
             }
             kept = true;
-            let status = if key == CLEANER {
-                env::split_paths(value).try_for_each(|path| {
-                    directory(&path, &blocked)?;
-                    cleaner_directory(&path)
-                })
-            } else {
-                directory(Path::new(value), &blocked).map(drop)
+            let status = match key {
+                CLEANER => cleaner_roots(Some(value)).try_for_each(|path| {
+                    cleaner_directory(&path, &managed)?;
+                    check_boundary(&path, &blocked, false)
+                }),
+                BUILD => legacy_target(home, Some(value), &blocked).map(drop),
+                _ => directory(Path::new(value), &blocked).map(drop),
             };
             report(&mut rows, key, status.err().unwrap_or("operator-value"));
             code = 1;
@@ -121,45 +205,137 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
                 code = 1;
                 safe = false;
             }
-            Ok(_) if kept => {}
-            Ok(_) if saved.is_some() => report(&mut rows, key, "ok"),
-            Ok(expected) => match mode {
-                Mode::Check => {
-                    report(&mut rows, key, "missing-setting");
-                    code = 1;
+            Ok(expected) => {
+                wanted.insert(key, expected.clone());
+                if !kept {
+                    if saved.is_some() {
+                        report(&mut rows, key, "ok");
+                    } else {
+                        if mode == Mode::Check {
+                            report(&mut rows, key, "missing-setting");
+                            code = 1;
+                        }
+                        defaults.insert(key, expected);
+                    }
                 }
-                _ => {
-                    additions.push(key);
-                    defaults.push_str(&format!("{key}={expected}\n"));
-                }
-            },
-        }
-    }
-    if safe && mode == Mode::DryRun {
-        for key in additions {
-            report(&mut rows, key, "would-add");
-        }
-    }
-    if safe && mode == Mode::Apply && !defaults.is_empty() {
-        let entry = Entry {
-            platforms: Vec::new(),
-            architectures: Vec::new(),
-            explicit: false,
-            component: COMPONENT.into(),
-            target: SETTINGS.into(),
-            format: "env".into(),
-            content: defaults,
-            artifact: None,
-        };
-        match apply(home, &home.join(SETTINGS), &entry, mode) {
-            Ok(status) => report(&mut rows, SETTINGS, status),
-            Err(_) => {
-                report(&mut rows, SETTINGS, "write-failed");
-                code = 2;
             }
         }
     }
-    (code, rows)
+    if !safe {
+        return Err((code, rows));
+    }
+    let site = Path::new(&wanted[BUILD]);
+    let mut active_cleaners = BTreeSet::new();
+    for consumer in &consumers {
+        active_cleaners.extend(cleaner_roots(consumer.value(CLEANER).as_deref()));
+    }
+    active_cleaners.extend(defaults.get(CLEANER).map(PathBuf::from));
+    let cleaners: Vec<_> = active_cleaners.iter().map(PathBuf::as_path).collect();
+    let probe = writer_start::system_probe();
+    if let Err(status) = check_output(site, &blocked, &cleaners, &probe) {
+        report(&mut rows, BUILD, status);
+        return Err((1, rows));
+    }
+    let layout = paths::BuildLayout {
+        site,
+        default: defaults.get(BUILD).map(String::as_str),
+        blocked: &blocked,
+        cleaners: &cleaners,
+    };
+    for (consumer, host) in hosts {
+        if let Err(status) = check_consumer(home, consumer, &host, &layout, &probe) {
+            report(&mut rows, consumer.name, status);
+            code = 1;
+            safe = false;
+        }
+    }
+    if !safe {
+        return Err((code, rows));
+    }
+    if mode != Mode::Check && !defaults.is_empty() {
+        if let Err(status) = check_write_target(&home.join(SETTINGS), &probe) {
+            report(&mut rows, SETTINGS, status);
+            return Err((2, rows));
+        }
+    }
+    Ok(Some(Pending {
+        host,
+        report: (code, rows),
+        settings,
+        defaults,
+        selected,
+    }))
+}
+
+/// Publish validated additions and reject concurrent changes to the work-place assignments.
+pub(super) fn finish(home: &Path, mode: Mode, pending: Option<Pending>) -> Report {
+    let Some(Pending {
+        host,
+        mut report,
+        settings,
+        defaults,
+        selected,
+    }) = pending
+    else {
+        return (0, Vec::new());
+    };
+    let row = |key: &str, status: &str| format!("{COMPONENT} host={host} {key} {status}");
+    if mode != Mode::Apply || defaults.is_empty() {
+        if mode == Mode::DryRun {
+            report
+                .1
+                .extend(defaults.keys().map(|key| row(key, "would-add")));
+        } else if mode == Mode::Apply && report.0 == 0 {
+            report.1.push(row(SETTINGS, "skipped"));
+        }
+        return report;
+    }
+    let entry = Entry {
+        platforms: Vec::new(),
+        architectures: Vec::new(),
+        explicit: false,
+        component: COMPONENT.into(),
+        target: SETTINGS.into(),
+        format: "env".into(),
+        content: defaults
+            .iter()
+            .map(|(key, value)| format!("{key}={value}\n"))
+            .collect(),
+        artifact: None,
+    };
+    let compare = |current: &BTreeMap<String, String>| {
+        let mut expected = settings;
+        let mut missing = BTreeMap::new();
+        for (key, value) in defaults {
+            if current.get(key) == Some(&value) {
+                expected.insert(key.into(), value);
+            } else {
+                missing.insert(key, value);
+            }
+        }
+        if &expected != current {
+            return Err("settings-changed".into());
+        }
+        // Refresh the diagnostics as well as the assignments while holding the shared lock.
+        let checked = prepare(home, Mode::Apply, selected)
+            .map_err(|diagnostics| {
+                report = diagnostics;
+                "settings-changed"
+            })?
+            .ok_or("settings-changed")?;
+        report = checked.report;
+        (checked.defaults == missing)
+            .then_some(())
+            .ok_or_else(|| "settings-changed".into())
+    };
+    let (code, status) = match apply_checked(home, &home.join(SETTINGS), &entry, mode, compare) {
+        Ok(status) => (0, status),
+        Err(status) if status == "settings-changed" => (1, "settings-changed"),
+        Err(_) => (2, "write-failed"),
+    };
+    report.0 = report.0.max(code);
+    report.1.push(row(SETTINGS, status));
+    report
 }
 
 /// Check both the named mount boundary and its resolved path so symlinks cannot bypass it.
@@ -200,12 +376,6 @@ fn directory(path: &Path, blocked: &[PathBuf]) -> Result<PathBuf, &'static str> 
     Ok(real)
 }
 
-/// Check the same root contract as the reader that will use this setting.
-fn cleaner_directory(path: &Path) -> Result<(), &'static str> {
-    pg_worker_core::automatic_reap::validate_hand_writer_root(path)
-        .map_err(|_| "invalid-cleaner-root")
-}
-
 /// The shared settings file uses literal paths and a colon-separated cleaner list.
 fn supported(path: &str) -> bool {
     !path.contains([':', '\n', '\r', '\\', '\'', '"']) && path.trim_end() == path
@@ -216,6 +386,7 @@ fn read_settings(path: &Path) -> Result<BTreeMap<String, String>, ()> {
     crate::env::parse(&read_optional(path)?).map_err(|_| ())
 }
 
+/// Read optional consumer settings from regular files only.
 fn read_optional(path: &Path) -> Result<String, ()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
@@ -223,49 +394,4 @@ fn read_optional(path: &Path) -> Result<String, ()> {
         _ => return Err(()),
     }
     fs::read_to_string(path).map_err(|_| ())
-}
-
-/// Follow the shipped unit file order and the interactive build reader's fallback.
-fn consumer_settings(
-    home: &Path,
-    saved: &BTreeMap<String, String>,
-) -> Result<Vec<BTreeMap<String, String>>, String> {
-    use crate::deploy_manifest::scan::environment_files;
-
-    let relevant = |path: &Path| {
-        let text = read_optional(path)?;
-        text.lines()
-            .filter(|line| {
-                line.split_once('=')
-                    .is_some_and(|(key, _)| KEYS.contains(&key.trim()))
-            })
-            .try_fold(BTreeMap::new(), |mut settings, line| {
-                settings.extend(crate::env::parse(line).map_err(|_| ())?);
-                Ok::<_, ()>(settings)
-            })
-    };
-    let config = home.join(".config/plangraph");
-    let cli_path = env::var_os("PLANGRAPH_ENV_FILE")
-        .map_or_else(|| config.join("plangraph.env"), PathBuf::from);
-    let mut cli = relevant(&cli_path).map_err(|_| "plangraph.env".to_owned())?;
-    cli.extend(saved.clone());
-    let mut consumers = vec![cli];
-    for unit in [
-        include_str!("../../../deploy/systemd/pg-spawnd-serve.service"),
-        include_str!("../../../deploy/systemd/plangraph-host-sync.service"),
-        include_str!("../../../deploy/systemd/pg-worktree-sweep.service"),
-        include_str!("../../../deploy/systemd/pg-disk-hygiene.service"),
-        include_str!("../../../deploy/systemd/pg-disk-pressure.service"),
-    ] {
-        let mut effective = BTreeMap::new();
-        for (file, _) in environment_files(unit) {
-            if file == "hand-writer-reaper.env" {
-                effective.extend(saved.clone());
-            } else {
-                effective.extend(relevant(&config.join(file)).map_err(|_| file.to_owned())?);
-            }
-        }
-        consumers.push(effective);
-    }
-    Ok(consumers)
 }

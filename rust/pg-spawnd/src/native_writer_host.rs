@@ -749,7 +749,7 @@ impl Driver for Host {
                 return run_review_stand_in(self, &argv, head);
             }
         }
-        self.review_run(head, previous)
+        self.review_run(head, previous, None)
     }
     fn small_check_fix(&self, accepted: &str, fixed: &str) -> bool {
         self.check_fix_within_review(accepted, fixed)

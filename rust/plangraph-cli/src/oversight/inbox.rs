@@ -2,6 +2,7 @@ use super::clock::timestamp;
 use super::config::valid_id;
 use super::finding::{Ack, Finding, Signal, State};
 use crate::atomic;
+use pg_worker_core::run::record::valid_item_key;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,9 +31,9 @@ pub(super) struct Changes {
 }
 
 impl Inbox {
-    /// Check whether this host owns the finding ID.
-    pub fn contains(&self, id: &str) -> bool {
-        self.findings.contains_key(id)
+    /// Look up the stored copy of a finding by ID.
+    pub fn finding(&self, id: &str) -> Option<&Finding> {
+        self.findings.get(id)
     }
 
     pub fn observe(&mut self, reading: &Reading<'_>, signals: Vec<Signal>) -> Changes {
@@ -169,13 +170,14 @@ impl Inbox {
     }
 
     pub fn list(&self, role: &str, now: i64) -> Vec<&Finding> {
+        self.role_rows(role, now, false)
+    }
+
+    pub(super) fn role_rows(&self, role: &str, now: i64, reconcile: bool) -> Vec<&Finding> {
         let mut findings: Vec<_> = self
             .findings
             .values()
-            .filter(|f| {
-                f.to.iter().any(|target| target == role)
-                    && (f.is_open() || f.ack.as_ref().is_none_or(|ack| ack.fix_commit.is_none()))
-            })
+            .filter(|f| f.to.iter().any(|target| target == role) && (reconcile || reportable(f)))
             .collect();
         findings.sort_by_key(|f| {
             let priority = match (f.cleared_at, f.ack.as_ref(), f.reopened) {
@@ -234,6 +236,157 @@ impl Inbox {
         finding.touch();
         Ok(())
     }
+}
+
+pub(super) fn visible(row: &Finding, open_only: bool, actionable: bool) -> bool {
+    (!open_only || row.is_open()) && (!actionable || row.ack.is_none())
+}
+
+/// Fixed, cleared rows still participate in reconciliation before display filtering.
+pub(super) fn reportable(row: &Finding) -> bool {
+    row.is_open() || row.ack.as_ref().is_none_or(|ack| ack.fix_commit.is_none())
+}
+
+fn opening(row: &Finding) -> (u64, i64) {
+    (
+        row.reopened,
+        if row.opened_at == 0 {
+            row.first_seen.timestamp()
+        } else {
+            row.opened_at
+        },
+    )
+}
+
+/// Compare openings first. Acknowledging an old opening can advance only its revision.
+pub(super) fn newer_copy(row: &Finding, prior: &Finding) -> bool {
+    (opening(row), row.revision, row.last_seen) > (opening(prior), prior.revision, prior.last_seen)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SourceAuthority {
+    Migrated,
+    CachedEmitter,
+    Current,
+}
+
+fn cause(row: &Finding) -> (&str, &str, &str) {
+    (&row.check, &row.host, &row.key)
+}
+
+/// A clear or acknowledgement must be current and supersede the alarm's opening.
+pub(super) fn reconcile_copies(
+    rows: Vec<&Finding>,
+    authority: impl Fn(&Finding) -> SourceAuthority,
+) -> Vec<&Finding> {
+    let mut alarms = BTreeMap::<_, (Option<&Finding>, Option<&Finding>)>::new();
+    for row in rows.iter().copied().filter(|row| row.is_open()) {
+        let (latest_open, latest_unacknowledged) =
+            alarms.entry((cause(row), row.id.as_str())).or_default();
+        if latest_open.is_none_or(|prior| newer_copy(row, prior)) {
+            *latest_open = Some(row);
+        }
+        if row.ack.is_none() && latest_unacknowledged.is_none_or(|prior| newer_copy(row, prior)) {
+            *latest_unacknowledged = Some(row);
+        }
+    }
+
+    let mut positions = BTreeMap::new();
+    let mut distinct: Vec<&Finding> = Vec::new();
+    for row in rows {
+        let key = (cause(row), row.id.as_str());
+        let source = authority(row);
+        if let Some(&(latest_open, latest_unacknowledged)) = alarms.get(&key) {
+            let suppressed = if !row.is_open() {
+                latest_open
+            } else if row.ack.is_some() {
+                latest_unacknowledged
+            } else {
+                None
+            };
+            if suppressed.is_some_and(|alarm| {
+                source != SourceAuthority::Current
+                    || (opening(row), row.revision) <= (opening(alarm), alarm.revision)
+            }) {
+                continue;
+            }
+        }
+        let index = *positions.entry(key).or_insert_with(|| {
+            distinct.push(row);
+            distinct.len() - 1
+        });
+        let prior = distinct[index];
+        let selected = authority(prior);
+        if (opening(row), source) > (opening(prior), selected)
+            || (opening(row) == opening(prior) && source == selected && newer_copy(row, prior))
+        {
+            distinct[index] = row;
+        }
+    }
+
+    distinct
+}
+
+pub(super) fn cause_groups(
+    rows: Vec<&Finding>,
+    open_only: bool,
+    authority: impl Fn(&Finding) -> SourceAuthority,
+) -> Vec<Vec<&Finding>> {
+    let mut positions = BTreeMap::new();
+    let mut groups: Vec<Vec<&Finding>> = Vec::new();
+    for row in reconcile_copies(rows, authority)
+        .into_iter()
+        .filter(|row| reportable(row) && visible(row, open_only, false))
+    {
+        if row.is_open() {
+            let index = *positions.entry(cause(row)).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[index].push(row);
+        } else {
+            groups.push(vec![row]);
+        }
+    }
+    groups
+}
+
+/// The detector's historical incident key, which remains useful after ownership ends.
+pub(super) fn incident_history<'a>(
+    check: &str,
+    evidence: &'a serde_json::Value,
+) -> Option<&'a str> {
+    if check != super::checks::always_failing::ID {
+        return None;
+    }
+    evidence["item"]
+        .as_str()
+        .filter(|item| valid_item_key(item))
+}
+
+pub(super) enum IncidentOwner<'a> {
+    Unassigned,
+    Unavailable,
+    Current(&'a str),
+}
+
+/// Interpret the current ownership proof for a constituent that carries incident evidence.
+pub(super) fn incident_owner<'a>(
+    check: &str,
+    evidence: &'a serde_json::Value,
+) -> Option<IncidentOwner<'a>> {
+    if check != super::checks::always_failing::ID {
+        return None;
+    }
+    evidence.get("item")?;
+    let Some(history) = incident_history(check, evidence) else {
+        return Some(IncidentOwner::Unassigned);
+    };
+    Some(match evidence.get("current_item") {
+        Some(serde_json::Value::Null) => IncidentOwner::Unassigned,
+        Some(item) if item.as_str() == Some(history) => IncidentOwner::Current(history),
+        _ => IncidentOwner::Unavailable,
+    })
 }
 
 pub(super) struct Store {
@@ -349,7 +502,7 @@ fn load_finding(path: &Path, inbox: &mut Inbox) -> Result<(), String> {
     if inbox
         .findings
         .get(&finding.id)
-        .is_none_or(|old| finding.revision > old.revision)
+        .is_none_or(|old| newer_copy(&finding, old))
     {
         inbox.findings.insert(finding.id.clone(), finding);
     }
