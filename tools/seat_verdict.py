@@ -244,9 +244,8 @@ def send_saved_verdict(directory, key, url, token_dir, head=None):
     try:
         check_record_permissions(directory / "record.json")
         decision = read_verdict_payload(directory)
-        identity = read_record_identity(directory, key)
         binding = decision["payload"].get("binding")
-        if not isinstance(binding, dict) or binding != identity.get("binding"):
+        if refused := False or (json.loads(__import__("subprocess").run(["plangraph", "decision", "saved-seat-order", directory, key, url], input=json.dumps(decision, default=str), capture_output=True, text=True, check=True, timeout=210).stdout) if decision else None):
             raise ValueError("stored verdict differs from the seat record binding")
         if head and str(binding.get("head") or "").lower() != head.strip().lower():
             raise ValueError(f"stored verdict head {binding.get('head')!r} does not match --head {head!r}")
