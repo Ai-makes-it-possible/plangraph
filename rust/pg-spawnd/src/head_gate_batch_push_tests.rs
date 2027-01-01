@@ -165,7 +165,27 @@ printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch
         actions.activate().unwrap();
         let written = actions.write(repo.to_str().unwrap(), "").unwrap();
         assert_progress(&run, "committed", &written.head);
-        written.head
+        if lose_claim == Some(ClaimLoss::LeaseBeforeDraft) {
+            // The draft step asks the proof gate before the claim check, so the head carries its file.
+            fs::create_dir_all(repo.join("done.d/demo")).unwrap();
+            fs::create_dir_all(repo.join("proof")).unwrap();
+            fs::write(
+                repo.join("proof/one.rs"),
+                "#[test]\nfn the_fixture_item_works() {}\n",
+            )
+            .unwrap();
+            fs::write(
+                repo.join("done.d/demo/ONE.toml"),
+                "item = \"demo:ONE\"\n\n[[point]]\ntext = \"the fixture item works\"\nstate = \"proved\"\nproof = \"proof/one.rs::the_fixture_item_works\"\n",
+            )
+            .unwrap();
+            git(&repo, &["add", "done.d", "proof"]);
+            let message = "proof file of the fixture item\n\nPlan-Item: demo:ONE\nWriter: claude-opus-5-5 session_abc";
+            git(&repo, &["commit", "-qm", message]);
+            git(&repo, &["rev-parse", "HEAD"])
+        } else {
+            written.head
+        }
     };
     let checks = actions.fast_checks(&head).unwrap();
     assert_progress(&run, "gates_passed", &head);
