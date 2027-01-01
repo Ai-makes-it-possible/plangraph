@@ -48,6 +48,7 @@ jobs:
       ui: ${{ steps.sel.outputs.ui }}
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
+      archive-gap: ${{ steps.sel.outputs.archive-gap }}
       duplicate: ${{ steps.sel.outputs.duplicate }}
       windows-required: ${{ steps.sel.outputs.windows-required }}
       tested: ${{ steps.sel.outputs.tested }}
@@ -254,6 +255,9 @@ jobs:
           CACHE_KEY_RUST: &cache-key-rust rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_LINT: &cache-key-rust-lint rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_CROSS: &cache-key-rust-cross rust-cross-doctest-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          # The package-cache keys end in the digest of the checksum list inside the install command.
+          CACHE_KEY_APT_BUBBLEWRAP: &cache-key-apt-bubblewrap apt-bubblewrap-${{ runner.os }}-sums-a074f59b390b116d
+          CACHE_KEY_APT_PROTOBUF: &cache-key-apt-protobuf apt-protobuf-${{ runner.os }}-sums-a074f59b390b116d
         run: |
           trap 'echo "Select test suites ran ${SECONDS}s" >&2' EXIT
           # A historical Python gate still needs the legacy Windows legs.
@@ -299,7 +303,7 @@ jobs:
               extra+=(--runs "$RUNNER_TEMP/merge-group-runs.json" --repo-id "$GITHUB_REPOSITORY_ID")
             fi
             # Only a push run saves caches that merge runs can read, so it is skipped only when main holds every key.
-            extra+=(--cache-keys "$CACHE_KEY_RUST_DEV $CACHE_KEY_RUST_WORKER_DEV $CACHE_KEY_RUST $CACHE_KEY_RUST_LINT $CACHE_KEY_RUST_CROSS")
+            extra+=(--cache-keys "$CACHE_KEY_RUST_DEV $CACHE_KEY_RUST_WORKER_DEV $CACHE_KEY_RUST $CACHE_KEY_RUST_LINT $CACHE_KEY_RUST_CROSS $CACHE_KEY_APT_BUBBLEWRAP $CACHE_KEY_APT_PROTOBUF")
             if gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" > "$RUNNER_TEMP/main-caches.json"; then
               extra+=(--caches "$RUNNER_TEMP/main-caches.json")
             fi
@@ -1305,6 +1309,14 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+      - name: Restore apt package cache for bubblewrap
+        id: apt-bubblewrap
+        if: needs.postgres-fixtures-build.result == 'success' && runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: *cache-key-apt-bubblewrap
       - name: Install bubblewrap for the archive
         if: needs.postgres-fixtures-build.result == 'success'
         timeout-minutes: &host-apt-minutes 8
@@ -1320,38 +1332,116 @@ jobs:
                   exit 0
                 fi
                 packages=(protobuf-compiler libprotobuf-dev)
+                kind=protobuf
                 ;;
               archive|jail)
                 if command -v bwrap >/dev/null || { [ "$CI_APT_TARGET" = archive ] && [ "$CI_SELF_HOSTED_RUN" = 1 ]; }; then
                   exit 0
                 fi
                 packages=(bubblewrap)
+                kind=bubblewrap
                 ;;
               *) echo "Unknown apt target: $CI_APT_TARGET" >&2; exit 1 ;;
             esac
-            sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-            updated=0
-            # Reuse a successful update. With grace periods and repair, the three-try maximum is 470 seconds.
-            for try in 1 2 3; do
-              if [ "$try" != 1 ]; then
-                if ! sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 10 dpkg --configure -a; then
-                  echo "dpkg repair before try $try failed"
-                fi
-              fi
-              if [ "$updated" = 0 ]; then
-                if sudo timeout -k 5s 60 apt-get update "${sources[@]}" -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3; then
-                  updated=1
-                else
-                  echo "Package index update failed on try $try"
+            # The package files come from the cache step before this one. Only a regular file whose
+            # sha256 is listed below stays; anything else is removed and named on a CI-APT-REJECTED line.
+            # The cache holds only those files: apt works in its own folder, and after a successful
+            # install the listed files it holds are copied back. A file the install downloaded that is
+            # not listed yet is named on a CI-APT-NEW-SUM line (apt checked it against the signed
+            # index); add that line to the list and the digest in the cache keys.
+            sums=$(cat <<'SUMS'
+            10dc45fcc354dcddb50f35b73ec11ed67f55053476ddc8d3f520e2bfcfbc8016  protobuf-compiler_3.21.12-8.2ubuntu0.4_amd64.deb
+            acc0ec3dee7e496451656170e0210c56efd49ffcff243df8ce9893aa55f44e24  libprotobuf-dev_3.21.12-8.2ubuntu0.4_amd64.deb
+            765aec7fc6c7c14aea8d10677c17617d71acc5103ad580f0e97bff903acccdaf  libprotobuf32t64_3.21.12-8.2ubuntu0.4_amd64.deb
+            231a7b9b99e58c1601cd82286f0ed7eb18eaeca24f71350cf4fb13c9d8031ecf  libprotobuf-lite32t64_3.21.12-8.2ubuntu0.4_amd64.deb
+            a135645fed6c3c766cc0cf23f49e1fdf766a5611a3c80ac6f2e62f8ed6a17e45  libprotoc32t64_3.21.12-8.2ubuntu0.4_amd64.deb
+            419902a649e1078f24596cdf31ced9c839519828790f59888056fcdcd58e8a28  zlib1g-dev_1.3.dfsg-3.1ubuntu2.3_amd64.deb
+            2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094  bubblewrap_0.9.0-1ubuntu0.3_amd64.deb
+            SUMS
+            )
+            store="$HOME/apt-archives/$kind"
+            work="$RUNNER_TEMP/apt-$kind"
+            mkdir -p "$store" "$work/partial"
+            listed() { printf '%s\n' "$sums" | awk -v f="$1" '$2 == f { print $1 }'; }
+            keep_listed() {
+              local entry name want
+              for entry in "$1"/* "$1"/.[!.]*; do
+                { [ -e "$entry" ] || [ -L "$entry" ]; } || continue
+                name=${entry##*/}
+                want=$(listed "$name")
+                if [ -f "$entry" ] && [ ! -L "$entry" ] && [ -n "$want" ] &&
+                  [ "$(sha256sum "$entry" | cut -d' ' -f1)" = "$want" ]; then
                   continue
                 fi
+                echo "CI-APT-REJECTED $name"
+                rm -rf -- "$entry"
+              done
+            }
+            store_files() {
+              local deb name sum want kept=0 unlisted=0
+              for deb in "$work"/*.deb; do
+                [ -f "$deb" ] || continue
+                name=${deb##*/}
+                sum=$(sha256sum "$deb" | cut -d' ' -f1)
+                want=$(listed "$name")
+                if [ -z "$want" ]; then
+                  echo "CI-APT-NEW-SUM $sum  $name"
+                  unlisted=1
+                elif [ "$sum" = "$want" ]; then
+                  cp -- "$deb" "$store/$name"
+                  kept=1
+                else
+                  echo "CI-APT-REJECTED $name"
+                fi
+              done
+              if [ "$kept" = 1 ] && [ "$unlisted" = 0 ]; then
+                echo "CI_APT_STORED_$kind=1" >> "${GITHUB_ENV:-/dev/null}"
               fi
-              if sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 120 apt-get install -y "${sources[@]}" -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3 "${packages[@]}"; then
+            }
+            keep_listed "$store"
+            find "$store" -maxdepth 1 -type f -name '*.deb' -exec cp -- {} "$work"/ \;
+            sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            cached=0
+            if [ -n "$(find "$work" -maxdepth 1 -name '*.deb' -print -quit)" ]; then
+              cached=1
+            fi
+            # With the cached files the first try installs from them alone and asks the package server for
+            # nothing, not even a new index; without them it refreshes first, as before. Reuse a successful
+            # update. With grace periods and repair, the three-try maximum is 470 seconds.
+            updated=0
+            for try in 1 2 3; do
+              mode=()
+              if [ "$try" = 1 ] && [ "$cached" = 1 ]; then
+                mode=(--no-download)
+              else
+                if [ "$try" != 1 ]; then
+                  if ! sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 10 dpkg --configure -a; then
+                    echo "dpkg repair before try $try failed"
+                  fi
+                fi
+                if [ "$updated" = 0 ]; then
+                  if sudo timeout -k 5s 60 apt-get update "${sources[@]}" -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3; then
+                    updated=1
+                  else
+                    echo "Package index update failed on try $try"
+                    continue
+                  fi
+                fi
+              fi
+              if sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 120 apt-get install -y "${mode[@]}" "${sources[@]}" -o Dir::Cache::archives="$work" -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3 "${packages[@]}"; then
+                store_files
                 exit 0
               fi
               echo "Package install failed on try $try"
             done
             exit 1
+      - name: Save apt package cache for bubblewrap
+        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' && steps.apt-bubblewrap.outputs.cache-hit != 'true' && env.CI_APT_STORED_bubblewrap == '1'
+        timeout-minutes: 3
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: *cache-key-apt-bubblewrap
       - name: Set up Rust archive namespace
         if: needs.postgres-fixtures-build.result == 'success'
         run: &rust-archive-namespace-script |
@@ -1469,6 +1559,9 @@ jobs:
       CI_SELF_HOSTED_RUN: ${{ github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' postgres-fixtures-build ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && '1' || '0' }}
       CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
       FIXTURE_TARGETS: *fixture-targets
+      # The dependency cache rust-deps holds stripped builds: every job that shares it sets both lines.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
@@ -1478,11 +1571,39 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - uses: ./.github/actions/setup-nextest
+      # Restore only, exact key: the push run of the rust job saves the dependencies of the whole workspace, so this
+      # build compiles only what its own crate selection needs beyond them. The pool starts cold by design.
+      - name: Restore the dependency cache
+        if: env.CI_SELF_HOSTED_RUN != '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: *cache-key-rust-dev
+      - &apt-restore-bubblewrap
+        name: Restore apt package cache for bubblewrap
+        id: apt-bubblewrap
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: *cache-key-apt-bubblewrap
       - name: Install bubblewrap for the archive
         timeout-minutes: *host-apt-minutes
         env: *archive-apt-target
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - &apt-save-bubblewrap
+        name: Save apt package cache for bubblewrap
+        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' && steps.apt-bubblewrap.outputs.cache-hit != 'true' && env.CI_APT_STORED_bubblewrap == '1'
+        timeout-minutes: 3
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: *cache-key-apt-bubblewrap
       - name: Set up Rust archive namespace
         run: *rust-archive-namespace-script
       - name: Build PostgreSQL fixture test archive
@@ -1688,7 +1809,7 @@ jobs:
       - uses: actions/checkout@v4
         # The affected planner computes a merge base with the exact selection base.
         with: &rust-affected-checkout
-          fetch-depth: ${{ fromJSON(needs.select.outputs.affected == 'true' && '0' || '1') }}
+          fetch-depth: ${{ fromJSON((needs.select.outputs.affected == 'true' || needs.select.outputs.archive-gap == 'true') && '0' || '1') }}
       - uses: ./.github/actions/setup-rust
       - *rust-hosted-settings
       - *rust-self-hosted-settings
@@ -1735,6 +1856,15 @@ jobs:
         # so the bubblewrap probe below fails with "setting up uid map: Permission denied".
         # Self-hosted runners keep their own policy.
         run: *rust-userns-script
+      - &apt-restore-bubblewrap-planned
+        name: Restore apt package cache for bubblewrap
+        id: apt-bubblewrap
+        if: (needs.select.outputs.affected != 'true' || env.CI_RUST_WARM == '1') && runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: *cache-key-apt-bubblewrap
       - &rust-archive-apt
         name: Install bubblewrap for the archive
         if: needs.select.outputs.affected != 'true' || env.CI_RUST_WARM == '1'
@@ -1742,6 +1872,14 @@ jobs:
         env: *archive-apt-target
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - &apt-save-bubblewrap-planned
+        name: Save apt package cache for bubblewrap
+        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' && steps.apt-bubblewrap.outputs.cache-hit != 'true' && env.CI_APT_STORED_bubblewrap == '1'
+        timeout-minutes: 3
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-archives/bubblewrap
+          key: *cache-key-apt-bubblewrap
       - &rust-archive-namespace
         name: Set up Rust archive namespace
         if: needs.select.outputs.affected != 'true' || env.CI_RUST_WARM == '1'
@@ -1806,16 +1944,18 @@ jobs:
           retention-days: 1
           compression-level: 0
       - name: Affected Rust tests
-        if: needs.select.outputs.affected == 'true'
+        if: needs.select.outputs.affected == 'true' || needs.select.outputs.archive-gap == 'true'
         working-directory: ${{ github.workspace }}
         env:
           BASE_SHA: ${{ needs.select.outputs.base }}
+          # A widened plan is run by the archive jobs; only the packages they leave out run here.
+          PLAN_SCOPE: ${{ needs.select.outputs.affected == 'true' && '' || '--outside-archive' }}
         run: |
           set -o pipefail
           # The tests assert the jail helper path, as the archive path sets it.
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
-          cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
+          cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan $PLAN_SCOPE --base "$BASE_SHA" |
             cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family workspace
       - uses: ./.github/actions/cache-save
         if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_SELF_HOSTED_RUN != '1' && steps.rust-cache.outputs.cache-hit != 'true' }}
@@ -2010,7 +2150,9 @@ jobs:
             echo 'NEXTEST_TEST_THREADS=8' >> "$GITHUB_ENV"
           fi
       - *rust-userns-hosted
+      - *apt-restore-bubblewrap-planned
       - *rust-archive-apt
+      - *apt-save-bubblewrap-planned
       - *rust-archive-namespace
       - uses: actions/download-artifact@v4
         with:
@@ -2215,6 +2357,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: *rust-affected-checkout
+      - &apt-restore-protobuf
+        name: Restore apt package cache for protobuf
+        id: apt-protobuf
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-archives/protobuf
+          key: *cache-key-apt-protobuf
       - &install-protobuf
         name: Install protobuf compiler
         timeout-minutes: *host-apt-minutes
@@ -2222,6 +2373,14 @@ jobs:
           CI_APT_TARGET: protobuf
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - &apt-save-protobuf
+        name: Save apt package cache for protobuf
+        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' && steps.apt-protobuf.outputs.cache-hit != 'true' && env.CI_APT_STORED_protobuf == '1'
+        timeout-minutes: 3
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-archives/protobuf
+          key: *cache-key-apt-protobuf
       - uses: ./.github/actions/setup-rust
         with:
           components: rustfmt, clippy
@@ -2332,7 +2491,9 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/rust/worker/target
     steps:
       - uses: actions/checkout@v4
+      - *apt-restore-protobuf
       - *install-protobuf
+      - *apt-save-protobuf
       - uses: ./.github/actions/setup-rust
       - uses: actions/cache/restore@v4
         id: rust-cache
@@ -2372,7 +2533,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: *rust-affected-checkout
+      - *apt-restore-protobuf
       - *install-protobuf
+      - *apt-save-protobuf
       - uses: ./.github/actions/setup-rust
       - name: Hosted cargo build settings
         if: env.CI_SELF_HOSTED_RUN != '1'
@@ -2416,15 +2579,17 @@ jobs:
             rust/spikes/temporal-spike/target
           key: temporal-spike-${{ hashFiles('rust/spikes/temporal-spike/Cargo.lock') }}
       - name: Affected spike tests
-        if: needs.select.outputs.affected == 'true'
+        if: needs.select.outputs.affected == 'true' || needs.select.outputs.archive-gap == 'true'
         env:
           BASE_SHA: ${{ needs.select.outputs.base }}
+          # A widened plan is run by the archive jobs; only the packages they leave out run here.
+          PLAN_SCOPE: ${{ needs.select.outputs.affected == 'true' && '' || '--outside-archive' }}
         run: |
           set -o pipefail
           # The tests assert the jail helper path, as the archive path sets it.
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
-          cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
+          cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan $PLAN_SCOPE --base "$BASE_SHA" |
             cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family spike
       - name: cargo test replay
         if: needs.select.outputs.affected != 'true'
@@ -2514,12 +2679,14 @@ jobs:
         with: {node-version: "22"}
       - *web-tools-download
       - *rust-userns-hosted
+      - *apt-restore-bubblewrap
       - name: Install bubblewrap for the jail
         timeout-minutes: *host-apt-minutes
         env:
           CI_APT_TARGET: jail
         uses: ./.github/actions/bounded-step
         with: *host-apt-install
+      - *apt-save-bubblewrap
       - name: Prepare the jail
         timeout-minutes: 5
         run: |

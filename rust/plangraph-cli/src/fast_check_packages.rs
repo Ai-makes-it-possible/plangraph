@@ -1,5 +1,5 @@
 use super::fast_checks::Result;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// One crate the fast checks build: its manifest, package name, and whether its own sources
@@ -10,6 +10,76 @@ pub(super) struct Package {
     pub(super) name: String,
     pub(super) lint: bool,
     pub(super) standalone: bool,
+}
+
+impl Package {
+    /// Whether the archive jobs run this package's tests: the workspace members (the archive of the rust
+    /// job) and the worker workspace (its own job). Standalone crates and spikes run only through the
+    /// affected plan, so a widened plan keeps their steps.
+    pub(crate) fn archive_covers(&self) -> bool {
+        !self.standalone || self.manifest.starts_with("rust/worker/")
+    }
+}
+
+/// The regular manifests of one pinned tree, read by object id: a link in a checkout leads nowhere.
+pub(crate) struct Tree {
+    repo: PathBuf,
+    blobs: HashMap<String, String>,
+}
+
+impl Tree {
+    /// List the manifests under `rust/` of `tree`.
+    pub(crate) fn open(repo: &Path, tree: &str) -> Result<Tree> {
+        if tree.is_empty() || tree.starts_with('-') {
+            return Err("the pinned tree is not a revision".into());
+        }
+        let listing =
+            pg_worker_core::git::git_bytes(repo, &["ls-tree", "-rz", tree, "--", "rust/"])
+                .map_err(|_| "the pinned tree cannot be listed".to_string())?;
+        let mut blobs = HashMap::new();
+        for entry in listing.split(|byte| *byte == 0) {
+            let Ok(entry) = std::str::from_utf8(entry) else {
+                continue;
+            };
+            let Some((meta, path)) = entry.split_once('\t') else {
+                continue;
+            };
+            let meta: Vec<_> = meta.split(' ').collect();
+            if let ["100644" | "100755", "blob", id] = meta.as_slice() {
+                if path.ends_with("/Cargo.toml") && !path.split('/').any(|part| part == "target") {
+                    blobs.insert(path.to_string(), (*id).to_string());
+                }
+            }
+        }
+        Ok(Tree {
+            repo: repo.to_path_buf(),
+            blobs,
+        })
+    }
+
+    /// The text of a regular manifest of the tree.
+    pub(crate) fn read(&self, path: &str) -> Result<String> {
+        let id = self
+            .blobs
+            .get(path)
+            .ok_or_else(|| format!("{path}: not a regular file of the tree"))?;
+        let blob = pg_worker_core::git::git_bytes(&self.repo, &["cat-file", "blob", id])
+            .map_err(|_| format!("{path}: cannot be read"))?;
+        String::from_utf8(blob).map_err(|_| format!("{path}: not UTF-8"))
+    }
+
+    /// `packages` over the manifests of the tree.
+    pub(crate) fn packages(
+        &self,
+        paths: &[String],
+        test_all: bool,
+        lint_all: bool,
+    ) -> Result<Vec<Package>> {
+        let discovered = self.blobs.keys().cloned().collect();
+        packages_from(discovered, paths, test_all, lint_all, |path| {
+            self.read(path)
+        })
+    }
 }
 
 /// List Cargo manifests without descending into generated targets.
@@ -77,20 +147,27 @@ pub(crate) fn packages_from(
     let read_manifest = |path: &str| -> Result<toml::Value> {
         read(path)
             .and_then(|text| {
+                // The parser's message quotes the source line, which a diagnostic must not carry.
                 text.parse()
-                    .map_err(|error: toml::de::Error| error.to_string())
+                    .map_err(|_: toml::de::Error| "invalid TOML".to_string())
             })
             .map_err(|error| format!("{path}: {error}"))
     };
     let workspace = read_manifest("rust/Cargo.toml")?;
-    let members: Vec<String> = workspace
+    let mut members = Vec::new();
+    for member in workspace
         .get("workspace")
         .and_then(|ws| ws.get("members"))
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
-        .map(|m| format!("rust/{}/Cargo.toml", m.as_str().unwrap_or_default()))
-        .collect();
+    {
+        let member = member.as_str().unwrap_or_default();
+        if member.starts_with('/') || member.split('/').any(|part| part == "..") {
+            return Err("rust/Cargo.toml: a workspace member lies outside the tree".into());
+        }
+        members.push(format!("rust/{member}/Cargo.toml"));
+    }
     discovered.sort_by_key(|path| {
         let rank = match Path::new(path)
             .parent()

@@ -41,7 +41,7 @@ The fetcher takes it only when all of this holds:
 - The commit being checked has two parents. Its first parent is the base of the producing merge run.
 - The entry ahead changed no path the program is built from. That is `SOURCES` in the fetcher (the
   selector, the runner placement with its GitHub adapter, the fetcher and the `tests` workflow) and, by
-  file name, any `Cargo.toml`, `Cargo.lock` or toolchain pin and anything under `.cargo`.
+  file name, any `Cargo.toml`, `Cargo.lock` or toolchain pin and anything under `.cargo`. The planner files that count the affected Rust tests (`fast_check_selector.rs`, `fast_check_affected.rs`) are among the sources, because the selector counts a pull request's plan with them.
 - The run is a `merge_group` run of the `tests` workflow of this repository. Its head is the commit
   being checked, and its queue ref names that commit's first parent. The fetcher checks this extra
   edge for a hand-over at the tenth ancestor because the artifact was built for that parent.
@@ -161,4 +161,18 @@ log names the missing keys. A landing receipt skips under the same condition; a 
 skips without it, because it changes no input of a cache. A push saves only the caches of the suites it selects, so a key stays
 missing until a push selects its suite. Self-hosted Linux runners save no `rust-deps`,
 `rust-worker-dev`, `rust-lint` or `rust-cross` cache, so their pushes keep running suites. The
-check does not cover the `rust-worker-guard`, pip, browser or apt caches.
+check does not cover the `rust-worker-guard`, pip or browser caches; it does count the two apt package-cache keys.
+
+The protobuf compiler with its includes and bubblewrap come from the Actions cache on GitHub-hosted runners
+only; self-hosted and pool runs neither restore nor save it. A push on `main` saves the verified package files
+once for each runner image and each state of the checksum list, which sits inside the install command of
+`tests.yml` (a gate path); the cache keys end in the digest of that list and a test recomputes it. Every other run
+only restores, under the install step's own condition. Before the install, a cached entry that is not a regular
+file with a listed sha256 is removed and named on a `CI-APT-REJECTED` line, without a hash. The install then runs
+first with the index the image has; only after that failed do three tries refresh the package index, every call
+bounded, the step within its 475 seconds. A file the install downloaded is copied back only when listed. One that
+is not listed yet is named on a `CI-APT-NEW-SUM <hash>  <name>` line, printed after apt checked it against the
+signed index: add that line to the list and the new digest to both cache keys. Such a run saves nothing, and an
+exact cache hit can still download a newer version the image index names, so a hit proves only that the files
+listed were at hand. Measure the step in the run's timing: the failed run that led to this spent its three
+60-second index updates before the install.

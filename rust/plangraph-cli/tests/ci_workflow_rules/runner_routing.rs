@@ -151,6 +151,7 @@ fn check_hosted_cache(job: &Value, path: &str) -> Result<(), &'static str> {
             s["uses"]
                 .as_str()
                 .is_some_and(|u| u.starts_with("actions/cache"))
+                && !crate::apt_retries::apt_cache::is_apt_package_cache(s)
         })
         .collect::<Vec<_>>();
     let [cache] = caches.as_slice() else {

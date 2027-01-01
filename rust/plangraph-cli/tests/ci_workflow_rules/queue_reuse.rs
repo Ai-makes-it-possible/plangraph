@@ -270,7 +270,7 @@ fn a_push_without_a_passed_merge_group_run_selects_as_before() {
 fn a_push_runs_its_suites_while_main_lacks_a_current_cache() {
     let ordinary = select("push", "main", Some(&[]), Some(&all_cached())).0;
     let keys = keys();
-    assert_eq!(keys.len(), 5, "{keys:?}");
+    assert_eq!(keys.len(), 7, "{keys:?}");
     let without = |lacking: &str, instead: Option<(&str, &str)>| {
         let mut caches: Vec<_> = keys
             .values()
@@ -342,7 +342,7 @@ fn the_checked_keys_are_the_keys_of_the_cache_steps() {
         .as_object()
         .unwrap()
         .iter()
-        .filter(|(name, _)| name.starts_with("CACHE_KEY_"))
+        .filter(|(name, _)| name.starts_with("CACHE_KEY_") && !name.starts_with("CACHE_KEY_APT_"))
         .map(|(_, value)| value.as_str().unwrap())
         .collect();
     let mut saved = BTreeSet::new();

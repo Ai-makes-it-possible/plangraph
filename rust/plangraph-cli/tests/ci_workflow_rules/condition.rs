@@ -17,7 +17,10 @@ pub(crate) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool
         .strip_prefix("${{")
         .and_then(|text| text.strip_suffix("}}"))
         .unwrap_or(expression)
-        .replace("!cancelled()", "1");
+        .replace("!cancelled()", "1")
+        // A hosted run; the warm-up variable is unset outside the warm-up run.
+        .replace("runner.environment == 'github-hosted'", "1")
+        .replace("env.CI_RUST_WARM == '1'", "0");
     let packages = values.get("rust-packages").map_or("", String::as_str);
     let padded = format!(" {packages} ");
     let inner = package.replace_all(&inner, |found: &regex::Captures| {

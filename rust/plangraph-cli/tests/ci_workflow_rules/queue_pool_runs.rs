@@ -1,6 +1,7 @@
 //! What a pool run keeps to itself and needs from its runner: its state, the archive namespace, the canary.
 use super::expressions::evaluate;
 use super::steps::{assignments, executable, position, replay, script};
+use crate::apt_retries::apt_cache;
 use crate::toolchain::quoted;
 use crate::{load, step_named, steps, workflow};
 use std::collections::BTreeMap;
@@ -23,6 +24,14 @@ fn assert_off_in_a_pool_run(step: &serde_json::Value) {
             ("github.event.repository.default_branch", "main"),
             ("github.ref", "refs/heads/main"),
             ("github.run_attempt", "1"),
+            ("runner.environment", "self-hosted"),
+            ("env.CI_RUST_WARM", ""),
+            ("steps.apt-bubblewrap.outputs.cache-hit", "false"),
+            ("steps.apt-protobuf.outputs.cache-hit", "false"),
+            ("env.CI_APT_STORED_bubblewrap", "1"),
+            ("env.CI_APT_STORED_protobuf", "1"),
+            ("needs.select.outputs.affected", "false"),
+            ("needs.postgres-fixtures-build.result", "success"),
             ("steps.rust-cache.outputs.cache-hit", "false"),
         ]
         .into_iter()
@@ -54,12 +63,25 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
         );
         scripts.push(step["run"].as_str().unwrap().to_owned());
         let at = position(job, |step| step["name"] == ISOLATION);
+        // Each job holds the one restore and the one save around its own installer, or none.
+        match apt_cache::INSTALLERS.iter().find(|entry| entry.0 == id) {
+            Some((_, name, kind, target)) => {
+                apt_cache::assert_apt_cache_wraps_installer(job, name, kind, target)
+            }
+            None => assert!(
+                steps(job)
+                    .iter()
+                    .all(|s| !apt_cache::is_apt_package_cache(s)),
+                "{id}"
+            ),
+        }
         // Only the checkout, the system packages and the toolchain come first.
         for earlier in &steps(job)[..at] {
             let uses = earlier["uses"].as_str().unwrap_or_default();
             assert!(
                 uses.starts_with("actions/checkout@")
                     || uses == "./.github/actions/setup-rust"
+                    || apt_cache::is_apt_package_cache(earlier)
                     || earlier["name"] == "Install protobuf compiler"
                     || earlier["name"] == "Hosted cargo build settings"
                     || earlier["name"] == "Self-hosted cargo build settings",
@@ -72,11 +94,11 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
                 .is_some_and(|uses| uses.contains("cache"))
             {
                 assert_off_in_a_pool_run(step);
-                caches_of_jobs += 1;
+                caches_of_jobs += usize::from(!apt_cache::is_apt_package_cache(step));
             }
         }
     }
-    assert_eq!(caches_of_jobs, 5);
+    assert_eq!(caches_of_jobs, 6);
     assert!(scripts.windows(2).all(|pair| pair[0] == pair[1]));
 
     let temp = tempfile::tempdir().unwrap();

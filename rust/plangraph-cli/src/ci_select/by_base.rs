@@ -109,8 +109,9 @@ fn union(base: &str, candidate: &str) -> String {
 }
 
 /// Outputs of a selection that name no suite.
-const NOTES: [&str; 9] = [
+const NOTES: [&str; 10] = [
     "affected",
+    "archive-gap",
     "base",
     "duplicate",
     "evidence",

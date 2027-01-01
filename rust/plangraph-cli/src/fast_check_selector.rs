@@ -9,6 +9,11 @@ use std::path::Path;
 
 #[path = "fast_check_affected.rs"]
 mod affected_rust;
+#[path = "fast_check_count.rs"]
+mod count;
+#[cfg(test)]
+pub(crate) use count::unit_programs;
+pub(crate) use count::{runs_outside_archive, rust_test_programs};
 
 const GUARD_TEST: &str = "tests/test_spawner_import_guard.py";
 const SPAWNER_HELPER: &str = "fleet-spawnd";
@@ -180,9 +185,15 @@ pub(crate) fn lint_commands(root: &Path, paths: &[String]) -> Result<Vec<Vec<Str
     Ok(steps.into_iter().map(|step| step.args).collect())
 }
 
-/// Print affected Cargo argv for hosted CI, which owns its execution environment.
-pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
-    let packages = packages(root, paths, true, false)?;
+/// Print affected Cargo argv for hosted CI, which owns its execution environment. With
+/// `outside_archive` only the packages the archive jobs do not run are planned.
+pub(super) fn print_rust_test_plan(
+    root: &Path,
+    paths: &[String],
+    outside_archive: bool,
+) -> Result<()> {
+    let mut packages = packages(root, paths, true, false)?;
+    packages.retain(|package| !outside_archive || !package.archive_covers());
     let references = affected_rust::references(root, paths)?;
     let steps = affected_cargo_steps(root, paths, &references, &packages);
     let commands = steps.into_iter().map(|step| step.args).collect::<Vec<_>>();

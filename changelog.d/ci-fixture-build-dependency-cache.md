@@ -1,0 +1,1 @@
+The PostgreSQL fixture build restores the dependency cache that the main push of the Rust job saves and builds with its stripped profile, so it compiles only what the whole-workspace dependencies lack.

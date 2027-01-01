@@ -187,7 +187,10 @@ fn queue_pool_jobs_run_no_workspace_tests() {
             let script = step["run"].as_str().or(step["with"]["command"].as_str());
             let script = script.unwrap_or_default();
             let tests = ["nextest run", "cargo test", "run-affected-rust"];
-            let affected = step["if"] == "needs.select.outputs.affected == 'true'";
+            // Only a pull request is widened, so the archive gap never appears in a merge run either.
+            let affected = step["if"] == "needs.select.outputs.affected == 'true'"
+                || step["if"]
+                    == "needs.select.outputs.affected == 'true' || needs.select.outputs.archive-gap == 'true'";
             let replay = id == "rust-spike" && script.ends_with("--test replay");
             assert!(
                 affected || replay || !tests.iter().any(|run| script.contains(run)),

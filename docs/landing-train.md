@@ -138,6 +138,9 @@ and the native migration source. See the
 In the scope key of a part an added `src/bin` file keeps its path, so two packages with a file of one name keep
 their own hosts; `src/main.rs` counts as `bin:<folder>`.
 
+The package inventory of the fast checks reads only regular manifests: from a pinned tree by object id where the
+selector counts a pull request's plan, and it refuses a workspace member outside the tree.
+
 Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
 
 The WSL cache guard system family also requires a root-owned, non-symlink

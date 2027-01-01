@@ -35,7 +35,9 @@ mod python;
 mod readiness;
 #[path = "fast_check_selector.rs"]
 mod selector;
-pub(crate) use selector::lint_commands;
+#[cfg(test)]
+pub(crate) use selector::unit_programs;
+pub(crate) use selector::{lint_commands, runs_outside_archive, rust_test_programs};
 #[path = "fast_check_snapshot.rs"]
 mod snapshot;
 #[path = "fast_check_target.rs"]
@@ -271,6 +273,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut lane = false;
     let mut candidate = false;
     let mut rust_test_plan = false;
+    let mut outside_archive = false;
     let mut retry_unchanged = false;
     let mut retry_base = None;
     let mut files = None;
@@ -287,6 +290,7 @@ fn execute(args: &[String]) -> Result<()> {
                 retry_base = Some(args.get(index).ok_or("--retry-base requires a revision")?);
             }
             "--rust-test-plan" => rust_test_plan = true,
+            "--outside-archive" => outside_archive = true,
             "--owned-worktree" => owned = true,
             "--base" => {
                 index += 1;
@@ -313,12 +317,15 @@ fn execute(args: &[String]) -> Result<()> {
     if (lane || candidate) && !dry && !owned && std::env::var_os(owned::RESULTS_ENV).is_none() {
         return Err("--lane and --merge-candidate require --owned-worktree".into());
     }
+    if outside_archive && !rust_test_plan {
+        return Err("--outside-archive requires --rust-test-plan".into());
+    }
     if rust_test_plan {
         if owned || train || files.is_some() {
             return Err("--rust-test-plan requires a real affected diff".into());
         }
         let (_, paths) = gate::inputs(&root, &base, None, true)?;
-        return selector::print_rust_test_plan(&root, &paths);
+        return selector::print_rust_test_plan(&root, &paths, outside_archive);
     }
     if train {
         gate::require_train(&root)?;

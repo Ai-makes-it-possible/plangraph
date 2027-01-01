@@ -1,0 +1,1 @@
+Take the protobuf compiler and bubblewrap of the GitHub-hosted CI jobs from the Actions cache (saved by a push on main from files whose sha256 is listed in the workflow) and try the install with the image's own package index before any index refresh, so the refreshes leave the common install path.

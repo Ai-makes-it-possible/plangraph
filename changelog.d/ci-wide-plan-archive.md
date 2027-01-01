@@ -1,0 +1,1 @@
+A pull request whose affected Rust plan has more than 100 test programs, or whose plan cannot be counted, takes the full archive (every package, guard and PostgreSQL shard), counted from the pinned tree's regular manifests without running any script of the checkout; the standalone crates and spikes the archive jobs do not run keep their affected steps.

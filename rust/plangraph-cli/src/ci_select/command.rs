@@ -7,9 +7,10 @@ use std::{env, fs};
 use pg_worker_core::git::git_bytes;
 use serde_json::Value;
 
+use super::selection_text::write_selection;
 use super::{
-    affected, args::Args, by_base, dispatch, entry, evidence, facts, gate, guards, merge_only,
-    selection, test_loss,
+    affected, affected_fit, args::Args, by_base, dispatch, entry, evidence, facts, gate, guards,
+    merge_only, selection, test_loss,
 };
 
 /// Append a GitHub Actions output or environment record.
@@ -23,33 +24,6 @@ pub(super) fn append(variable: &str, data: &str) -> Result<(), String> {
         .open(path)
         .and_then(|mut out| out.write_all(data.as_bytes()))
         .map_err(|error| format!("{variable}: {error}"))
-}
-
-/// Record workflow selection in the same order as the job outputs.
-pub(super) fn write_selection(
-    selected: [bool; 8],
-    affected: bool,
-    packages: &[String],
-    proof: Option<&str>,
-    duplicate: Option<&str>,
-) -> String {
-    let mut output = String::new();
-    for (job, enabled) in selection::KEYS.into_iter().zip(selected) {
-        output.push_str(&format!("{job}={enabled}\n"));
-    }
-    if affected {
-        output.push_str("affected=true\n");
-    }
-    if !packages.is_empty() {
-        output.push_str(&format!("rust-packages={}\n", packages.join(" ")));
-    }
-    if let Some(proof) = proof {
-        output.push_str(&format!("tested=true\nevidence={proof}\n"));
-    }
-    if let Some(result) = duplicate {
-        output.push_str(&format!("duplicate={result}\n"));
-    }
-    output
 }
 
 /// Parse the options of `ci select`.
@@ -199,7 +173,18 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     if proof.is_some() || duplicate.is_some() || schedule_idle {
         selected = [false; 8];
     }
+    let widened = affected_fit::widen(
+        root,
+        if head.is_empty() { "HEAD" } else { head },
+        event,
+        changed.as_deref(),
+        &mut selected,
+        affected,
+    );
+    let wide = widened.is_some();
+    // The tree guards follow the diff of the pull request, not the wider test plan.
     let guard_mode = guards::mode(root, args.get("event"), base, head, affected);
+    let affected = affected && !wide;
     if guard_mode == "required" {
         selected[0] = true;
     }
@@ -212,12 +197,19 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     }
     let packages = if let Some(packages) = queue_packages {
         packages
-    } else if base.is_empty() {
+    } else if base.is_empty() || wide {
         Vec::new()
     } else {
         selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
     };
-    let mut report = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
+    let mut report = write_selection(
+        selected,
+        affected,
+        widened == Some(true),
+        &packages,
+        proof.as_deref(),
+        duplicate,
+    );
     if schedule_idle {
         eprintln!("Scheduled full suite skipped: main is unchanged since its last green full run ({head})");
         report.push_str("schedule-idle=true\n");
@@ -311,7 +303,7 @@ fn reuse_full(root: &Path, argv: &[String]) -> Result<(), String> {
     selected[7] = true;
     print!(
         "{}",
-        write_selection(selected, false, &[], Some(&proof), None)
+        write_selection(selected, false, false, &[], Some(&proof), None)
     );
     Ok(())
 }

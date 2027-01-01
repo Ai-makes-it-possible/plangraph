@@ -557,7 +557,8 @@ tests only when a source module includes that file through `include!` or
 failed and errored node; a test step that succeeds without that evidence fails.
 A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
-for a merge candidate or a trusted full dispatch. The planner batches test-reference
+for a merge candidate, a trusted full dispatch, or (in hosted CI only) a pull request whose plan has more than
+100 test programs (`AFFECTED_PROGRAM_LIMIT`) or cannot be counted. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
 On Unix, the affected plan builds `pg-spawnd` before running the
 `keeper_events` integration tests. The routed fixture needs that executable

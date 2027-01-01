@@ -1,0 +1,6 @@
+item = "plangraph:CI-FIXTURE-BUILD-MAIN-ONLY-CACHE"
+
+[[point]]
+text = "Re-measure the critical path of merge runs. If the fixture job or its runner slot decides the end of a merge run by 5 min or more, build the main-only-write cache with the contract test and one measured before/after run; otherwise close this item as not needed."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::the_fixture_build_restores_the_dependency_cache_of_main_without_saving_it"

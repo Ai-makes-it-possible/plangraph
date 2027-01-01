@@ -1,0 +1,36 @@
+item = "plangraph:CI-HOST-APT-PACKAGES-FROM-CACHE-AND-INSTALL-BEFORE-UPDATE"
+
+[[point]]
+text = "On GitHub-hosted runners only, the install steps of protoc and bubblewrap restore ~/apt-archives/<kind> from actions/cache (key: runner image and the digest of the checksum list inside the workflow); the main run saves it after a miss and after an install that stored verified files; the two apt keys are counted by the push reuse check."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_cache.rs::host_package_steps_take_their_files_from_the_cache"
+
+[[point]]
+text = "A cached entry that is not a regular file with a listed sha256 is dropped before the install; a replacement that the install downloads is stored (stub install, no package server)."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_cache.rs::a_cached_file_that_does_not_match_the_list_is_dropped"
+
+[[point]]
+text = "A downloaded file not in the list is named with its hash after the download and nothing is saved; rejected cache bytes print no hash."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_cache.rs::a_new_package_version_is_named_after_the_download_and_not_saved"
+
+[[point]]
+text = "apt-get install runs with the image index first and apt-get update only after it failed, keeping three refreshes; every apt call stays in the bounded loop; no new shell file or secret."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_retries.rs::host_package_installer_retries_and_skips_installed_packages"
+
+[[point]]
+text = "The checksum list lives in the workflow (a gate path), and the install order and timeout budget are pinned."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/apt_cache.rs::host_package_files_are_checked_against_the_repository_list"
+
+[[point]]
+text = "Pool and self-hosted runs keep the cache steps off, with one restore and one save around each installer."
+state = "proved"
+proof = "rust/plangraph-cli/tests/ci_workflow_rules/queue_pool_runs.rs::queue_pool_runs_keep_cargo_and_python_state_to_the_run"
+
+[[point]]
+text = "Live: seconds of the step before and after."
+state = "live"
+proof = "the seconds of the step Install protobuf compiler in the first main run after the merge, against the failed run 53112929297"

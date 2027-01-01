@@ -1,6 +1,7 @@
 //! GitHub CI suite selection, gate verdict and full-run evidence.
 
 mod affected;
+mod affected_fit;
 mod args;
 mod by_base;
 mod command;
@@ -22,9 +23,12 @@ mod preflight_disk;
 mod preflight_session;
 pub(crate) mod repository_guards;
 mod selection;
+mod selection_text;
 mod test_loss;
 pub(crate) use test_loss::lost as lost_tests;
 
+#[cfg(test)]
+mod affected_fit_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
@@ -54,5 +58,5 @@ pub(crate) fn local_selection(paths: &[String], full: bool, affected: bool) -> S
     if affected {
         selected = selection::budget(Some(paths), selected);
     }
-    command::write_selection(selected, affected, &[], None, None)
+    selection_text::write_selection(selected, affected, false, &[], None, None)
 }

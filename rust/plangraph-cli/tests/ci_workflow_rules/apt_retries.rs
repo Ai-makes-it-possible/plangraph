@@ -133,11 +133,19 @@ fn host_package_steps_share_the_bounded_installer() {
         assert_eq!(step["uses"], "./.github/actions/bounded-step", "{id}");
         assert_eq!(step["with"], install["with"], "{id}");
         assert!(step["continue-on-error"].is_null(), "{id}");
+        assert_eq!(
+            job_steps[at + 1]["name"]
+                .as_str()
+                .unwrap()
+                .split(' ')
+                .next(),
+            Some("Save")
+        );
         if next.is_empty() {
             assert!(step["if"].is_null(), "{id}");
         } else {
-            assert_eq!(job_steps[at + 1]["name"], next, "{id}");
-            assert_eq!(step["if"], job_steps[at + 1]["if"], "{id}");
+            assert_eq!(job_steps[at + 2]["name"], next, "{id}");
+            assert_eq!(step["if"], job_steps[at + 2]["if"], "{id}");
         }
     }
 }
@@ -190,11 +198,13 @@ sudo() {
         ),
         (
             "jail",
-            ["0", "0", "0", "3", "0"],
+            ["0", "0", "0", "3", "3"],
             "update repair update repair update",
             false,
         ),
+        ("jail", ["0", "0", "0", "0", "0"], "update install", true),
     ] {
+        let home = tempfile::tempdir().unwrap();
         let keys = [
             "CI_SELF_HOSTED_RUN",
             "HAVE_PROGRAM",
@@ -207,6 +217,9 @@ sudo() {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("CI_APT_TARGET", target)
+            .env("HOME", home.path())
+            .env("GITHUB_WORKSPACE", home.path())
+            .env("RUNNER_TEMP", home.path())
             .envs(keys.into_iter().zip(flags))
             .output()
             .unwrap();
@@ -224,5 +237,9 @@ sudo() {
     }
 }
 
+#[path = "apt_cache.rs"]
+pub(crate) mod apt_cache;
 #[path = "cache_warm.rs"]
 mod cache_warm;
+#[path = "fixture_cache.rs"]
+mod fixture_cache;
