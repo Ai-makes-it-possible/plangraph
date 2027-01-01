@@ -95,6 +95,8 @@ impl Keeper {
             .env("HOME", self.root.path())
             .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
             .env("PG_KEEPER_PYTHON", test_python::command().get_program())
+            // A fixture that sets up a controller writes this file; without it there is no watch.
+            .env("PG_LANDING_HOSTS", self.root.path().join("hosts.json"))
             .env_remove("PG_KEEPER_REQUIRE_DEPLOYMENT_SCHEMA");
     }
 
