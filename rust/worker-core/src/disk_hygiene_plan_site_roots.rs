@@ -3,8 +3,8 @@ use super::{Candidate, HygieneReport};
 #[path = "disk_hygiene_review_roots.rs"]
 mod review;
 use crate::disk_hygiene::HYGIENE_IDLE;
-pub(super) use review::extra_review_roots;
 use crate::{automatic_reap, cleanup_policy::Policy, idle_targets::discovery_probe};
+pub(super) use review::extra_review_roots;
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -219,7 +219,8 @@ pub(super) fn scratch_age(path: &Path) -> Option<Duration> {
         })
     };
     if test_scratch_name(name) && path.is_dir() {
-        return (test_scratch_layout(path) || generated_tempdir(name, path)).then_some(HYGIENE_IDLE);
+        return (test_scratch_layout(path) || generated_tempdir(name, path))
+            .then_some(HYGIENE_IDLE);
     }
     if has_prefix(&["pg-", "memgraph-", "native-writer-e2e-", "alphafix-"]) {
         Some(Duration::from_secs(6 * 3600))
@@ -239,7 +240,9 @@ pub(super) fn generated_tempdir(name: &str, path: &Path) -> bool {
     let named = name
         .strip_prefix(".tmp")
         .is_some_and(|rest| generated(rest, 6))
-        || name.strip_prefix("tmp").is_some_and(|rest| generated(rest, 8));
+        || name
+            .strip_prefix("tmp")
+            .is_some_and(|rest| generated(rest, 8));
     named
         && path
             .join(".git")

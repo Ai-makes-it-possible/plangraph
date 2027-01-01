@@ -12,7 +12,13 @@ fn generated_test_folders_are_scratch_after_a_day_and_a_checkout_is_not() {
         assert!(generated_tempdir(name, &dir), "{name}");
         assert_eq!(scratch_age(&dir), Some(HYGIENE_IDLE), "{name}");
     }
-    for name in [".tmpAb12C", ".tmpAb12Cd3", "tmpAb12Cd3", "tmp-Ab12Cd34", "mytmpAb12Cd"] {
+    for name in [
+        ".tmpAb12C",
+        ".tmpAb12Cd3",
+        "tmpAb12Cd3",
+        "tmp-Ab12Cd34",
+        "mytmpAb12Cd",
+    ] {
         let dir = root.path().join(name);
         fs::create_dir(&dir).unwrap();
         assert!(!generated_tempdir(name, &dir), "{name}");

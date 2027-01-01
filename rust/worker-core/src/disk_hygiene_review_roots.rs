@@ -80,7 +80,7 @@ pub(super) fn review_roots(
 }
 
 /// Review clone parents that are not also hand-writer roots.
-pub(super) fn extra_review_roots(
+pub(in crate::disk_hygiene) fn extra_review_roots(
     roots: &[PathBuf],
     writers: &[PathBuf],
     policy: &Policy,
@@ -92,4 +92,3 @@ pub(super) fn extra_review_roots(
         .filter(|root| !writers.contains(root))
         .collect()
 }
-
