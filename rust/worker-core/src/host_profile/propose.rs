@@ -146,6 +146,17 @@ fn fastest_first(measured: &[Measured]) -> Vec<&Measured> {
     drives
 }
 
+/// The Windows drive letter a WSL work mount is named for: `pgwork-e` and `pgworke` are on E:.
+/// A display hint for Telemetry only: a proposal, a floor and an alarm use evidence, never this.
+pub fn backing_letter(mount: &Path) -> Option<char> {
+    let tail = mount.file_name()?.to_str()?.strip_prefix("pgwork")?;
+    let mut chars = tail.strip_prefix('-').unwrap_or(tail).chars();
+    match (chars.next(), chars.next()) {
+        (Some(letter), None) if letter.is_ascii_lowercase() => Some(letter),
+        _ => None,
+    }
+}
+
 /// Profile text for `host`: every measured drive, the fastest first, each with the floor that
 /// keeps its real drive from filling, and every role picking its first drive with room.
 /// The text is parsed before it is returned, so it is always a valid profile.

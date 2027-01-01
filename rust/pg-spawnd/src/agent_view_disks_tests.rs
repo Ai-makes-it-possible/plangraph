@@ -360,6 +360,7 @@ fn profiled_rows(
             alarm_free_gb: None,
             cleanup_free_gb: None,
             ssd: false,
+            exclude: None,
             wsl: letter.map(|letter| WslDisk {
                 vhdx: format!("{letter}:\\fixture.vhdx"),
                 task: "fixture".into(),
