@@ -311,9 +311,9 @@ run-cache removals alongside hand-writer proposals. See
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
 `~/.config/plangraph/disk-hygiene.env`. Review dry-run output before enabling.
-Repeat `--root` for additional worktree roots. Configured worktree mounts and
-existing state worktree roots are included automatically. Each filesystem is
-compared with its own thresholds. An unavailable root raises the alarm while
+Repeat `--root` for more worktree roots or explicit `review` directories.
+Configured worktree mounts and existing state roots are included automatically.
+Each filesystem has its own thresholds. An unavailable root raises the alarm while
 the other filesystems are still swept. Set `PLANGRAPH_SPAWN_STATE` when records live
 outside the default state directory.
 Threshold options are `--alarm-free-bytes` (default `5368709120`, 5 GiB) and
@@ -328,8 +328,8 @@ stopping at 2 GiB free. The spawner owns admission and runtime stopping;
 this timer reports pressure and reclaims idle rebuildable state.
 Live deployment is separate from repository validation.
 
-The daily `pg-worktree-sweep.timer` runs hand-writer cleanup before the
-`pg-worktree-sweep --reap` approval report.
+The daily `pg-worktree-sweep.timer` runs
+[hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup) before the approval report.
 Install its service and timer, the binary, mint a mode-0600 unscoped `sweep`
 token at `~/.config/plangraph/sweep.token`, run `deploy/bootstrap.sh` to create
 `~/.config/plangraph/disk-hygiene.env` (with `PG_SWEEP_CLAIMS_READER`, `PG_URL`,
@@ -868,7 +868,7 @@ An assignment in an environment file that a shipped unit reads, including
 `pg-spawnd-serve.service`, overrides the profile default.
 An unreadable or malformed hand-writer settings file stops disk hygiene and skips hand-writer cleanup in host-sync.
 Host-sync checks verified inactive run caches and publishes the settings fault in its cache receipt.
-The pressure sampler measures explicitly configured roots and reports the settings error.
+The pressure sampler measures explicit roots and reports settings errors. Disk hygiene raises an alarm when a writer root cannot be listed.
 
 A line the operator wrote in `plangraph.env` wins over the profile: the generated
 block leaves out its key, so no key stands twice. Before the installer replaces

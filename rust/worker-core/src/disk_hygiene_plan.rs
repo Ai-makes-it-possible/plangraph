@@ -76,8 +76,9 @@ pub struct Ranked {
     target: bool,
     /// The size an earlier pass measured for a directory that has not changed since.
     cached: Option<u64>,
-    /// An earlier pass already came this far: taken after the others of the same size.
+    /// An earlier pass already came this far.
     wrapped: bool,
+    hint: Option<u64>,
     work: usize,
     spent: Duration,
 }
@@ -90,7 +91,7 @@ impl Ranked {
 
     /// The size this row is ordered by.
     fn size(&self) -> u64 {
-        self.estimate().unwrap_or(0)
+        self.estimate().or(self.hint).unwrap_or(0)
     }
 
     pub fn complete(&self) -> bool {

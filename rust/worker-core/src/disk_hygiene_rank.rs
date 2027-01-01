@@ -85,7 +85,8 @@ pub(super) fn rank_slices(
 ) -> Option<PathBuf> {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    let mut left = budget.rank_entries;
+    let spent = rows.iter().map(|(_, row)| row.work).sum();
+    let mut left = budget.rank_entries.saturating_sub(spent);
     let mut reached = None;
     for targets in [true, false] {
         let mut turns: Vec<usize> = (0..rows.len())
@@ -122,13 +123,49 @@ pub(super) fn rank_slices(
         }
     }
     rows.sort_by(|(a, ra), (b, rb)| {
-        (ra.late, !ra.target, rb.size(), ra.wrapped, &a.path).cmp(&(
-            rb.late,
-            !rb.target,
-            ra.size(),
-            rb.wrapped,
-            &b.path,
-        ))
+        let order = |item: &Candidate, row: &Ranked| {
+            (
+                row.late,
+                !row.target,
+                !item.hand_writer,
+                std::cmp::Reverse(row.size()),
+            )
+        };
+        order(a, ra).cmp(&order(b, rb)).then(a.path.cmp(&b.path))
     });
     reached
+}
+
+/// The cursor rotates non-target measurements without changing reclamation order.
+#[test]
+fn non_targets_reclaim_largest_first_across_the_measurement_cursor() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let [large, small] = ["large", "small"].map(|name| {
+        let path = root.join(name);
+        fs::create_dir(&path).unwrap();
+        Candidate::new(path, root.to_path_buf(), std::time::SystemTime::now()).unwrap()
+    });
+    let large_path = large.path.clone();
+    let mut rows = [
+        (
+            large,
+            Ranked {
+                cached: Some(8192),
+                wrapped: true,
+                ..Ranked::default()
+            },
+        ),
+        (
+            small,
+            Ranked {
+                cached: Some(4096),
+                ..Ranked::default()
+            },
+        ),
+    ];
+    let start = Instant::now();
+    let budget = Budget::new(start, &Instant::now);
+    rank_slices(&mut rows, &budget, start + budget.rank_for, false, None);
+    assert_eq!(rows[0].0.path, large_path);
 }

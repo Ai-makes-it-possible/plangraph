@@ -438,9 +438,15 @@ fn load_policy() -> io::Result<cleanup_policy::Policy> {
 /// Keep untrusted command errors and filenames on one escaped log line through JSON serialization.
 pub(crate) fn keep(report: &mut Report, path: &Path, error: io::Error) {
     let reason = format!("{}: {error}", path.display());
-    if error
-        .get_ref()
-        .is_some_and(|cause| cause.is::<Unavailable>())
+    let cause = error.get_ref();
+    let authority = cause.and_then(|cause| cause.downcast_ref::<Unavailable>());
+    if authority.is_some_and(|failure| failure.blocks_pass) {
+        report
+            .automatic
+            .blocking_error
+            .get_or_insert_with(|| reason.clone());
+    }
+    if authority.is_some() || cause.is_some_and(|cause| cause.is::<hand_writer::StatusUnreadable>())
     {
         report.error.get_or_insert_with(|| reason.clone());
     }
@@ -457,9 +463,17 @@ pub(crate) fn keep(report: &mut Report, path: &Path, error: io::Error) {
 struct Unavailable {
     context: &'static str,
     source: io::Error,
+    blocks_pass: bool,
 }
 
 /// Retain a path and mark the pass failed when its safety authority cannot be read.
 fn unavailable(context: &'static str, source: io::Error) -> io::Error {
-    io::Error::new(source.kind(), Unavailable { context, source })
+    io::Error::new(
+        source.kind(),
+        Unavailable {
+            context,
+            source,
+            blocks_pass: true,
+        },
+    )
 }

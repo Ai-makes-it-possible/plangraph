@@ -280,3 +280,64 @@ fn post_rename_inventory_ignores_only_the_pinned_descriptor() {
     assert!(!target.exists());
     assert!(pending(&clone).unwrap().is_none());
 }
+
+/// A rebuilt original name keeps the parked copy when the fresh checkout scan finds activity.
+#[test]
+fn rebuilt_output_requires_fresh_process_evidence() {
+    let (_temp, clone, target, id) = fixture();
+    let scans = std::cell::Cell::new(0);
+    let result = reclaim(
+        &clone,
+        &target,
+        id,
+        false,
+        None,
+        || Ok(()),
+        |parked| {
+            scans.set(scans.get() + 1);
+            if scans.get() == 1 {
+                fs::create_dir(&target)?;
+                fs::write(target.join("replacement"), "new")?;
+                Ok(())
+            } else {
+                let state = File::open(parked.parent().unwrap())?;
+                assert_eq!(load(&state)?.deleting, Some(true));
+                Err(io::Error::other("checkout became busy"))
+            }
+        },
+    );
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("checkout became busy"));
+    assert_eq!(scans.get(), 2);
+    assert!(target.join("replacement").is_file());
+    let (_, parked) = pending(&clone).unwrap().unwrap();
+    assert!(parked.join("nested/artifact").is_file());
+}
+
+/// The replacement scan can move the parked directory, so check its name before unlinking.
+#[test]
+fn rebuilt_output_rescan_keeps_a_moved_parked_directory_intact() {
+    let (_temp, clone, target, id) = fixture();
+    let moved = clone.join("moved-output");
+    let mut scanned = false;
+    let result = reclaim(
+        &clone,
+        &target,
+        id,
+        false,
+        None,
+        || Ok(()),
+        |parked| {
+            if scanned {
+                fs::rename(parked, &moved)
+            } else {
+                scanned = true;
+                fs::create_dir(&target)
+            }
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read(moved.join("nested/artifact")).unwrap(), b"keep");
+}

@@ -245,8 +245,10 @@ and the disk hygiene apply or preview pass. Host-sync can still reclaim
 independently verified run caches.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
-approval report. Unavailable hand-writer safety evidence fails this pre-start
-command and stops the approval report for that timer run. The pass uses GitHub
+approval report. An unreadable clone index or parking receipt keeps that clone
+and records an error in the hand-writer report. The approval command still runs.
+A root listing I/O failure, unreadable pins or a failed report write stops the
+pre-start command. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
 directory and complete evidence for the cleanup account's live processes.
@@ -258,8 +260,10 @@ The output moves atomically into private checkout-local recovery state before th
 pass rechecks the whole checkout, including the parked output. A live reference
 or incomplete process read restores intact output when the old name is free.
 If that name is occupied, the pass keeps the parked directory and reports its
-location. The receipt records the start of deletion before contents are
-unlinked. Recovery applies the current protection globs to each parked
+location. After syncing the deletion receipt, the pass checks the original name.
+A replacement triggers a fresh whole-checkout process scan. The pass checks
+the parked directory's identity and mount boundaries before unlinking contents.
+Recovery applies the current protection globs to each parked
 descendant at its original path. A match leaves the output intact or parked.
 The same identity-checked rename and descriptor-relative deletion primitives
 also serve the per-drive cleanup of configured Cargo targets.
@@ -301,7 +305,9 @@ The reserved default substrings protect paths that contain them.
 
 The clean checkout check includes untracked files, and, for a clone removal or
 the `host-sync` pass, ignored files. An unreadable
-status keeps the checkout with reason `status_unreadable` and the pass continues.
+status keeps the checkout with reason `status_unreadable`. The pass keeps
+inspecting siblings and reports a failure. An unreadable checkout or corrupt
+parking receipt likewise keeps that clone, names it and fails the report.
 The reaper reports nested Git checkouts and independently checks every one
 before removing an enclosing clone. An ignored nested checkout can pass after
 those checks. Cargo cache removal still requires a wholly ignored target marked
@@ -322,15 +328,19 @@ considers only the caches.
 The Linux hygiene pass uses its own host release switch and first-pass preview.
 See [host tools](host-tools.md#host-deletion-release).
 
-`pg-disk-hygiene --apply` uses the same configured roots for rebuildable
-`rust/target` and `node_modules` directories on each device below its cleanup
-floor. It verifies the Cargo cache tag and Git's ignored, untracked status for
+`pg-disk-hygiene --apply` checks standalone clones under every configured
+hand-writer root and review directory for a rebuildable `target/`. The
+hand-writer roots also supply `rust/target` and `node_modules`. Reclamation
+runs on devices below their cleanup floor. It verifies the Cargo cache tag and Git's ignored, untracked status for
 the output. It checks processes, pins and runs across the checkout and honors
 existing Cargo leases. The newest modification inside the output must be more
 than two hours old, or more than 15 minutes old at or below the device's hold line.
 On a healthy device the pass keeps the output and uses a 24-hour idle boundary
 for its diagnostics.
 The pass keeps the checkout, including local edits and unpublished commits.
+A vanished entry is skipped and an unreadable candidate is kept and named.
+After parking output the pass checks processes across the whole checkout. It
+refreshes that check after syncing the deletion receipt and before unlinking.
 A probe that runs out of time keeps the target as `run_budget`.
 Hygiene samples each configured filesystem even when it has no eligible output.
 See [device reporting](operations/worker-disks.md#reclamation-and-reporting).

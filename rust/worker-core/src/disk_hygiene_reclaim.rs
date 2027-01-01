@@ -57,6 +57,7 @@ pub fn reclaim_in_order(
     let ranking_end = budget.start + budget.rank_for;
     let begin = now();
     let initial = (checks.inventory)(ranking_end);
+    let inventory_available = initial.is_ok();
     report
         .stage_durations
         .insert("inventory", now().duration_since(begin).as_secs_f64());
@@ -70,8 +71,9 @@ pub fn reclaim_in_order(
     }
     let apply = !report.summary.dry_run;
     let hand_writer_apply = crate::automatic_reap::hand_writer_apply();
-    let mut scan = Scan::load(state);
-    let (mut rows, protected) = protected_rows(report, candidates, &initial, &scan, budget, checks);
+    let mut scan = Scan::load(state, report);
+    let (mut rows, protected) =
+        protected_rows(report, candidates, &initial, &mut scan, budget, checks);
     usable &= protected;
     let mut seen: BTreeSet<_> = rows.iter().map(|(item, _)| item.path.clone()).collect();
     let mut proof: Option<FinalProof> = None;
@@ -119,7 +121,7 @@ pub fn reclaim_in_order(
             let reached = rank_slices(&mut rows, budget, ranking_end, false, None);
             scan.stopped_at(reached);
             // Kept now: the pass may be stopped before its end.
-            keep(&mut scan, &rows, report);
+            keep(&mut scan, &rows, report, inventory_available);
         } else {
             refresh_with_lease(
                 &mut rows,
@@ -384,7 +386,7 @@ pub fn reclaim_in_order(
     if !others_run && usable {
         run_between(report, &mut free, checks, after_targets);
     }
-    keep(&mut scan, &rows, report);
+    keep(&mut scan, &rows, report, inventory_available);
     for (item, row) in rows {
         if removed.contains(&item.path) {
             continue;

@@ -16,6 +16,8 @@ pub struct AutomaticDetails {
     pub(super) removed: Vec<Removal>,
     pub(super) nested: Vec<String>,
     file: Option<PathBuf>,
+    #[serde(skip)]
+    pub(super) blocking_error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -25,6 +27,11 @@ pub(super) struct Removal {
 }
 
 impl AutomaticDetails {
+    /// Return a failure that prevents the scheduled approval command from running.
+    pub fn blocking_error(&self) -> Option<&str> {
+        self.blocking_error.as_deref()
+    }
+
     /// Record a skipped lock acquisition in the bounded summary.
     pub(super) fn busy() -> Self {
         Self {
@@ -49,6 +56,10 @@ impl AutomaticDetails {
     pub(crate) fn publish(report: &mut Report, state: &Path, name: &str, description: &str) {
         if let Err(error) = Self::persist(report, state, name) {
             let fault = format!("{description} unavailable: {error}");
+            report
+                .automatic
+                .blocking_error
+                .get_or_insert_with(|| fault.clone());
             if report.error.is_some() {
                 report.skipped.insert(0, fault);
             } else {

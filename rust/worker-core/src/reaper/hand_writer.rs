@@ -2,6 +2,7 @@
 use super::{
     checkout_target_paths, hand_writer_report::AutomaticDetails, has_checkout_target, keep,
     reject_protected, root_io, unavailable, with_cleanup, Cleanup, CleanupBusy, Mode, PullReader,
+    Unavailable,
 };
 use crate::{disk_hygiene::Report, main_target::checked_branch, reap_journal, sweep_facts};
 #[path = "hand_writer_git.rs"]
@@ -24,6 +25,26 @@ use std::{
 };
 
 const ROOTS_ENV: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+
+/// Retain an unreadable candidate and mark the report failed while the timer proceeds.
+fn candidate_unavailable(context: &'static str, source: io::Error) -> io::Error {
+    io::Error::new(
+        source.kind(),
+        Unavailable {
+            context,
+            source,
+            blocks_pass: false,
+        },
+    )
+}
+
+/// Use the same reportable failure for discovery and the final clone proof.
+fn pending_output(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
+    crate::hand_writer_output::pending(clone).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => error,
+        _ => candidate_unavailable("parked output unavailable", error),
+    })
+}
 
 /// Resolve the environment file read by the installed units, even under a custom XDG config.
 pub(crate) fn hand_writer_environment(
@@ -207,9 +228,23 @@ impl Pass<'_> {
     fn inspect_root(&self, root: &Path, mode: Mode, report: &mut Report) -> io::Result<()> {
         self.cleanup.validate_root(root)?;
         validate_hand_writer_root(root).map_err(root_io)?;
-        for entry in fs::read_dir(root).map_err(root_io)? {
+        let entries = fs::read_dir(root)
+            .map_err(root_io)?
+            .map(|entry| entry.map(|entry| entry.path()));
+        self.inspect_entries(root, mode, report, entries)
+    }
+
+    /// Inspect each discovered clone without hiding failures of the root iterator.
+    pub(super) fn inspect_entries(
+        &self,
+        root: &Path,
+        mode: Mode,
+        report: &mut Report,
+        entries: impl IntoIterator<Item = io::Result<PathBuf>>,
+    ) -> io::Result<()> {
+        for entry in entries {
             self.cleanup.check_time()?;
-            let clone = entry.map_err(root_io)?.path();
+            let clone = entry.map_err(root_io)?;
             if let Err(error) = self.reap_clone(root, &clone, mode, report) {
                 keep(report, &clone, error);
             }
@@ -226,19 +261,33 @@ impl Pass<'_> {
         report: &mut Report,
     ) -> io::Result<()> {
         reject_protected(clone)?;
-        self.cleanup.directory_metadata(root, clone)?;
+        self.cleanup
+            .directory_metadata(root, clone)
+            .map_err(|error| {
+                if error.raw_os_error().is_some() && error.kind() != io::ErrorKind::NotFound {
+                    candidate_unavailable("checkout metadata unreadable", error)
+                } else {
+                    error
+                }
+            })?;
         let has_target = has_checkout_target(clone);
-        if !clone
-            .join(".git")
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_dir())
-        {
+        let git = match clone.join(".git").symlink_metadata() {
+            Ok(meta) => meta.is_dir(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(candidate_unavailable(
+                    "checkout Git metadata unreadable",
+                    error,
+                ))
+            }
+        };
+        if !git {
             if mode == Mode::TargetsOnly && !has_target {
                 return Ok(());
             }
             return Err(io::Error::other("not a standalone clone"));
         }
-        let pending = crate::hand_writer_output::pending(clone)?;
+        let pending = pending_output(clone)?;
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
             return Ok(());
         }

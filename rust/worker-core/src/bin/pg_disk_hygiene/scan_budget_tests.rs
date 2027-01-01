@@ -318,3 +318,28 @@ fn a_bad_state_file_is_replaced() {
     fixture.pass(&Budget::new(start, &Instant::now), quiet, vec![]);
     assert!(fixture.scan_state()["entries"].is_object());
 }
+
+/// A malformed persisted position is reported before the pass starts over.
+#[test]
+fn a_damaged_scan_position_is_reported() {
+    if !support::isolated_test(|_| {}) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fs::create_dir(&fixture.state).unwrap();
+    fs::write(
+        fixture.state.join(SCAN_STATE),
+        r#"{"entries":{},"cursor":"relative"}"#,
+    )
+    .unwrap();
+    let report = fixture.pass(&Budget::new(Instant::now(), &Instant::now), quiet, vec![]);
+    assert!(
+        report
+            .summary
+            .skipped
+            .iter()
+            .any(|line| line.contains("scan state reset")),
+        "{report:?}"
+    );
+    assert_ne!(fixture.scan_state()["cursor"], "relative");
+}

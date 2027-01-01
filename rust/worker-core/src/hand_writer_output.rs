@@ -45,7 +45,16 @@ pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
     }
     let git = directory_at(&open_owned_directory(clone)?, Path::new(".git"))?;
     let state = directory_at(&git, Path::new(STATE))?;
-    let record = load(&state)?;
+    let record = match load(&state) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            parked.symlink_metadata()?;
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "parked output receipt missing",
+            ));
+        }
+        result => result?,
+    };
     checked_directory(&state, Path::new(PARKED), record.identity)?;
     Ok(Some((clone.join(record.original), parked)))
 }
@@ -130,7 +139,7 @@ pub(crate) fn reclaim(
     recovery: bool,
     end: Option<Instant>,
     before_rename: impl FnOnce() -> io::Result<()>,
-    check_processes: impl FnOnce(&Path) -> io::Result<()>,
+    mut check_processes: impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     before_rename()?;
     in_time(end)?;
@@ -187,12 +196,15 @@ pub(crate) fn reclaim(
     };
 
     let parked_path = state_path.join(parked);
-    let eligible = (|| {
-        require_location(&output, &parked_path)?;
+    let mut check = || {
         crate::disk_runtime::with_cleanup_fds(
             [&checkout, &git, &state, &parent, &output, lock.file()],
             || check_processes(&parked_path),
-        )?;
+        )
+    };
+    let eligible = (|| {
+        require_location(&output, &parked_path)?;
+        check()?;
         require_location(&parent, original.parent().unwrap())?;
         // The descriptor alias with a trailing dot walks the held directory, never its old name.
         crate::cleanup_policy::Policy::load()?.check_relocated(
@@ -227,14 +239,25 @@ pub(crate) fn reclaim(
         }
         return Err(reason);
     }
-    // All content access is relative to the held directory. The final unlink removes only the
-    // empty directory at the still-verified parked name.
     require_location(&output, &parked_path)?;
-    crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
+    in_time(end)?;
     if record.deleting != Some(true) {
         record.deleting = Some(true);
         save(&state, &record, end)?;
     }
+    // A build can recreate the original name while the deletion receipt is syncing.
+    require_location(&parent, original.parent().unwrap())?;
+    in_time(end)?;
+    match descriptor_path(&parent).join(leaf).symlink_metadata() {
+        Ok(_) => (),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    check()?;
+    // The process scan can outlast a move or mount at the parked name.
+    crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
+    checked_directory(&state, parked, id)?;
+    require_location(&output, &parked_path)?;
     remove_contents(&output, end)?;
     checked_directory(&state, parked, id)?;
     unlink(&state, parked, libc::AT_REMOVEDIR)?;
