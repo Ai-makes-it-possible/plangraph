@@ -53,7 +53,7 @@ fn execute(
         .ok_or_else(|| io::Error::other("HOME unset"))?;
     let units = sweep_facts::systemd_user_dir()?;
     let writer_roots = pg_worker_core::automatic_reap::hand_writer_roots()?;
-    execute_with(
+    let mut report = execute_with(
         args,
         release::ReleasePolicy::configured(),
         state,
@@ -80,7 +80,17 @@ fn execute(
             ))
         },
         cargo_build_target::inventory(),
-    )
+    )?;
+    if args.iter().any(|arg| arg == "--apply") {
+        // A pass that freed a lot gives the space back to the disk image.
+        let lines = pg_worker_core::disk_hygiene_trim::trim_mounts(
+            report.summary.freed_bytes,
+            &work_disks::configured_mounts(),
+            pg_worker_core::disk_hygiene_trim::fstrim,
+        );
+        report.summary.actions.extend(lines);
+    }
+    Ok(report)
 }
 
 #[cfg(target_os = "linux")]
@@ -179,6 +189,9 @@ mod review_cache_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/hand_writer_tests.rs"]
 mod hand_writer_tests;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/idle_clone_tests.rs"]
+mod idle_clone_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/linux_pass_tests.rs"]
 mod tests;

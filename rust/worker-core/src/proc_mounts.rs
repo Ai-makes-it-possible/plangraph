@@ -108,6 +108,14 @@ pub(crate) fn read(pid: &Path) -> io::Result<Vec<Mount>> {
     parse(&std::fs::read(pid.join("mountinfo"))?)
 }
 
+/// Select the deepest mount containing a process path.
+pub(crate) fn mount_for_path<'a>(mounts: &'a [Mount], name: &Path) -> Option<&'a Mount> {
+    mounts
+        .iter()
+        .filter(|mount| name.starts_with(&mount.point))
+        .max_by_key(|mount| mount.point.components().count())
+}
+
 /// The paths in this namespace (`ours`) where `name`, as a process with mount table `theirs`
 /// names it, is reachable. `None` when no mount here shows `dev`, the device of the named
 /// object: nothing under this namespace's paths can be that object.
@@ -120,11 +128,7 @@ pub(crate) fn host_paths(
     if !ours.iter().any(|mount| mount.dev == dev) {
         return None;
     }
-    let Some(mount) = theirs
-        .iter()
-        .filter(|mount| name.starts_with(&mount.point))
-        .max_by_key(|mount| mount.point.components().count())
-    else {
+    let Some(mount) = mount_for_path(theirs, name) else {
         return Some(vec![]);
     };
     if mount.dev != dev {

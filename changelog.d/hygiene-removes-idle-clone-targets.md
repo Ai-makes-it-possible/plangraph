@@ -1,0 +1,1 @@
+- Remove the `rust/target` of hand-writer clones idle for 24 hours at any free space, oldest first, unless a process of any kind uses the clone.

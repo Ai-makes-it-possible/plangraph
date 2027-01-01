@@ -354,6 +354,11 @@ within an hour although a fresh reading of the named filesystem shows more than
 above 85% used, naming the five largest directories that `pg-disk-hygiene`
 measured on it.
 
+`disk.builds-held` alarms `overseer` and `orchestrator` while the host's own pressure
+record (`disk-build-pressure.json`, written every 20 seconds) shows a Cargo or rustc
+stopped for more than ten minutes. It reads that file on the host that holds the builds,
+so the alarm does not wait for the host-link or watchdog outbox to deliver.
+
 `install.current` warns when an installed program differs from the release receipt
 of this host, or the receipt's Rust source differs from the checkout's
 `origin/main`.
