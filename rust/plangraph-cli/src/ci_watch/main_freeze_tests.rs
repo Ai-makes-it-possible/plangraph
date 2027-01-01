@@ -60,6 +60,10 @@ impl Effects for Fake {
             .copied()
             .ok_or_else(|| "no run".into())
     }
+    /// Treat the fixture's latest unfinished attempt as still stalled.
+    fn still_stalled(&mut self, run: u64, attempt: u32, _: i64) -> Result<bool, String> {
+        Ok(self.attempts(run)? == (attempt, false))
+    }
     fn diagnose(&mut self, run: u64, _: u32) -> Diagnosis {
         self.diagnosis.get(&run).cloned().unwrap_or_default()
     }
@@ -238,6 +242,32 @@ fn cancelled_or_missing_job_runs_get_one_full_rerun_and_a_second_spends_the_budg
     assert!(alert.detail.contains("run 6 attempt 2"));
 }
 
+/// An active or superseded attempt cannot cause another rerun or consume its budget.
+#[test]
+fn recovery_waits_when_an_older_failure_has_a_newer_active_attempt() {
+    let mut fx = Fake::default();
+    let mut state = FreezeState::default();
+    let a = red(
+        vec![blocking(
+            7,
+            1,
+            vec![Failure::Workflow { attempt: 1 }],
+            false,
+        )],
+        100,
+    );
+    for latest in [(2, false), (2, true), (1, false)] {
+        fx.attempts.insert(7, latest);
+        run_step(&mut state, &a, &mut fx);
+        assert!(fx.requests.is_empty());
+        assert!(state.budgets.is_empty());
+        assert!(state.pending.is_none());
+    }
+    fx.attempts.insert(7, (1, true));
+    run_step(&mut state, &a, &mut fx);
+    assert_eq!(fx.requests, vec![(7, Kind::RerunAll)]);
+}
+
 #[test]
 fn a_hung_attempt_is_cancelled_then_rerun_once_and_a_second_hang_spends_the_budget() {
     let mut fx = Fake::default();
@@ -308,6 +338,7 @@ fn a_request_github_refuses_stays_red_and_alerts_routing_with_the_ref_released()
         ..Fake::default()
     };
     fx.diagnosis.insert(5, flake_diag());
+    fx.attempts.insert(5, (1, true));
     let mut state = FreezeState::default();
     run_step(
         &mut state,
@@ -364,6 +395,26 @@ fn a_lost_response_waits_ten_minutes_then_is_unresolved_alerted_and_the_next_run
 }
 
 #[test]
+fn a_late_cancellation_gets_one_rerun_after_completion() {
+    let mut fx = Fake::default();
+    fx.attempts.insert(5, (1, false));
+    let mut state = FreezeState::default();
+    let sample = |at, stalled| red(vec![blocking(5, 1, vec![], stalled)], at);
+    run_step(&mut state, &sample(100, true), &mut fx);
+    run_step(&mut state, &sample(100 + RECONCILE_SECS, true), &mut fx);
+    assert_eq!(state.unresolved.len(), 1);
+    assert_eq!(fx.requests, vec![(5, Kind::Cancel)]);
+    fx.attempts.insert(5, (1, true));
+    fx.conclusion = Some("cancelled".into());
+    let complete = sample(101 + RECONCILE_SECS, false);
+    run_step(&mut state, &complete, &mut fx);
+    assert!(state.unresolved.is_empty());
+    assert_eq!(state.budgets[&5].stall, 2);
+    run_step(&mut state, &complete, &mut fx);
+    assert_eq!(fx.requests, vec![(5, Kind::Cancel), (5, Kind::RerunAll)]);
+}
+
+#[test]
 fn a_run_id_none_alerts_and_alerts_are_raised_once() {
     let mut fx = Fake::default();
     let mut state = FreezeState::default();
@@ -374,6 +425,7 @@ fn a_run_id_none_alerts_and_alerts_are_raised_once() {
     assert!(fx.requests.is_empty());
 }
 
+/// Model an attempt that has yet to report any completed work.
 fn attempt(status: &str, started: i64) -> Attempt {
     Attempt {
         number: 1,
@@ -381,11 +433,13 @@ fn attempt(status: &str, started: i64) -> Attempt {
         conclusion: None,
         started,
         concluded: 0,
+        completion_times: vec![],
         tier: "hosted".into(),
         jobs: vec![],
     }
 }
 
+/// Recent attempt starts and completed work both keep the red progress timer fresh.
 #[test]
 fn a_red_main_without_progress_alerts_after_thirty_minutes_and_a_young_attempt_is_progress() {
     let mut state = FreezeState::default();
@@ -415,7 +469,6 @@ fn a_red_main_without_progress_alerts_after_thirty_minutes_and_a_young_attempt_i
         .values()
         .any(|a| a.kind == "main_red_no_progress" && a.due == "routing"));
 
-    let mut state = FreezeState::default();
     let mut moving = red(list.clone(), 0);
     moving.runs = vec![Run {
         id: 5,
@@ -424,17 +477,22 @@ fn a_red_main_without_progress_alerts_after_thirty_minutes_and_a_young_attempt_i
         refname: "main".into(),
         fast: false,
     }];
-    refresh_alerts(&mut state, &moving, false);
     let mut later = red(list, NO_PROGRESS_SECS + 10);
-    later.runs = vec![Run {
-        id: 5,
-        event: "push".into(),
-        attempts: vec![attempt("in_progress", NO_PROGRESS_SECS)],
-        refname: "main".into(),
-        fast: false,
-    }];
-    refresh_alerts(&mut state, &later, false);
-    assert!(state.alerts.is_empty());
+    later.runs = moving.runs.clone();
+    for running in [
+        attempt("in_progress", NO_PROGRESS_SECS),
+        Attempt {
+            completion_times: vec![NO_PROGRESS_SECS],
+            ..attempt("in_progress", 0)
+        },
+    ] {
+        later.runs[0].attempts = vec![running];
+        let mut observed = FreezeState::default();
+        refresh_alerts(&mut observed, &moving, false);
+        refresh_alerts(&mut observed, &later, false);
+        assert_eq!(observed.last_progress, later.at);
+        assert!(observed.alerts.is_empty());
+    }
 }
 
 #[test]

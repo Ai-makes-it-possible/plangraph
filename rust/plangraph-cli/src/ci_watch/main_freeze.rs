@@ -1,7 +1,7 @@
 //! The main-freeze handler of the CI watcher (red-main design D3, D6): a fixed recovery table over the runs
 //! the main state function names as blocking, a budget per run, one action per ref at a time, each action
 //! reconciled by reading the run's attempts, and the alerts that go to routing with the party that is due.
-use crate::land::main_state::{Answer, Blocking, Failure, State};
+use crate::land::main_state::{stalled, Answer, Blocking, Failure, State};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -139,6 +139,8 @@ pub fn decide(
 pub trait Effects {
     /// The latest attempt number of the run and whether that attempt is completed.
     fn attempts(&mut self, run: u64) -> Result<(u32, bool), String>;
+    /// Recheck the inactivity of the named attempt and confirm it is still the latest unfinished attempt.
+    fn still_stalled(&mut self, run: u64, attempt: u32, bound_t: i64) -> Result<bool, String>;
     fn diagnose(&mut self, run: u64, attempt: u32) -> Diagnosis;
     fn latest_conclusion(&mut self, run: u64) -> Option<String>;
     fn request(&mut self, run: u64, kind: Kind) -> Result<(), String>;
@@ -183,13 +185,13 @@ fn describe(b: &Blocking) -> String {
     )
 }
 
-/// Progress tied to the blocking set: a blocking run's attempt that is queued or running and younger than T.
+/// Progress tied to the blocking set: a blocking run has an unfinished attempt within T of progress or start.
 fn progress(answer: &Answer, blocking: &[Blocking]) -> bool {
     blocking.iter().any(|b| {
         answer.runs.iter().filter(|r| r.id == b.run).any(|r| {
             r.attempts
                 .iter()
-                .any(|a| a.status != "completed" && answer.at - a.started < answer.bound_t)
+                .any(|a| a.status != "completed" && !stalled(a, answer.at, answer.bound_t))
         })
     })
 }
@@ -298,10 +300,13 @@ fn reconcile(
     };
     let (attempt, completed) = fx.attempts(p.run)?;
     let seen = match p.kind {
-        Kind::Cancel => completed,
+        Kind::Cancel => completed || attempt > p.attempts_before,
         _ => attempt > p.attempts_before,
     };
     if seen {
+        if p.kind == Kind::Cancel && attempt > p.attempts_before {
+            state.budgets.entry(p.run).or_default().stall = 2;
+        }
         state.pending = None;
         out.push(format!("reconciled {:?} run {}", p.kind, p.run));
         return Ok(true);
@@ -382,14 +387,38 @@ pub fn step(
     let unresolved: BTreeSet<u64> = state.unresolved.iter().map(|p| p.run).collect();
     for b in ordered {
         if unresolved.contains(&b.run) {
-            continue;
+            let Some(cancel) = state
+                .unresolved
+                .iter()
+                .find(|p| p.run == b.run && p.kind == Kind::Cancel)
+            else {
+                continue;
+            };
+            match fx.attempts(b.run) {
+                Ok((number, true)) if number == cancel.attempts_before => {}
+                Ok((number, _)) if number > cancel.attempts_before => {
+                    state.budgets.entry(b.run).or_default().stall = 2;
+                }
+                _ => continue,
+            }
+            state.alerts.remove(&format!(
+                "recovery_unresolved:{}:{:?}:{}",
+                cancel.run, cancel.kind, cancel.requested_at
+            ));
+            state
+                .unresolved
+                .retain(|p| p.run != b.run || p.kind != Kind::Cancel);
+            out.push(format!("reconciled late Cancel run {}", b.run));
+            save(state)?;
+            if b.stalled {
+                continue;
+            }
         }
         let budget = state.budgets.get(&b.run).cloned().unwrap_or_default();
-        let conclusion = fx.latest_conclusion(b.run);
-        let diagnosis = if b.run == 0 || b.stalled {
-            Diagnosis::default()
+        let (conclusion, diagnosis) = if b.run == 0 || b.stalled {
+            (None, Diagnosis::default())
         } else {
-            fx.diagnose(b.run, b.attempt)
+            (fx.latest_conclusion(b.run), fx.diagnose(b.run, b.attempt))
         };
         match decide(b, conclusion.as_deref(), &diagnosis, flakes, &budget) {
             Decision::Wait => continue,
@@ -439,6 +468,27 @@ pub fn step(
                 return Ok(out);
             }
             Decision::Act(kind) => {
+                if kind == Kind::Cancel {
+                    let deferred = match fx.still_stalled(b.run, b.attempt, answer.bound_t) {
+                        Ok(true) => None,
+                        Ok(false) => Some("attempt changed or is no longer stalled".into()),
+                        Err(e) => Some(e),
+                    };
+                    if let Some(reason) = deferred {
+                        out.push(format!("cancel deferred: {}: {reason}", describe(b)));
+                        continue;
+                    }
+                } else {
+                    let deferred = match fx.attempts(b.run) {
+                        Ok((number, true)) if number == b.attempt => None,
+                        Ok(_) => Some("attempt changed or is still running".into()),
+                        Err(error) => Some(error),
+                    };
+                    if let Some(reason) = deferred {
+                        out.push(format!("rerun deferred: {}: {reason}", describe(b)));
+                        continue;
+                    }
+                }
                 let entry = state.budgets.entry(b.run).or_default();
                 match kind {
                     Kind::RerunFailed => entry.flake_rerun = true,
