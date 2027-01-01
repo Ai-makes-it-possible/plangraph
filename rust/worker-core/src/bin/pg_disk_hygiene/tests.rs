@@ -337,6 +337,11 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
         "--apply",
     ]
     .map(str::to_owned);
+    // The disk watermark reads the real disk, not the sample below. With the crossing of the
+    // fixture's filesystem on record as reported, a nearly full computer raises no alarm here.
+    let device = home.metadata().unwrap().dev();
+    let reported = format!(r#"{{"{device}":{{"free":0,"total":1,"directories":[]}}}}"#);
+    fs::write(home.join("disk-watermarks.json"), reported).unwrap();
     let inventory = serde_json::json!({
         "version": 1, "cwds": [home.as_os_str().as_encoded_bytes()],
         "open_paths": [], "cargo_targets": [], "own_processes_complete": true

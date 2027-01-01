@@ -340,3 +340,35 @@ fn an_unidentified_target_is_refused_when_identification_is_required() {
     trim_checked(&cache, true, &mut |_| {}, &mut report).unwrap();
     assert!(!entry.exists(), "{:?}", report.skipped);
 }
+
+/// Of 18 CLI test builds, the newest three, the one a process runs and none used within two
+/// hours go; the rest are removed.
+#[test]
+fn old_cli_test_builds_go_and_the_newest_and_the_running_one_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cargo-target");
+    let builds: Vec<PathBuf> = (0..18)
+        .map(|n| {
+            unit(
+                &cache,
+                &format!("cli-tests/c{n:02}"),
+                [1, 3, 5][n.min(2)] + n as u64 * 2,
+            )
+        })
+        .collect();
+    let running = builds.last().unwrap();
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(running)
+        .spawn()
+        .unwrap();
+    let mut report = Report::default();
+    trim(&cache, true, &mut report);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    for (n, build) in builds.iter().enumerate() {
+        let stays = n < 3 || n == 17;
+        assert_eq!(build.exists(), stays, "c{n:02} {:?}", report.skipped);
+    }
+    assert_eq!(report.freed_bytes, 14 * 64);
+}

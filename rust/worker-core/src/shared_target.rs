@@ -145,6 +145,12 @@ pub(crate) fn candidates_until(
 /// A build in progress rewrites what it uses within hours; older state is nobody's.
 pub(crate) const UNUSED_AFTER: Duration = Duration::from_secs(6 * 3600);
 
+/// A copy of a built program, one per source state, is nobody's after this long unused.
+pub(crate) const COPY_UNUSED_AFTER: Duration = Duration::from_secs(2 * 3600);
+
+/// Copies of the CLI test build (`cli-tests/<hash>`) that stay whatever their age.
+pub(crate) const CLI_TESTS_KEPT: usize = 3;
+
 /// Policy-reader binaries (`policy-bin/<key>`) untouched for `age`, oldest first; the newest
 /// one stays whatever its age.
 pub(crate) fn policy_bins(
@@ -152,15 +158,35 @@ pub(crate) fn policy_bins(
     now: SystemTime,
     age: Duration,
 ) -> io::Result<Vec<(PathBuf, u64)>> {
-    let mut bins = vec![];
-    for path in directories(&root.join("policy-bin"))? {
+    copies(root, "policy-bin", 1, now, age)
+}
+
+/// CLI test builds (`cli-tests/<hash>`) untouched for `age`, oldest first; the newest
+/// [`CLI_TESTS_KEPT`] stay whatever their age.
+pub(crate) fn cli_test_builds(
+    root: &Path,
+    now: SystemTime,
+    age: Duration,
+) -> io::Result<Vec<(PathBuf, u64)>> {
+    copies(root, "cli-tests", CLI_TESTS_KEPT, now, age)
+}
+
+fn copies(
+    root: &Path,
+    dir: &str,
+    kept: usize,
+    now: SystemTime,
+    age: Duration,
+) -> io::Result<Vec<(PathBuf, u64)>> {
+    let mut found = vec![];
+    for path in directories(&root.join(dir))? {
         let (size, newest) = crate::disk_hygiene::scan_until(&path, &mut |_| true)?;
-        bins.push((newest, path, size));
+        found.push((newest, path, size));
     }
-    bins.sort();
-    bins.pop();
-    bins.retain(|(newest, _, _)| now.duration_since(*newest).unwrap_or_default() > age);
-    Ok(bins
+    found.sort();
+    found.truncate(found.len().saturating_sub(kept));
+    found.retain(|(newest, _, _)| now.duration_since(*newest).unwrap_or_default() > age);
+    Ok(found
         .into_iter()
         .map(|(_, path, size)| (path, size))
         .collect())
