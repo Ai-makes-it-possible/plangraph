@@ -111,7 +111,8 @@ pub(crate) fn stop_saved(
     record: &Value,
     reason: &str,
 ) -> Result<(), String> {
-    if !tracked(record) {
+    // A run that completed was accepted and its head pushed: a resume is refused with no handoff.
+    if !tracked(record) || record["status"] == "completed" {
         return Ok(());
     }
     let mut stopped = record.clone();

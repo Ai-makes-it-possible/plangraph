@@ -240,6 +240,19 @@ fn queue_exhausted_replan(
     ) {
         return Ok(());
     }
+    if let Some(running) = owner.filter(|record| record["status"] == "running") {
+        // The return worker settles only a finished run: save the stop a live supervisor would have.
+        let mut stopped = running.clone();
+        let reason = "round_cap: writer fix rounds exhausted";
+        stopped["status"] = serde_json::json!("failed");
+        stopped["exit_code"] = serde_json::json!(5);
+        stopped["reason"] = serde_json::json!(reason);
+        stopped["error"] = serde_json::json!(reason);
+        stopped["round_stop"] = serde_json::json!("round_cap");
+        stopped["ended"] = serde_json::json!(pg_worker_core::run::finalize::now());
+        pg_worker_core::run::lifecycle::publish(state, path, &stopped)
+            .map_err(|error| error.to_string())?;
+    }
     queue_round_cap(state, owner, admission)
 }
 

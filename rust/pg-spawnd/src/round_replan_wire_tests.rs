@@ -293,7 +293,8 @@ fn a_return_queued_for_an_older_journal_run_settles_its_claims() {
     )
     .ok()
     .unwrap();
-    let batch = crate::round_progress::ledger_identity(&json!({"item_key":"p:I"})).unwrap();
+    let older = json!({"item_key":"p:I"});
+    let batch = crate::round_progress::ledger_identity(&older).unwrap();
     enqueue_native_return(state, batch, "p:I", "round_cap", &[], "run-older")
         .ok()
         .unwrap();

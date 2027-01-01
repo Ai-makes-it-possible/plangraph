@@ -155,3 +155,16 @@ fn an_untracked_run_counts_reviews_kept_only_in_the_legacy_list() {
     let carried = json!({"review_rounds": 1, "reviews": [{}]});
     assert_eq!(rounds::review_rounds_used(&carried), 1);
 }
+
+#[test]
+fn a_completed_run_at_the_limit_is_refused_without_a_replan() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let path = state.join("record.json");
+    let record = json!({"run_id":"run-done", "status":"completed", "batch_key":"p:B",
+        "round_item_key":"p:I", "round_pr":"https://forge/p/1",
+        "native_fix_rounds":[{"writer_round": pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS}]});
+    rounds::stop_saved(state, &path, &record, "round_cap").unwrap();
+    assert!(!path.exists());
+    assert!(!state.join("replans").exists());
+}

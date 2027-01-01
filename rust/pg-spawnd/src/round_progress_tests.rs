@@ -397,6 +397,13 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
         .unwrap()
         .parse()
         .unwrap();
+    // The Python default is retained as an advisory display and cannot follow the Rust limit
+    // while Python is frozen: a change of it is a decision, made here and in the document.
+    const ADVISORY_DISPLAY: u64 = 8;
+    assert_eq!(
+        shown, ADVISORY_DISPLAY,
+        "settings.py max_rounds changed; the repair limit is decided in Rust ({MAX_ROUNDS})"
+    );
     assert!(
         text("docs/REVIEW-METHOD.md")
             .contains(&format!("`max_rounds = {shown}` (advisory display only")),
@@ -426,7 +433,17 @@ fn permitted_round_numbers() -> [u64; 3] {
 fn stray_round_numbers(body: &str) -> Vec<u64> {
     let allowed = permitted_round_numbers();
     let count = format!("{} reviews", pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS);
-    regex_lite_numbers(&body.replace(&count, "reviews"))
+    let mut kept = String::new();
+    let mut rest = body;
+    while let Some(at) = rest.find(&count) {
+        // "4 reviews" is the review count; the 4 of "14 reviews" is not.
+        let joined = rest[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
+        kept.push_str(&rest[..at]);
+        kept.push_str(if joined { &count } else { "reviews" });
+        rest = &rest[at + count.len()..];
+    }
+    kept.push_str(rest);
+    regex_lite_numbers(&kept)
         .into_iter()
         .filter(|n| !allowed.contains(n))
         .collect()
@@ -440,6 +457,7 @@ fn an_extra_fifth_round_instruction_is_refused_by_the_prose_guard() {
     );
     assert_eq!(stray_round_numbers("repair up to round 6"), [6]);
     assert!(stray_round_numbers("stop after round 3; 4 reviews").is_empty());
+    assert_eq!(stray_round_numbers("Round 14 reviews the next patch"), [14]);
 }
 
 #[test]

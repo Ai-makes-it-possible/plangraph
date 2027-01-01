@@ -176,6 +176,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]
     if request["state_root"].is_string() && super::launch_claim::registered(&request["card"]) {
+        pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+            request["prompt"].as_str().unwrap_or(""),
+        )?;
         return match super::batch_steps::start_registered(&request, Path::new(request_path)) {
             Err(reason) if crate::native_writer_cpu::reason(&reason).is_some() => {
                 eprintln!("{reason}");

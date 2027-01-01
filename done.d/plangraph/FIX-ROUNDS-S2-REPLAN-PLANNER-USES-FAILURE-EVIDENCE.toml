@@ -16,9 +16,14 @@ state = "live"
 proof = "after the deploy, the first capped run's replan job reaches report sent and one writer run starts on its slice"
 
 [[point]]
-text = "The limit is one constant: a fourth repair round is refused with round_cap in the native writer and the batch brief, also after a resume"
+text = "The limit is one constant: a fourth repair round is refused with round_cap"
 state = "proved"
 proof = "rust/pg-spawnd/src/native_writer_stop_tests.rs::round_stop_is_the_round_progress_rule_capped_at_max_rounds"
+
+[[point]]
+text = "the resume commands and the batch brief admission refuse a fourth round after a resume"
+state = "live"
+proof = "after the deploy, a saved run at the limit refuses writer-resume with round_cap and leaves one replan job"
 
 [[point]]
 text = "the refusal queues exactly one replan, whose new plan starts one writer run"
@@ -31,6 +36,6 @@ state = "proved"
 proof = "rust/pg-spawnd/src/runs_progress_tests.rs::the_round_cap_queues_one_replan_and_its_plan_starts_one_writer_after_a_restart"
 
 [[point]]
-text = "a saved run that meets the limit on resume keeps its stop and queues its replan"
+text = "the stop helper of a saved tracked run saves the stop and queues one replan"
 state = "proved"
 proof = "rust/pg-spawnd/src/native_writer_stop_tests.rs::a_saved_tracked_run_at_the_limit_keeps_its_stop_and_queues_one_replan"
