@@ -238,6 +238,12 @@ fn main() {
             &ops,
         ));
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("claude-finish")) {
+        // The finish reason of a Claude run stream on stdin, or `refresh` of stored review records.
+        std::process::exit(pg_spawnd::claude_finish::run(
+            &std::env::args().skip(2).collect::<Vec<_>>(),
+        ));
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("host-load")) {
         // The load counters of this computer, read by the `host.load` oversight check.
         match serde_json::to_string(&pg_worker_core::host_load::local()) {

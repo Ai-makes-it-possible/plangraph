@@ -1,0 +1,5 @@
+item = "plangraph:LE-PROD-AUDIT-DETACHED-TEST-READS-A-DEAD-PROCESS"
+[[point]]
+text = "By test: a reader fixture that gives ESRCH counts as an ended process at all three places; 200 repeats of the case under load pass."
+state = "proved"
+proof = "rust/pg-hook/tests/prod_audit_detached.rs::two_hundred_processes_that_end_under_load_all_read_as_ended"

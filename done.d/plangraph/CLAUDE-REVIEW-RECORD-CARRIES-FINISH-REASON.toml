@@ -1,0 +1,9 @@
+item = "plangraph:CLAUDE-REVIEW-RECORD-CARRIES-FINISH-REASON"
+[[point]]
+text = "By test: a finished successful Claude stream gives end_turn; a stream with no result, an error result, max_tokens, a null stop reason, a result that disagrees with the last message, an aborted terminal reason, or text that only says end_turn leaves finish_reason unset (one red-first test each in rust/pg-spawnd/tests/claude_finish.rs)."
+state = "proved"
+proof = "rust/pg-spawnd/tests/claude_finish.rs::a_finished_successful_stream_gives_end_turn"
+[[point]]
+text = "Live: one Claude review run of a real head on any host ends with finish_reason end_turn in its record and review_seats accepts it for that head."
+state = "live"
+proof = "pg-spawnd claude-finish refresh on a host store, then review_seats for one head"

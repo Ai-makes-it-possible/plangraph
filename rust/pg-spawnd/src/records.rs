@@ -89,6 +89,50 @@ pub(crate) fn annotate_item(base: &mut Value, card: &Value, events: &mut Vec<Val
 mod tests {
     use super::*;
 
+    fn fresh_claude_review(stream: Option<&str>) -> tempfile::TempDir {
+        let state = tempfile::tempdir().unwrap();
+        let dir = state.path().join("runs/run-aaaa");
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = json!({
+            "run_id": "run-aaaa", "role": "review", "status": "completed", "exit_code": 0,
+            "chosen_leg": {"harness": "claude"},
+            "events": [{"event": "claude_stream_rendered", "raw": "claude-stream.jsonl"}],
+            "completion": {"run_id": "run-aaaa"}
+        });
+        std::fs::write(dir.join("record.json"), record.to_string()).unwrap();
+        if let Some(stream) = stream {
+            std::fs::write(dir.join("claude-stream.jsonl"), stream).unwrap();
+        }
+        state
+    }
+
+    fn read_fresh(state: &tempfile::TempDir) -> Value {
+        match read_local_record(state.path(), "run-aaaa") {
+            Ok(record) => record,
+            Err(error) => panic!("{}", error.into_error_data().message),
+        }
+    }
+
+    #[test]
+    fn a_fresh_claude_review_run_reads_as_finished_without_a_hand_step() {
+        let stream = include_str!("../../worker-core/tests/fixtures/claude/claude-text-run.jsonl");
+        let state = fresh_claude_review(Some(stream));
+        let record = read_fresh(&state);
+        assert_eq!(record["finish_reason"], "end_turn");
+        assert_eq!(record["completion"]["finish_reason"], "end_turn");
+        let saved = read_fresh(&state);
+        assert_eq!(saved["events"].as_array().unwrap().len(), 2, "{saved}");
+    }
+
+    #[test]
+    fn a_fresh_claude_review_run_without_proof_in_its_stream_stays_unset() {
+        for stream in [None, Some("{\"type\":\"system\"}\n")] {
+            let state = fresh_claude_review(stream);
+            let record = read_fresh(&state);
+            assert!(record["finish_reason"].is_null(), "{record}");
+        }
+    }
+
     #[test]
     fn batch_fix_mcp_receipt_does_not_report_base_as_output() {
         let state = Path::new("fixture-state");
@@ -278,7 +322,19 @@ pub(crate) fn read_local_record(state: &Path, id: &str) -> Result<Value, ToolErr
 
 /// Read and reconcile one local record during a streaming scan.
 pub(crate) fn read_local_record_at(state: &Path, path: &Path) -> Result<Value, ToolError> {
-    let record = read_record_file(path)?;
+    let mut record = read_record_file(path)?;
+    // A finished Claude review run gets its finish reason from its own kept stream when it is
+    // first read, so no hand step is needed for it to count as finished.
+    if record["role"] == "review"
+        && record["status"] == "completed"
+        && record["finish_reason"].is_null()
+        && record["chosen_leg"]["harness"] == "claude"
+        && path
+            .parent()
+            .is_some_and(pg_spawnd::claude_finish::refresh_one)
+    {
+        record = read_record_file(path)?;
+    }
     Ok(supervisors::refresh(state, path, record))
 }
 
