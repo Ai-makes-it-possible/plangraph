@@ -35,10 +35,10 @@ fn run() -> io::Result<()> {
     let local_error = sample.as_ref().err().map(ToString::to_string);
     // Publish the local measurement before beginning remote reads.
     let sample = std::sync::Mutex::new(Some(sample));
-    fleet_collect::publish(
+    fleet_collect::publish_checked(
         &state,
         &registry,
-        fleet_collect::now,
+        fleet_collect::precise_now,
         |host| {
             if host.id == local.id {
                 sample
