@@ -2,8 +2,8 @@
 
 use super::web_history;
 use crate::throughput::page::{self, Chart, Dimensions, Point, State};
-use pg_worker_core::resource_history::{Frame, DAY, HOUR};
-use serde_json::Value;
+use pg_worker_core::resource_history::{disk_forecast, DiskForecast, Frame, DAY, HOUR};
+use serde_json::{json, Value};
 
 const WRITERS_NOTE: &str = "Hourly values cover the last 7 days and count listed agents with a recorded writer role; sessions without a recorded role are not counted. Tokens of these sessions are not measured.";
 const WRITERS_NONE: &str = "No listed agent had a recorded writer role in these readings; sessions without a recorded role are not counted. Tokens of these sessions are not measured.";
@@ -123,4 +123,119 @@ pub(super) fn load(
         writers.missing = WRITERS_NONE;
     }
     vec![cpu, memory, disk, writers]
+}
+
+/// Publish one estimate per eligible disk ordinal beside the timestamp of its inventory.
+pub(super) fn drive_forecasts(inventory: &Value, frames: &[Frame], now: i64) -> Value {
+    let Some(stamp) = inventory["generated_at"].as_str() else {
+        return Value::Null;
+    };
+    let hosts: Vec<_> = web_history::hosts(inventory)
+        .filter(|(_, _, row)| row["readable"] == true && row["stale"] != true)
+        .map(|(_, host, row)| {
+            let estimate = |name: &str, headroom| {
+                disk_forecast(
+                    now,
+                    headroom,
+                    frames.iter().filter_map(|frame| {
+                        Some((frame.at, *frame.hosts.get(host)?.disks.get(name)?))
+                    }),
+                )
+            };
+            let disks: Vec<_> = web_history::disks(row)
+                .filter_map(|(index, name)| {
+                    let disk = &row["disks"][index];
+                    let free = disk["free_gb"].as_f64()?;
+                    let own = estimate(name, disk["limit_gb"].as_f64().map(|floor| free - floor));
+                    let result = if own == DiskForecast::Reached {
+                        own
+                    } else if let Some(letter) = disk["backing_drive"].as_str() {
+                        let mut matching = web_history::disks(row)
+                            .filter(|(i, _)| row["disks"][*i]["windows_drive"] == letter);
+                        let backing = matching.next().filter(|_| matching.next().is_none());
+                        let Some((i, backing_name)) =
+                            backing.filter(|_| disk["usable_free_gb"].is_number())
+                        else {
+                            return Some(json!({"index":index,"status":"unknown_backing"}));
+                        };
+                        let windows = &row["disks"][i];
+                        let headroom = windows["free_gb"]
+                            .as_f64()
+                            .map(|free| free - windows["limit_gb"].as_f64().unwrap_or(0.0));
+                        earlier(own, estimate(backing_name, headroom))
+                    } else if disk["backing_unknown"] == true {
+                        return Some(json!({"index":index,"status":"unknown_backing"}));
+                    } else {
+                        own
+                    };
+                    let status = match result {
+                        DiskForecast::Unmeasured => return None,
+                        DiskForecast::Reached => "reached",
+                        DiskForecast::ShortHistory => "short_history",
+                        DiskForecast::NotFilling => "not_filling",
+                        DiskForecast::BeyondYear => "beyond_year",
+                        DiskForecast::Date(at) => {
+                            return Some(json!({"index":index,"status":"date","at":at}))
+                        }
+                    };
+                    Some(json!({"index":index,"status":status}))
+                })
+                .collect();
+            json!({"host":host,"disks":disks})
+        })
+        .collect();
+    json!({"inventory_at":stamp,"hosts":hosts})
+}
+
+/// Choose the earlier predicted constraint; short history can hide an earlier date.
+fn earlier(own: DiskForecast, windows: DiskForecast) -> DiskForecast {
+    use DiskForecast::*;
+    match (own, windows) {
+        (Reached, _) | (_, Reached) => Reached,
+        (ShortHistory, _) | (_, ShortHistory) => ShortHistory,
+        (Date(a), Date(b)) => Date(a.min(b)),
+        (Date(at), _) | (_, Date(at)) => Date(at),
+        (BeyondYear, _) | (_, BeyondYear) => BeyondYear,
+        (NotFilling, _) | (_, NotFilling) => NotFilling,
+        _ => Unmeasured,
+    }
+}
+
+#[cfg(test)]
+mod drive_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The Windows drive can reach its limit first, and an unknown backing has no countdown.
+    #[test]
+    fn drives_publish_the_earlier_limit_through_the_masked_inventory() {
+        let now = 20 * DAY;
+        let mut inventory = json!({"generated_at":"fixture-release", "hosts":[{
+            "host":"tower-1", "readable":true, "last_contact_at":"fixture",
+            "disks":[
+                {"name":"/data","free_gb":50,"limit_gb":10,"backing_drive":"E:","usable_free_gb":12},
+                {"name":"E:","windows_drive":"E:","free_gb":12,"limit_gb":4},
+                {"name":"/","free_gb":100,"limit_gb":2,"backing_unknown":true},
+                {"name":"[redacted]","free_gb":7,"limit_gb":1},
+                {"name":"/empty","free_gb":3,"limit_gb":4}
+            ]
+        }]});
+        let frames: Vec<_> = (0..=4)
+            .map(|day| {
+                inventory["hosts"][0]["disks"][0]["used_gb"] = json!(10 + day);
+                inventory["hosts"][0]["disks"][1]["used_gb"] = json!(10 + 4 * day);
+                Frame::capture(now + (day - 4) * DAY, &inventory)
+            })
+            .collect();
+        let found = super::drive_forecasts(&inventory, &frames, now);
+        assert_eq!(found["inventory_at"], "fixture-release");
+        let rows = &found["hosts"][0]["disks"];
+        assert_eq!(rows[0]["at"], now + 2 * DAY);
+        assert_eq!(rows[0]["status"], "date");
+        assert_eq!(rows[1]["at"], now + 2 * DAY);
+        assert_eq!(rows[2]["status"], "unknown_backing");
+        assert_eq!(rows[3]["index"], 4);
+        assert_eq!(rows[3]["status"], "reached");
+        assert!(!found.to_string().contains("[redacted]"));
+    }
 }

@@ -99,7 +99,7 @@ impl Configured {
     }
 
     /// This computer's host profile in the trusted checkout.
-    fn profile(&self) -> Option<HostProfile> {
+    pub(super) fn profile(&self) -> Option<HostProfile> {
         let (at, id) = self.checkout.as_deref().zip(self.id())?;
         let profile = HostProfile::load(&HostProfile::path_in(at, id)).ok()?;
         (profile.host == id).then_some(profile)

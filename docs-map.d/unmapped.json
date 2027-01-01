@@ -137,8 +137,6 @@
   "rust/pg-spawnd/src/adapter.rs",
   "rust/pg-spawnd/src/agent_view.rs",
   "rust/pg-spawnd/src/agent_view_guard_tests.rs",
-  "rust/pg-spawnd/src/agent_view_projection.rs",
-  "rust/pg-spawnd/src/agent_view_projection_tests.rs",
   "rust/pg-spawnd/src/agent_view_tests.rs",
   "rust/pg-spawnd/src/attempt_coverage.rs",
   "rust/pg-spawnd/src/attempt_outcome.rs",

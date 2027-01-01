@@ -52,6 +52,8 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 | `project-progress.json` | the [findings on Now](../docs/owner-web.md#project-standstills-on-now) from Keeper readiness, the agent list, registered Git checkouts and the feeder shadow decision |
 | `readers/<login>/plan.json`, `groups.json`, `project-progress.json` | for each login of `[readers]` in the file that `PLANGRAPH_WEB_READERS` names (`owner-web.toml`, or a file with only that table): the fields of that login's projects, with deployment dispositions and totals computed from that login's own project rows |
 
+Telemetry shows each computer's drives, free space, and configured reserves from `agents.json`, including usable space capped by a Windows backing drive. The publisher uses the last seven days of stored readings to estimate the UTC day a drive reaches its reserve and includes the result in `telemetry.json`.
+
 The reader files are of no use until the web server picks them by the signed-in name and refuses a reader every other file: without that step each login still gets the whole plan. The step is in `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over". A file of readers that cannot be used gives no reader files and one alert.
 Both interface modes produce reader files. Project progress is published when `PG_TOKEN_FILE` is configured.
 

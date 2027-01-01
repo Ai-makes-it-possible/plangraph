@@ -1,6 +1,7 @@
-import type { AgentsFile } from "@/data/agents"
+import type { AgentsFile, Disk } from "@/data/agents"
 import type { readResourceHistory } from "@/data/resourceHistory"
-import { DAY, FIVE_MINUTES, type Chart, type Series, type TelemetryRange } from "@/data/telemetry"
+import { DAY, FIVE_MINUTES, utcDay, type Chart, type DriveForecast, type Series, type TelemetryRange } from "@/data/telemetry"
+import { compactStorage } from "@/lib/format"
 
 type History = ReturnType<typeof readResourceHistory>
 
@@ -24,7 +25,42 @@ export function diskDetails(agents: AgentsFile | undefined, history: History | u
     ? published : undefined
   const sameRelease = !drive || !history?.generated || !agents?.generatedAt || history.generated === agents.generatedAt
   const matching = sameRelease ? named : undefined
-  return { name: matching?.name, capacity: matching?.totalGb || undefined }
+  return { name: matching?.name, capacity: matching?.totalGb || undefined, freeGb: matching?.freeGb, limitGb: matching?.limitGb }
+}
+
+/** Lay out used space from the left, available space from the right and the reserve boundary. */
+export function driveLayout({ usedGb, freeGb, totalGb, limitGb }: Disk) {
+  if (usedGb === null || freeGb === null || totalGb === null || totalGb <= 0) return null
+  const percentage = (amount: number) => Math.min(100, Math.max(0, amount / totalGb * 100))
+  const used = percentage(usedGb)
+  return { used, free: Math.min(100 - used, percentage(freeGb)), mark: limitGb === null ? null : percentage(totalGb - limitGb) }
+}
+
+/** Give each absent estimate its own explanation when the drive has a reading. */
+export function driveForecastText(disk: Disk, forecast?: DriveForecast) {
+  if (disk.freeGb === null) return null
+  switch (forecast?.status) {
+    case "date":
+      if (forecast.at !== null) return `Estimated limit date ${utcDay(forecast.at)} UTC`
+      break
+    case "reached": return "limit reached"
+    case "short_history": return "Less than three days of history"
+    case "not_filling": return "Drive is not filling"
+    case "beyond_year": return "Estimated limit is more than 365 days away"
+    case "unknown_backing": return unknownBacking(disk) ?? "Windows limit date not measured"
+  }
+  return unknownBacking(disk) ?? (disk.limitGb === null ? null : "Limit date not measured")
+}
+
+/** Distinguish a missing Windows reading from a disk whose Windows drive is unknown. */
+export function unknownBacking(disk: Disk) {
+  if (disk.backingDrive && disk.usableFreeGb === null) return `Windows drive ${disk.backingDrive} free space not measured`
+  return disk.backingUnknown ? "Windows backing space is unknown" : null
+}
+
+/** Use the same localized storage reading in the drive card and chart details. */
+export function driveAmount(value: number | null | undefined, format: (n: number) => string, missing = "not measured") {
+  return value == null ? missing : compactStorage(value, null, format)
 }
 
 /** The release publishes one bounded UTC day in five-minute slots. */

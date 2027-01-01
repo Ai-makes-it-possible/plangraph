@@ -18,11 +18,14 @@ fn private_words_and_unavailable_lists() {
         format!("# comment\n\n{word}\nre:{regex_word}[0-9]+\n"),
     )
     .unwrap();
-    let mut view = json!({"hosts":[{"host":word.to_uppercase(),"readable":true,"agents":[{
+    let mut view = json!({"hosts":[{"host":word.to_uppercase(),"readable":true,
+        "disks":[{"name":format!("/mnt/{word}"),"backing_drive":"E:"}],"agents":[{
         "name":format!("_{word}-{}",word.to_uppercase()), "item":format!("{regex_word}42"),
         "model":format!("long{word}tail"), "state":word,"host":word}]}]});
     mask_words(&mut view, &path);
     assert_eq!(view["hosts"][0]["host"], "[redacted]");
+    assert_eq!(view["hosts"][0]["disks"][0]["name"], "/mnt/[redacted]");
+    assert_eq!(view["hosts"][0]["disks"][0]["backing_drive"], "E:");
     let row = &view["hosts"][0]["agents"][0];
     assert_eq!(row["name"], "_[redacted]-[redacted]");
     assert_eq!(row["item"], "[redacted]");
@@ -183,4 +186,21 @@ fn a_computer_with_a_limiting_drive_has_only_fields_of_the_schema() {
     for field in view["hosts"][0].as_object().unwrap().keys() {
         assert!(listed(&schema, "host_fields", field), "{field}");
     }
+}
+
+/// Old rows keep their shape, and new metadata passes only as typed scalars.
+#[test]
+fn disk_projection_keeps_floor_and_safe_backing_metadata() {
+    let result = super::disks(&serde_json::json!([
+        {"name":"old", "free_gb":8},
+        {"name":"guest","limit_gb":3,"backing_drive":"E:","usable_free_gb":4,"backing_unknown":false},
+        {"name":"invalid","limit_gb":-1,"backing_drive":"fixture.vhdx","usable_free_gb":"private"}
+    ]));
+    assert_eq!(result[0].get("limit_gb"), Some(&serde_json::Value::Null));
+    assert_eq!(result[1]["limit_gb"], 3.0);
+    assert_eq!(result[1]["backing_drive"], "E:");
+    assert_eq!(result[1]["usable_free_gb"], 4.0);
+    assert_eq!(result[2]["limit_gb"], serde_json::Value::Null);
+    assert_eq!(result[2]["backing_drive"], serde_json::Value::Null);
+    assert_eq!(result[2]["usable_free_gb"], serde_json::Value::Null);
 }

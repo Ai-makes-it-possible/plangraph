@@ -17,7 +17,7 @@ use std::{
 
 #[path = "web_telemetry_load.rs"]
 mod samples;
-use samples::{load, samples_reason};
+use samples::{drive_forecasts, load, samples_reason};
 
 const COLLECTOR_REPO_VAR: &str = "PLANGRAPH_THROUGHPUT_REPO";
 
@@ -70,7 +70,8 @@ pub(super) fn publish(
         chart.reason.clone_from(&reason);
     }
     charts.extend(observed);
-    encode(now, charts)
+    let forecasts = drive_forecasts(inventory, history.unwrap_or_default(), now);
+    encode(now, charts, forecasts)
 }
 
 /// Name legacy render variables and where to move them without logging their values.
@@ -110,9 +111,20 @@ fn collector_env(
 }
 
 /// If the projection cannot fit as a whole, publish every metric with the budget failure.
-fn encode(now: i64, mut charts: Vec<Chart>) -> Vec<u8> {
+fn encode(now: i64, mut charts: Vec<Chart>, forecasts: Value) -> Vec<u8> {
     let today = now.div_euclid(DAY) * DAY;
-    let value = json!({"today":today,"generated_at":now,"charts":charts});
+    let mut value = json!({"today":today,"generated_at":now,"charts":charts});
+    if !forecasts.is_null() {
+        value["drive_forecasts"] = forecasts;
+        let bytes = value.to_string().into_bytes();
+        if bytes.len() <= web_history::PUBLIC_LIMIT {
+            return bytes;
+        }
+        value
+            .as_object_mut()
+            .expect("telemetry object")
+            .remove("drive_forecasts");
+    }
     web_history::bounded(&value, || {
         for chart in &mut charts {
             chart.series.clear();
@@ -237,6 +249,22 @@ mod tests {
     use super::*;
     use pg_worker_core::resource_history::SLOT;
 
+    /// Forecasts share the existing byte budget without displacing chart data on overflow.
+    #[test]
+    fn drive_forecasts_fit_the_telemetry_budget() {
+        let chart = || Chart::new("disk", "Disk used", "GiB", "fixture", true, "fixture");
+        let forecasts = json!({"inventory_at":"fixture", "hosts":[]});
+        let bytes = encode(0, vec![chart()], forecasts.clone());
+        let page: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(page["drive_forecasts"], forecasts);
+        let large = json!({"inventory_at":"x".repeat(web_history::PUBLIC_LIMIT)});
+        let bytes = encode(0, vec![chart()], large);
+        assert!(bytes.len() <= web_history::PUBLIC_LIMIT);
+        let page: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(page["charts"][0]["id"], "disk");
+        assert!(page.get("drive_forecasts").is_none());
+    }
+
     /// Log each legacy variable once, including an empty one, without logging values.
     #[test]
     fn telemetry_names_stale_render_overrides_in_the_publisher_log() {
@@ -316,7 +344,11 @@ mod tests {
             Frame::capture(DAY + SLOT, &more),
             Frame::capture(3 * DAY, &inventory),
         ];
-        let bytes = encode(3 * DAY, load(&inventory, Ok(&frames), DAY, 3 * DAY));
+        let bytes = encode(
+            3 * DAY,
+            load(&inventory, Ok(&frames), DAY, 3 * DAY),
+            Value::Null,
+        );
         let page: Value = serde_json::from_slice(&bytes).unwrap();
         for (chart, (avg, last)) in
             page["charts"]

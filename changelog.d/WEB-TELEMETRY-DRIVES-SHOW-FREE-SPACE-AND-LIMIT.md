@@ -1,0 +1,1 @@
+- Show current disk capacity, free space, free-space reserves and estimated limit dates on Telemetry, including Windows backing space for WSL disks.

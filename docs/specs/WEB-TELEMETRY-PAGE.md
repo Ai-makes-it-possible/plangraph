@@ -54,3 +54,11 @@ Polling GitHub or a database from the browser, per-day estimates from weekly val
 
 ## Acceptance
 The route fetches a bounded file only on entry. Failed sources yield a reason, and all charts expose their observed dates and missing coverage.
+
+## Drive capacity and limit dates
+
+The Drives card comes before the charts and lists the computers and disks from the published inventory even when the chart filters are active. Unread computers keep their heading and collection reason. A bar shows measured used and available space, with a dashed mark where the configured free-space reserve begins. The named readings distinguish an unmeasured value from the absence of a configured reserve. Free space on a WSL guest disk stays visible alongside the usable space capped by its Windows backing drive. Disk used keeps its historical observations and names the current free space and reserve in its details.
+
+The controller estimates the UTC limit date from the last seven days of stored used-space observations. A series needs at least three days between its first and last readings. The median difference per day between successive daily means limits the effects of short spikes and accounts for gaps between days. The estimate starts at the current measured free space above the reserve. A reading at or below its reserve says “limit reached.” Short history, no growth and a date beyond 365 days have separate messages. For backed disks the earlier result governs, using the Windows drive’s configured reserve or its physical capacity if it has no configured reserve. Unknown backing space gets no estimate. A date is a projection of the observed trend and is displayed at UTC day precision.
+
+The estimate carries only disk ordinals and status or date through the bounded telemetry publication. The page joins it to the matching inventory generation. The existing inventory mask and unique name checks govern the history join.

@@ -179,12 +179,15 @@ fn disks(found: &Value) -> Value {
     rows.iter()
         .filter(|row| row["name"].is_string())
         .map(|row| {
-            let number = |key: &str| row[key].as_f64();
+            let number = |key: &str| row[key].as_f64().filter(|n| *n >= 0.0);
             let reason = row["reason"]
                 .as_str()
                 .filter(|reason| listed(&schema, "disk_reasons", reason));
             json!({"name":row["name"],"used_gb":number("used_gb"),"free_gb":number("free_gb"),
-                "total_gb":number("total_gb"),"watched":row["watched"] == true,"reason":reason})
+                "total_gb":number("total_gb"),"limit_gb":number("limit_gb"),
+                "usable_free_gb":number("usable_free_gb"),"windows_drive":drive_letter(&row["windows_drive"]),
+                "backing_drive":drive_letter(&row["backing_drive"]),"backing_unknown":row["backing_unknown"] == true,
+                "watched":row["watched"] == true,"reason":reason})
         })
         .collect()
 }
@@ -230,11 +233,15 @@ pub(super) fn project_view(data: &Value) -> Value {
 /// Give `to` the drive, as `D:`, that limits the disk of the Linux inside Windows that `from`
 /// describes; anything else is no drive.
 pub(super) fn keep_drive(to: &mut Value, from: &Value) {
-    if let Some(drive) = from["limited_by_drive"].as_str() {
-        if matches!(drive.as_bytes(), [b'A'..=b'Z', b':']) {
-            to["limited_by_drive"] = json!(drive);
-        }
+    if let Some(drive) = drive_letter(&from["limited_by_drive"]) {
+        to["limited_by_drive"] = json!(drive);
     }
+}
+/// Keep only a bare uppercase Windows drive letter.
+fn drive_letter(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|drive| matches!(drive.as_bytes(), [b'A'..=b'Z', b':']))
 }
 /// The numbers of the schema's resources; a missing, negative or non-numeric one is null.
 pub(super) fn resources(found: &Value) -> Value {

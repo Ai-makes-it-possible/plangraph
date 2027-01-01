@@ -46,3 +46,11 @@ Alarms on a full disk; changing what admission watches.
 A computer with five disks shows five rows and the number; temporary mounts are left out; an unreadable disk says so.
 
 Written by the implementer before the code; no separate design review ran.
+
+## Drive limits for Telemetry
+
+The disk section sends the measured rows before reading the trusted host profile so the rows survive a profile timeout. Disk rows can carry `limit_gb`, the largest profile `min_free_gb` on the disk's mounts or aliases. A deeper mount takes precedence over its parent. A leftover mount directory on `/` stays unmounted when its profile path has no matching data mount. Unmounted profiled drives and failed measurements keep their rows with null numeric readings. Without a profile, the collector lists the measured disks with null reserves. Older collectors also leave the reserve unknown.
+
+For a WSL guest filesystem, an explicit profile VHDX takes precedence over the `pgwork` mount-name rule. The distinct `usable_free_gb` field is the smaller of guest and Windows available space. A missing Windows measurement leaves usable space unknown, even when its letter is known. The guest reports unknown backing explicitly when the mapping is unavailable. Windows drive letters are limited to the form `E:`, and names use the existing mount and publication masks.
+
+The collector test `section_reads_the_trusted_host_profile` supplies a registry checkout and profile file to the disk section. It checks the reserve, VHDX precedence and the masked unmounted row. It also measures the same fixture before the profile file exists.

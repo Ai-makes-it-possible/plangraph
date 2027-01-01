@@ -1,4 +1,4 @@
-use super::{read, Size};
+use super::{read_early, DriveContext, Size};
 use serde_json::{json, Value};
 use std::{
     io,
@@ -17,6 +17,7 @@ fn size(total: u64, used: u64, avail: u64) -> Size {
     }
 }
 
+/// Read fixture rows without a profile or an early publication callback.
 fn rows(
     mounts: &str,
     watched: &[&str],
@@ -24,11 +25,25 @@ fn rows(
 ) -> Vec<Value> {
     let watched: Vec<PathBuf> = watched.iter().map(PathBuf::from).collect();
     let until = Instant::now() + Duration::from_millis(500);
-    read(mounts, || watched, until, Arc::new(sizes))
+    read_early(
+        mounts,
+        Path::new("/fixture/accounts/example-user"),
+        || watched,
+        until,
+        Arc::new(sizes),
+        &|_| {},
+        DriveContext {
+            drives: &Vec::new,
+            wsl: false,
+            exists: Path::is_dir,
+        },
+    )
 }
 
 fn row(name: &str, used: f64, free: f64, total: f64, watched: bool) -> Value {
     json!({"name":name,"used_gb":used,"free_gb":free,"total_gb":total,
+        "limit_gb":null,"usable_free_gb":null,"backing_drive":null,"backing_unknown":false,
+        "windows_drive":matches!(name, "C:" | "D:").then_some(name),
         "watched":watched,"reason":null})
 }
 
@@ -147,6 +162,7 @@ fn a_disk_that_cannot_be_read_says_so_and_hides_no_other() {
     });
     let unread = |name: &str, reason: &str| {
         json!({"name":name,"used_gb":null,"free_gb":null,"total_gb":null,
+            "limit_gb":null,"usable_free_gb":null,"backing_drive":null,"backing_unknown":false,"windows_drive":null,
             "watched":false,"reason":reason})
     };
     assert_eq!(
@@ -214,3 +230,128 @@ fn a_disk_mounted_as_a_home_is_not_named_after_its_user() {
         .collect();
     assert_eq!(names, ["home", "home 2", "media", "home 3"]);
 }
+
+/// Limits belong to the deepest mount, including aliases, and take the maximum there.
+#[test]
+fn profile_disks_use_the_largest_floor_of_their_mount() {
+    let found = profiled_rows(
+        "/dev/sda / ext4 rw 0 0\n/dev/sdb /mnt/data xfs rw 0 0\n/dev/sdb /srv/alias xfs rw 0 0",
+        &[
+            ("/mnt/data", 12, None),
+            ("/srv/alias/trees", 25, None),
+            ("/", 10, None),
+        ],
+        false,
+        |_| Ok(size(100, 10, 90)),
+    );
+    assert_eq!(found[0]["limit_gb"], 10);
+    assert_eq!(found[1]["limit_gb"], 25);
+    let unconfigured = rows(FIVE, &[], |_| Ok(size(100, 10, 90)));
+    assert_eq!(unconfigured[0].get("limit_gb"), Some(&Value::Null));
+}
+
+/// An explicit VHDX wins over the mount name; Windows mounts and unknown guests differ.
+#[test]
+fn wsl_disks_keep_local_free_and_use_the_smaller_backing_free() {
+    let table = format!(
+        "{FIVE}/dev/sdf /mnt/pgwork-c ext4 rw 0 0\n/dev/sdg /mnt/pgworkd ext4 rw 0 0\n/dev/sdh /mnt/pgwork-e ext4 rw 0 0"
+    );
+    let found = profiled_rows(&table, &[("/mnt/pgwork-c", 12, Some("D"))], true, |at| {
+        Ok(match at.to_str().unwrap() {
+            "/mnt/c" => size(100, 80, 20),
+            "/mnt/d" => size(100, 70, 30),
+            "/mnt/pgworkd" => size(100, 90, 10),
+            _ => size(100, 10, 90),
+        })
+    });
+    assert_eq!(found[5]["backing_drive"], "D:");
+    assert_eq!(found[5]["free_gb"], 90.0);
+    assert_eq!(found[5]["usable_free_gb"], 30.0);
+    assert_eq!(found[6]["backing_drive"], "D:");
+    assert_eq!(found[6]["usable_free_gb"], 10.0);
+    assert_eq!(found[7]["backing_drive"], "E:");
+    assert_eq!(found[7]["usable_free_gb"], Value::Null);
+    assert_eq!(found[2]["backing_unknown"], false);
+    assert_eq!(found[0]["backing_unknown"], true);
+    assert_eq!(found[0]["usable_free_gb"], Value::Null);
+}
+
+/// Missing and unread drives keep their masked names and no measured capacity or floor.
+#[test]
+fn profile_disks_keep_missing_and_unread_rows() {
+    let found = profiled_rows(
+        "/dev/sda / ext4 rw 0 0\n/dev/sdb /mnt/data xfs rw 0 0",
+        &[
+            ("/mnt/data", 12, None),
+            ("/mnt/pgwork-e", 25, Some("E")),
+            ("/media/example-user", 15, None),
+            ("/mnt/offline", 20, None),
+        ],
+        true,
+        |path| match path.to_str().unwrap() {
+            "/" => Ok(size(100, 10, 90)),
+            _ => Err(io::ErrorKind::PermissionDenied.into()),
+        },
+    );
+    for (row, name, reason) in [
+        (&found[1], "/mnt/data", "denied"),
+        (&found[2], "/mnt/pgwork-e", "missing"),
+        (&found[3], "media", "missing"),
+        (&found[4], "/mnt/offline", "missing"),
+    ] {
+        assert_eq!(row["name"], name);
+        assert_eq!(row["reason"], reason);
+        for field in [
+            "used_gb",
+            "free_gb",
+            "total_gb",
+            "limit_gb",
+            "usable_free_gb",
+        ] {
+            assert_eq!(row.get(field), Some(&Value::Null), "{name} {field}");
+        }
+    }
+}
+
+/// Build fixture profile rows through the collector's same mount and measurement path.
+fn profiled_rows(
+    table: &str,
+    drives: &[(&str, u64, Option<&str>)],
+    wsl: bool,
+    sizes: impl Fn(&Path) -> io::Result<Size> + Send + Sync + 'static,
+) -> Vec<Value> {
+    use pg_worker_core::host_profile::{Drive, DriveRole, WslDisk};
+    let drives: Vec<_> = drives
+        .iter()
+        .enumerate()
+        .map(|(index, &(path, floor, letter))| Drive {
+            path: path.to_owned(),
+            roles: vec![DriveRole::Worktree],
+            order: index as u32 + 1,
+            min_free_gb: floor,
+            alarm_free_gb: None,
+            cleanup_free_gb: None,
+            ssd: false,
+            wsl: letter.map(|letter| WslDisk {
+                vhdx: format!("{letter}:\\fixture.vhdx"),
+                task: "fixture".into(),
+            }),
+        })
+        .collect();
+    super::read_early(
+        table,
+        Path::new("/fixture/accounts/example-user"),
+        Vec::new,
+        Instant::now() + Duration::from_millis(500),
+        Arc::new(sizes),
+        &|_| {},
+        super::DriveContext {
+            drives: &|| drives.clone(),
+            wsl,
+            exists: |path| matches!(path.to_str(), Some("/srv/alias/trees" | "/mnt/offline")),
+        },
+    )
+}
+
+#[path = "agent_view_disks_profile_tests.rs"]
+mod profile;
