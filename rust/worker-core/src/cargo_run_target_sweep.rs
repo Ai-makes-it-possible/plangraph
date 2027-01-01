@@ -164,7 +164,15 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                     .and_then(|meta| meta.modified())
                     .unwrap_or(now);
                 let age = now.duration_since(stamp).unwrap_or_default();
-                let name = owner_id()?;
+                let name = match owner_id() {
+                    Ok(name) => name,
+                    Err(error) => {
+                        report
+                            .skipped
+                            .push(format!("{} (owner unreadable: {error})", dir.display()));
+                        continue;
+                    }
+                };
                 let cancelled = age < TERMINAL_GRACE && sweep_runs::cancelled_target(state, &name);
                 if age < MISSING_GRACE && !cancelled && need.is_none() {
                     report
@@ -177,7 +185,13 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
             #[cfg(target_os = "linux")]
             Sweep::Pressure(cleanup) => {
                 cleanup.check_time()?;
-                (owner_id()?, None)
+                match owner_id() {
+                    Ok(name) => (name, None),
+                    Err(error) => {
+                        crate::automatic_reap::keep(report, &dir, error);
+                        continue;
+                    }
+                }
             }
         };
         let policy = Policy::load()?;

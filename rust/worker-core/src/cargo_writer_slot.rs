@@ -18,6 +18,8 @@ pub struct WriterSlot {
     checkout: PathBuf,
     lease: SlotLease,
     _mount: Option<BuildMount>,
+    /// The binding of an overlapping successor, saved once ready proves the session.
+    unproven: Option<(PathBuf, Vec<u8>)>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -214,19 +216,32 @@ impl WriterSlot {
             checkout.path.as_os_str().as_bytes(),
         )?;
         // An overlapping successor is not proven yet: the saved binding keeps the slot of the
-        // predecessor, so a retry of the same ready step finds the same placement.
-        if !overlapped {
-            crate::run::record_io::atomic_write_private(
-                &checkout.binding,
-                &serde_json::to_vec(&binding).map_err(io::Error::other)?,
-            )?;
-        }
+        // predecessor, so a retry of the same ready step finds the same placement. `bind` saves
+        // it once ready has proven the successor.
+        let saved = serde_json::to_vec(&binding).map_err(io::Error::other)?;
+        let unproven = if overlapped {
+            Some((checkout.binding.clone(), saved))
+        } else {
+            crate::run::record_io::atomic_write_private(&checkout.binding, &saved)?;
+            None
+        };
         Ok(Self {
             pin: binding.pin,
             checkout: checkout.path,
             lease,
             _mount: mount,
+            unproven,
         })
+    }
+
+    /// Make this slot the checkout's saved placement after ready proved the session on it, so the
+    /// next launch continues on the successor's slot and not on the predecessor's.
+    pub fn bind(&mut self) -> io::Result<()> {
+        if let Some((path, saved)) = &self.unproven {
+            crate::run::record_io::atomic_write_private(path, saved)?;
+            self.unproven = None;
+        }
+        Ok(())
     }
 
     /// Canonical repository checkout recorded for the target's cleanup guards.
@@ -266,7 +281,12 @@ impl WriterSlot {
     }
 
     /// Keep the inherited lock open until the detached writer's lifecycle releases ownership.
-    pub fn hold(state: &Path, run: &str, target: &Path) -> io::Result<()> {
+    pub fn hold(
+        state: &Path,
+        run: &str,
+        target: &Path,
+        mut settle: impl FnMut(),
+    ) -> io::Result<()> {
         use crate::disk_hygiene::file_identity;
         let lock = cargo_cache::lease_lock_path(target)?;
         if bound_owner(target)?.as_deref() != Some(run)
@@ -282,6 +302,7 @@ impl WriterSlot {
         }
         let record = owner_record(state, run)?;
         loop {
+            settle();
             if owner_finished(&record).unwrap_or(false) {
                 break;
             }
