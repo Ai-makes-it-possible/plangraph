@@ -1,8 +1,10 @@
 //! Bind the read-only preview to a Git scope without changing Keeper's close policy.
+use super::refusals::{fingerprint, Memory};
 use super::{Ledger, Object, Options, Result, Session};
 use crate::keeper_policy::{merge_refresh::order_projects, merge_scope};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ops::Bound::{Excluded, Unbounded},
     path::{Path, PathBuf},
@@ -22,6 +24,8 @@ pub(super) struct Selection {
     pins: BTreeMap<String, (PathBuf, String, merge_scope::Scope)>,
     pub(super) candidate_ms: u64,
     pub(super) fetch_ms: u64,
+    /// Refusals a scheduled pass skips while the evidence under them is unchanged.
+    memory: RefCell<Memory>,
 }
 
 impl Selection {
@@ -144,7 +148,57 @@ impl Selection {
             pins,
             candidate_ms: started.elapsed().saturating_sub(fetch_time).as_millis() as u64,
             fetch_ms: fetch_time.as_millis() as u64,
+            memory: RefCell::default(),
         })
+    }
+
+    /// Skip the remembered refusals whose evidence is unchanged.
+    pub(super) fn use_memory(&mut self, memory: Memory) {
+        *self.memory.get_mut() = memory;
+    }
+
+    /// Hand the memory back to the pass that settles it.
+    pub(super) fn take_memory(&self) -> Memory {
+        self.memory.take()
+    }
+
+    /// True when the row's refusal is remembered and nothing it rests on changed.
+    fn skips<'py>(
+        &self,
+        py: &'py super::Python,
+        view: &Object<'py>,
+        row: &Object<'py>,
+    ) -> Result<bool> {
+        let mut memory = self.memory.borrow_mut();
+        if !memory.active() {
+            return Ok(false);
+        }
+        let Ok(value) = row.decode_json::<Value>() else {
+            return Ok(false);
+        };
+        let Some(key) = value["key"].as_str() else {
+            return Ok(false);
+        };
+        let mut dependencies = Vec::new();
+        for dependency in value["depends_on"].as_array().into_iter().flatten() {
+            let Some(name) = dependency.as_str() else {
+                return Ok(false);
+            };
+            let state = match view
+                .method("_item", &[&py.text(name)?])?
+                .decode_json::<Value>()
+            {
+                Ok(other) => other["state"].as_str().unwrap_or("").to_owned(),
+                Err(_) => return Ok(false),
+            };
+            dependencies.push((name.to_owned(), state));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        Ok(memory
+            .check(key, fingerprint(&value, &dependencies), now)
+            .is_some())
     }
 
     /// Report the seed of each newly evaluated repository before advancing its cursor.
@@ -279,6 +333,9 @@ impl Selection {
         for key in self.keys.range::<String, _>((lower, Unbounded)) {
             let row = view.method("_item", &[&py.text(key)?])?;
             if row.truth()? && eligible(py, &row, &states, selected_project.as_deref())? {
+                if self.skips(py, view, &row)? {
+                    continue;
+                }
                 rows.method("append", &[&row])?;
                 count += 1;
                 if count > PAGE_SIZE {

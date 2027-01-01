@@ -70,6 +70,7 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
         pins: BTreeMap::new(),
         candidate_ms: 0,
         fetch_ms: 0,
+        memory: Default::default(),
     };
     scope
         .keys

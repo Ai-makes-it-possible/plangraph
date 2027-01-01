@@ -185,7 +185,34 @@ fn render(report: &Value, apply: bool) -> String {
     {
         let _ = writeln!(lines, "closed\t{key}");
     }
-    lines + &reasons(report)
+    lines + &portion(report) + &reasons(report)
+}
+
+/// One line of counts for a pass that stopped before the end of the list: what it closed,
+/// what it refused per reason, what it skipped as unchanged and what it did not look at yet.
+fn portion(report: &Value) -> String {
+    let Some(portion) = report["portion"].as_object() else {
+        return String::new();
+    };
+    let mut reasons = BTreeMap::<&str, usize>::new();
+    for row in report["listed"].as_array().into_iter().flatten() {
+        let reason = row["reason"].as_str().unwrap_or("?");
+        *reasons
+            .entry(reason.split_whitespace().next().unwrap_or("?"))
+            .or_default() += 1;
+    }
+    let by_reason: Vec<String> = reasons
+        .iter()
+        .map(|(reason, count)| format!("{reason}={count}"))
+        .collect();
+    format!(
+        "portion\tclosed={}\trefused={}\tskipped={}\tnot_yet_looked={}\tby_reason={}\n",
+        portion["closed"],
+        portion["refused"],
+        portion["skipped"],
+        portion["not_yet_looked"],
+        by_reason.join(",")
+    )
 }
 
 /// The rows a pass did not close, the duties it met and the count still open.
@@ -278,6 +305,23 @@ mod tests {
         let said = super::reasons(&report);
         let held = said.lines().filter(|line| line.contains("merge-close.off"));
         assert_eq!(held.count(), 1, "{said}");
+    }
+
+    /// The scheduled journal reports the scan budget alongside partial deliveries.
+    #[test]
+    fn a_cut_pass_counts_closed_refused_per_reason_and_not_yet_looked() {
+        let report = serde_json::json!({
+            "portion": {"complete": false, "closed": 2, "refused": 3, "skipped": 1, "not_yet_looked": 40},
+            "listed": [{"key": "demo:A", "reason": "open_dependency demo:B"},
+                         {"key": "demo:C", "reason": "open_dependency demo:D"},
+                         {"key": "demo:E", "reason": "merged_pr_missing"}],
+            "merged_not_done": 43,
+        });
+        let text = super::render(&report, true);
+        assert!(
+            text.contains("portion\tclosed=2\trefused=3\tskipped=1\tnot_yet_looked=40\tby_reason=merged_pr_missing=1,open_dependency=2\n"),
+            "{text}"
+        );
     }
 
     /// The scheduled journal reports the scan budget alongside partial deliveries.

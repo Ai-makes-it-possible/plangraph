@@ -6,6 +6,7 @@ mod daemon_pages;
 use daemon_pages::{publish_snapshot, Pages};
 mod admission;
 mod portion;
+use super::refusals;
 use admission::{failed, lock_pass, refreshing, Request};
 pub(super) mod named;
 #[cfg(test)]
@@ -217,6 +218,13 @@ fn run_pass(
     let position = (request.apply && !request.full && request.scheduled)
         .then(|| portion::Position::beside(&settings.cursor_state));
     let mut resumed = Next::default();
+    if position.is_some() {
+        if let Some(scope) = scope.as_mut() {
+            scope.use_memory(refusals::Memory::load(&refusals::Memory::beside(
+                &settings.cursor_state,
+            )));
+        }
+    }
     let report = pages(
         &session,
         scope.as_ref(),
@@ -238,6 +246,26 @@ fn run_pass(
         _ => Vec::new(),
     };
     report.pending.extend(unlooked.iter().cloned());
+    let mut skipped = 0;
+    if let Some(scope) = scope.as_ref() {
+        let mut memory = scope.take_memory();
+        if memory.active() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            memory.settle(&report.listed, &report.closed, now);
+            if let Err(error) = memory.save() {
+                eprintln!("keeper: {error}");
+            }
+            for row in memory.skipped() {
+                if let Some(key) = row["key"].as_str() {
+                    report.pending.insert(key.to_owned());
+                }
+                report.listed.push(row);
+                skipped += 1;
+            }
+        }
+    }
     let mut seeded_from = BTreeMap::new();
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
@@ -280,7 +308,7 @@ fn run_pass(
     if resumed.after.is_some() {
         response["portion"] = json!({
             "complete": false, "not_yet_looked": unlooked.len(),
-            "closed": report.closed.len(), "refused": report.listed.len(),
+            "closed": report.closed.len(), "refused": report.listed.len(), "skipped": skipped,
         });
     }
     if !seeded_from.is_empty() {

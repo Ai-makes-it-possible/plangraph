@@ -1,0 +1,21 @@
+item = "plangraph:LE-DEPLOY-GUARD-CLOSED-UNBUILT"
+
+[[point]]
+text = "By test: a manifest entry whose unit is not active on a fixture host appears in deploy-status with its age and makes the GO check refuse after 24 h"
+state = "proved"
+proof = "rust/plangraph-cli/tests/deploy_guard_core/queue.rs::an_inactive_unit_older_than_a_day_refuses_admission"
+
+[[point]]
+text = "a unit file missing from the manifest fails CI"
+state = "proved"
+proof = "rust/plangraph-cli/tests/deploy_manifest.rs::deploy_manifest_names_every_unit_file_and_binary_target"
+
+[[point]]
+text = "D-7457: closing an item with a Live clause and no live evidence is no longer decided at the merge close"
+state = "live"
+proof = "the Keeper item plangraph:SETTLEMENT-HOLDS-AND-UNIT-LIVE-STATE, created 2027-01-01, carries this part and the history of PR 1406"
+
+[[point]]
+text = "that refusal, and the Live check that deploy-status lists every manifest entry with state on the controller, dell and the workstation, moved to plangraph:SETTLEMENT-HOLDS-AND-UNIT-LIVE-STATE with this item's history (PR #1406)"
+state = "live"
+proof = "the Keeper item plangraph:SETTLEMENT-HOLDS-AND-UNIT-LIVE-STATE, created 2027-01-01, carries the moved live and refusal parts with the history of PR 1406"
