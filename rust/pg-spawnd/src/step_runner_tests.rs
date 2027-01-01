@@ -482,10 +482,27 @@ fn shell(dir: &Path, fake: Fake) -> ShellSteps<Fake> {
     }
 }
 
+/// The Keeper snapshot every publication check reads: `demo:ITEM` is open with one done point.
+fn keeper_snapshot() {
+    static SNAPSHOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let path = SNAPSHOT.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap().keep();
+        let path = dir.join("snapshot.json");
+        std::fs::write(
+            &path,
+            r#"{"items":[{"key":"demo:ITEM","state":"open","done_criteria":"the head is refused"}]}"#,
+        )
+        .unwrap();
+        path
+    });
+    std::env::set_var("PLANGRAPH_KEEPER_SNAPSHOT", path);
+}
+
 /// One commit that adopts the proof folder (tagged `adopted`) and one that completes `demo:ITEM`.
 ///
 /// `trailer` is the claim of the second commit and `proof` whether it carries the proof file.
 fn lane_head(root: &Path, trailer: &str, proof: bool) -> String {
+    keeper_snapshot();
     let git = |args: &[&str]| {
         let out = pg_worker_core::git_test_support::command(root)
             .args(args)
