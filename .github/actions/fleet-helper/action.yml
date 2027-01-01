@@ -75,7 +75,7 @@ runs:
       if: steps.take.outputs.ready != 'true'
       uses: ./.github/actions/bounded-step
       with:
-        seconds: 465
+        seconds: 900
         command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy -p pg-worker-core --lib --bin pg-spawnd --bin plangraph --bin pg-policy --bin pg-placement-rules --manifest-path rust/Cargo.toml
 
     - name: Expose the fleet helper
