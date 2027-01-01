@@ -632,3 +632,7 @@ policy or limits file is neither listed nor excluded. See [the page Settings](se
 start. A test that reads a process from `/proc` counts both "not found" and "no such process" as an
 ended process: a process can end between the listing and the read.
 The gate verdict test in `ci_workflow_rules/shared_helper.rs` runs the gate with the clippy job or the cross check failed, cancelled or skipped and expects a refusal.
+
+## Build-cache experiment
+
+`plangraph build-cache-experiment --source DIR --work DIR --variant NAME[,KEY=VALUE...] --variant ...` builds each variant (environment overrides for `cargo test --no-run --locked`) cold then warm for `--rounds` rounds in disposable targets, with the variant order alternating, and prints wall seconds, process-tree CPU seconds, allocated target bytes, compiler-cache counters, lock wait, exit and test counts per sample. The verdict per variant against `--baseline` (default the first variant) adopts only with complete paired rounds, identical non-empty test results, no new lock wait and a median cold CPU or target-byte reduction of 30 percent or more. The command changes no host or CI setting.

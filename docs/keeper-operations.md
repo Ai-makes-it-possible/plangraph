@@ -997,3 +997,4 @@ for the Keeper to answer before `keeper-whoami` fails a rollout.
 
 While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
 source `keeper-items` ([land queue](land-queue.md)).
+ is a report-only host measurement and neither reads nor writes the Keeper.
