@@ -87,9 +87,9 @@ fn a_link_a_second_name_or_an_open_mode_is_not_used() {
     fs::remove_file(cache.dir.join("second-name")).unwrap();
     assert!(bytes(&cache).is_some());
 
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable_test_support::write_executable_with_mode(&file, COMMIT, 0o755);
     assert_eq!(bytes(&cache), None, "open mode");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::executable_test_support::write_executable_with_mode(&file, COMMIT, 0o700);
     assert!(bytes(&cache).is_some());
 
     fs::remove_file(&file).unwrap();
