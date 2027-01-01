@@ -498,3 +498,5 @@ for the quota producers.
 
 The owner page's [project standstill findings](owner-web.md#project-standstills-on-now)
 use the feeder's recorded model decision when reporting why a project is idle.
+
+A build pressure hold on one drive refuses only a build that places its build folder, temporary folder or checkout on that drive; placement skips a held drive while another has room, and an unreadable record or an unknown drive refuses as before (see [spawner disk admission](operations/spawner-disk-admission.md)).

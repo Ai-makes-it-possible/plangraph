@@ -141,6 +141,7 @@ pub fn next_writer_drive(
     let choice = Choice {
         new_writer: true,
         preview: true,
+        unheld: false,
         state: None,
     };
     let (percent, policy) = (percent.as_deref(), policy.as_deref());

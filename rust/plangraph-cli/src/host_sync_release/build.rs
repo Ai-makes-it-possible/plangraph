@@ -73,16 +73,16 @@ pub(super) fn with_artifacts<T>(
     use_artifacts: impl FnOnce(&Path) -> io::Result<T>,
 ) -> io::Result<T> {
     let (pin, target) = target_with(repo, || {
-        use pg_worker_core::cargo_build_target::resolve_child;
+        use pg_worker_core::cargo_build_target::{resolve_child_in, Checkout};
         #[cfg(target_os = "linux")]
         {
             disk_admission::admit_with_reclaim(
-                resolve_child,
+                || resolve_child_in(Checkout::At(source)),
                 pg_worker_core::disk_hygiene::reap_finished_targets,
             )
         }
         #[cfg(not(target_os = "linux"))]
-        resolve_child()
+        resolve_child_in(Checkout::At(source))
     })?;
     #[cfg(target_os = "linux")]
     let _lease = wait_while_held(

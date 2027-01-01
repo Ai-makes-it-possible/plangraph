@@ -37,13 +37,19 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 is independent.
 
 The local pressure hold applies to native admission, profile placement and
-`host build-target` previews. A held filesystem returns `disk_low` before drive
-selection or inherited pin validation. The startup writability probe resolves
-the target independently of a sampled hold so it can report filesystem access
-while builds are paused. See the
-[profile and native admission checks](../../rust/worker-core/src/cargo_build_profile.rs#L22-L56),
-[child placement](../../rust/worker-core/src/cargo_build_target.rs#L86-L105),
-and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).
+`host build-target` previews. A held filesystem refuses only a build that uses it
+and is passed over for a work folder or build folder while another configured
+drive has room; it returns `disk_low` when no drive is left, or for an
+inherited pin on the held drive. The startup writability probe resolves the
+target independently of a sampled hold so it can report filesystem access while
+builds are paused. See the
+[profile and native admission checks](../../rust/worker-core/src/cargo_build_profile.rs),
+[child placement](../../rust/worker-core/src/cargo_build_target.rs),
+[the admission and the checkout a caller names](../../rust/worker-core/src/disk_pressure_admit.rs),
+and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs).
+Every admission takes the checkout the build runs in, or states why it has none. The
+temporary folder and the checkout are read before any drive takes a round-robin turn,
+and the build and pool folders a link relocates count with their own filesystem.
 
 The pressure sampler reports its hold, resume and floor transitions to
 routing and the attended inbox using the host-link bridge.
@@ -111,6 +117,13 @@ The periodic hygiene report pairs its lowest free-space sample with the mount
 name. Routed hygiene pressure alerts include that mount when it is present in
 the stored event, so the operator can match the alert to the filesystem behind
 a build hold.
+
+A build hold on one filesystem refuses only builds that use it: the build folder, the temp
+folder or the checkout. The checkout is the one the caller names, the work drive of a start,
+or the spawn state directory when the start has no work drive; the working directory of the
+process is not one. Placement passes a held build drive over for one that is not held, and
+the startup writability probe passes over none. A
+build whose drives cannot be identified, or an unreadable pressure record, refuses on any hold.
 
 Writers and fixers without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.

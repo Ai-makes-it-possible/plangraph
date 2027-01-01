@@ -28,6 +28,7 @@ pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
 mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
+pub use crate::disk_pressure::Checkout;
 pub(crate) use probe::BuildMountProbe;
 pub(crate) use profile::start_build;
 #[cfg(target_os = "linux")]
@@ -92,15 +93,18 @@ pub trait MountProbe {
     }
 }
 
-/// Check the build hold before using an inherited pin or sampling placement headroom.
-pub fn resolve_child() -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
-    resolve_child_with(|| profile::resolve_local(None, false))
+/// Check the build hold before using an inherited pin or sampling placement headroom. The
+/// `checkout` is the directory the build runs in: a hold on its drive refuses the build too.
+pub fn resolve_child_in(checkout: Checkout<'_>) -> io::Result<Placement> {
+    crate::disk_pressure::admit_beforehand(&|key| env::var_os(key), checkout)?;
+    let placement = resolve_child_with(|| profile::resolve_local(None, false))?;
+    crate::disk_pressure::admit_placement(&placement, checkout)?;
+    Ok(placement)
 }
 
 /// Get the target for startup writability checks independently of build admission.
 pub fn preview_child() -> io::Result<Placement> {
-    resolve_child_with(|| profile::resolve_local(None, true))
+    resolve_child_with(profile::resolve_unheld)
 }
 
 /// Revalidate an inherited pin or use the requested placement operation.
@@ -330,11 +334,30 @@ fn resolve_with_policy(
     let mut samples = Vec::new();
     let mut skipped = Vec::new();
     let mut identities = HashMap::new();
+    let held = if choice.unheld {
+        Default::default()
+    } else {
+        crate::disk_pressure::held_in(choice.state.as_deref())
+    };
     let (mount, space) =
         disks::select_with_policy(&paths, share, policy.as_ref(), "build", |mount| {
             let result = verify(mount, &points, probe, true)
                 .map_err(io::Error::other)
                 .and_then(|identity| {
+                    // A held drive takes no new build while another one has room: the mount, and
+                    // the build and pool folders a link relocates to another filesystem.
+                    let primary = mount.join(PRIMARY);
+                    if held.contains(&identity.0)
+                        || crate::disk_pressure::placement_devices(&primary)
+                            .into_iter()
+                            .flatten()
+                            .any(|device| held.contains(&device))
+                    {
+                        return Err(io::Error::new(
+                            io::ErrorKind::StorageFull,
+                            format!("disk_low: build hold on device {}", identity.0),
+                        ));
+                    }
                     let space = probe
                         .sample(mount)
                         // A shortage says what the drive has and what was asked.

@@ -77,8 +77,10 @@ fn build_target_refusal_precedes_slot_acquisition() {
     assert!(output.status.success(), "{output:?}");
 }
 
-pub(super) fn resolve_placement() -> Result<Placement> {
-    cargo_build_target::resolve_child().map_err(|error| error.to_string())
+/// Admit the build of a selector check that runs in `root`.
+pub(super) fn resolve_placement(root: &Path) -> Result<Placement> {
+    cargo_build_target::resolve_child_in(cargo_build_target::Checkout::At(root))
+        .map_err(|error| error.to_string())
 }
 #[cfg(target_os = "linux")]
 pub(super) type MountGuard = Option<pg_worker_core::cargo_cache::BuildMount>;

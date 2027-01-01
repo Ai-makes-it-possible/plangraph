@@ -151,7 +151,8 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
     #[cfg(target_os = "linux")]
     if checkout.join(MANIFEST).is_file() {
         use crate::{cargo_build_target, cargo_cache};
-        let build = cargo_build_target::resolve_writer().map_err(|error| error.to_string())?;
+        let build =
+            cargo_build_target::resolve_writer(checkout).map_err(|error| error.to_string())?;
         command
             .env("CARGO_TARGET_DIR", &build.primary)
             .env("CARGO_BUILD_BUILD_DIR", &build.primary);
@@ -208,7 +209,9 @@ fn policy_lease_uses_the_writer_build_floor() {
     let manifest = mount.join(MANIFEST);
     fs::create_dir_all(manifest.parent().unwrap()).unwrap();
     fs::write(manifest, []).unwrap();
-    let standalone = crate::cargo_build_target::resolve(None).unwrap_err();
+    let standalone =
+        crate::cargo_build_target::resolve(None, crate::cargo_build_target::Checkout::At(mount))
+            .unwrap_err();
     assert_eq!(standalone.kind(), std::io::ErrorKind::StorageFull);
     let mut cargo = Command::new("cargo");
     assert!(policy_lease(mount, &mut cargo).unwrap().is_some());

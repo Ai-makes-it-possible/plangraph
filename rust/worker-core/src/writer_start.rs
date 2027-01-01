@@ -189,11 +189,15 @@ fn next_start_with_work(
     work_sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
     build_probe: &impl MountProbe,
 ) -> io::Result<Drives> {
-    crate::disk_pressure::admit_with(lookup)?;
     let once = OneReading {
         inner: build_probe,
         read: RefCell::default(),
     };
+    // A held temp folder or an unreadable record refuses before any drive takes a turn.
+    crate::disk_pressure::admit_beforehand(
+        lookup,
+        crate::disk_pressure::Checkout::Absent("start: its checkout is chosen below"),
+    )?;
     if let Some(pin) = pin {
         pin.check_supplied(&once)?;
     }
@@ -205,6 +209,21 @@ fn next_start_with_work(
     };
     let preview = intent == Intent::Ask;
     let build = cargo_build_target::start_build(lookup, pin, host, preview, &probe)?;
+    // A hold refuses only a start whose work or build drive is the held one.
+    let mut places = Vec::new();
+    match &work {
+        Some((path, _)) => places.push(crate::disk_pressure::path_device(path)),
+        // Without a work drive the checkout goes under the spawn state directory.
+        None => {
+            if let Ok(state) = crate::cleanup_policy::site_state_from(lookup) {
+                places.push(crate::disk_pressure::path_device(&state));
+            }
+        }
+    }
+    if let Some(placement) = &build {
+        places.push(placement.device);
+    }
+    crate::disk_pressure::admit_devices_with(lookup, &places)?;
     Ok(Drives { work, build })
 }
 
@@ -274,14 +293,33 @@ fn select_work_drive(
     intent: Intent,
     sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    select_work_drive_on(
+        lookup,
+        unbuilt,
+        intent,
+        sample,
+        &crate::disk_pressure::path_device,
+    )
+}
+
+/// [`select_work_drive`] with the device of a mount read by `device`.
+fn select_work_drive_on(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    unbuilt: &[Unbuilt],
+    intent: Intent,
+    sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
+    device: &dyn Fn(&Path) -> Option<u64>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let [mounts, policy, selection, percent] = work_disks::DRIVE_VARIABLES.map(lookup);
     let rule = Selection::of_order(selection.and_then(|value| value.into_string().ok()));
     let work = work_drives(mounts.clone());
     let choice = Choice {
         new_writer: true,
         preview: intent == Intent::Ask,
+        unheld: false,
         state: crate::cleanup_policy::site_state_from(lookup).ok(),
     };
+    let held = crate::disk_pressure::held_in(choice.state.as_deref());
     work_disks::resolve_worktree(
         mounts.as_deref(),
         percent.as_deref(),
@@ -289,7 +327,15 @@ fn select_work_drive(
         rule,
         &choice,
         |mount| {
+            // A mount that cannot be read stays a fault: the sample comes before the hold.
             let space = sample(mount)?;
+            // A held drive takes no new work folder while another one has room.
+            if let Some(device) = device(mount).filter(|device| held.contains(device)) {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    format!("disk_low: build hold on device {device}"),
+                ));
+            }
             let writers = if space.windows_guest {
                 unbuilt.len()
             } else {

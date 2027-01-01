@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 
 const GB: u64 = 1_000_000_000;
 
-/// A recorded pressure hold refuses both the feeder question and the native take.
+/// A recorded pressure hold on the build drive refuses both the feeder question and the native take.
 #[cfg(unix)]
 #[test]
 fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
@@ -26,7 +26,7 @@ fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
     record(
         &state,
         100,
-        [(7, 4 * GB)].into(),
+        [(1, 4 * GB)].into(),
         Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap(),
     )
     .unwrap();
@@ -40,9 +40,177 @@ fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
             "{intent:?}: {refused}"
         );
         assert!(
-            refused.to_string().contains("build hold on device 7"),
+            refused.to_string().contains("build hold on device 1"),
             "{intent:?}: {refused}"
         );
+    }
+}
+
+/// A hold on another drive refuses nothing, and a held build drive is passed over for a free one.
+#[cfg(unix)]
+#[test]
+fn a_hold_refuses_only_starts_on_the_held_drive_and_placement_avoids_it() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (first, second) = (root.join("first"), root.join("second"));
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let state = root.join("state");
+    let list = std::env::join_paths([&first, &second]).unwrap();
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        cargo_build_target::BUILD_MOUNTS => Some(list.clone()),
+        _ => None,
+    };
+    let probe = Mounts(vec![first.clone(), second.clone()]);
+    let sample = |_: &Path| unreachable!("the host has no work mount list");
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let take = || next_start(&lookup, &[], None, "fixture", Intent::Take, sample, &probe);
+    // The first drive (device 1) is held: the start goes to the second one.
+    record(&state, 100, [(1, 4 * GB)].into(), limits).unwrap();
+    let drives = take().unwrap();
+    assert_eq!(drives.build.unwrap().mount, Some(second.clone()));
+    // A hold on a drive nothing of the start uses refuses nothing.
+    record(&state, 200, [(1, 40 * GB), (9, 4 * GB)].into(), limits).unwrap();
+    assert!(take().is_ok());
+    // Every build drive held: refused, naming the hold.
+    record(&state, 300, [(1, 4 * GB), (2, 4 * GB)].into(), limits).unwrap();
+    assert_eq!(take().unwrap_err().kind(), io::ErrorKind::StorageFull);
+}
+
+/// A held work drive is passed over, for a start and for a question, for one that is not
+/// held; every work drive held refuses.
+#[cfg(unix)]
+#[test]
+fn a_held_work_drive_is_passed_over_for_one_that_is_not_held() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (first, second) = (root.join("work-a"), root.join("work-b"));
+    let state = root.join("state");
+    let list = std::env::join_paths([&first, &second]).unwrap();
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        work_disks::WORKTREE_MOUNTS => Some(list.clone()),
+        _ => None,
+    };
+    let device = |path: &Path| Some(if path.starts_with(&first) { 1 } else { 2 });
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let pick = |intent| {
+        let sample = |path: &Path| Ok(room(path).into());
+        select_work_drive_on(&lookup, &[], intent, sample, &device)
+    };
+    let root_of = |mount: &Path| work_disks::worktree_root(mount);
+    record(&state, 100, [(1, 4 * GB), (2, 40 * GB)].into(), limits).unwrap();
+    for intent in [Intent::Take, Intent::Ask] {
+        assert_eq!(
+            pick(intent).unwrap().unwrap().0,
+            root_of(&second),
+            "{intent:?}"
+        );
+    }
+    record(&state, 200, [(1, 40 * GB), (2, 40 * GB)].into(), limits).unwrap();
+    assert_eq!(pick(Intent::Take).unwrap().unwrap().0, root_of(&first));
+    record(&state, 300, [(1, 4 * GB), (2, 4 * GB)].into(), limits).unwrap();
+    for intent in [Intent::Take, Intent::Ask] {
+        let refused = pick(intent).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{intent:?}");
+    }
+}
+
+/// The temp folder of a start counts, the working directory of the process does not.
+#[cfg(unix)]
+#[test]
+fn admission_of_a_start_reads_its_temp_folder_and_not_the_working_directory() {
+    use crate::disk_pressure::{admit_devices_with, path_device, record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some(root.clone().into_os_string()),
+        _ => None,
+    };
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let held = path_device(&root).unwrap();
+    record(&state, 100, [(held, 4 * GB)].into(), limits).unwrap();
+    let refused = admit_devices_with(&lookup, &[Some(held + 1)]).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
+    // Where the working directory lies on another filesystem, a hold there refuses nothing.
+    let own = path_device(&std::env::current_dir().unwrap()).unwrap();
+    if own != held {
+        record(&state, 200, [(own, 4 * GB), (held, 40 * GB)].into(), limits).unwrap();
+        assert!(admit_devices_with(&lookup, &[Some(held)]).is_ok());
+    }
+}
+
+/// A build's admission reads its placement, its temp folder and the checkout it is told of; the
+/// working directory of the process is no checkout, and a placement without a recorded device
+/// is read from its folder.
+#[cfg(unix)]
+#[test]
+fn build_admission_reads_the_named_checkout_and_not_the_working_directory() {
+    use crate::disk_pressure::{admit_placement_with, path_device, record, Checkout, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some(root.clone().into_os_string()),
+        _ => None,
+    };
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let here = path_device(&root).unwrap();
+    let placement = Placement {
+        device: Some(here),
+        ..Placement::legacy(root.clone())
+    };
+    let cwd = std::env::current_dir().unwrap();
+    let own = path_device(&cwd).unwrap();
+    if own != here {
+        record(&state, 100, [(own, 4 * GB), (here, 40 * GB)].into(), limits).unwrap();
+        assert!(admit_placement_with(&lookup, &placement, Checkout::Absent("test")).is_ok());
+        let refused = admit_placement_with(&lookup, &placement, Checkout::At(&cwd)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
+    }
+    // A legacy placement has no device of its own: its folder's drive counts, no other hold.
+    record(
+        &state,
+        200,
+        [(here + 1, 4 * GB), (here, 40 * GB)].into(),
+        limits,
+    )
+    .unwrap();
+    let legacy = Placement::legacy(root.clone());
+    assert!(admit_placement_with(&lookup, &legacy, Checkout::Absent("test")).is_ok());
+}
+
+/// A start without a work drive places its checkout under the spawn state directory, and a hold
+/// on that drive refuses it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_without_a_work_drive_is_refused_by_a_hold_on_the_state_drive() {
+    use crate::disk_pressure::{path_device, record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let mount = temp.path().canonicalize().unwrap();
+    let state = mount.join("state");
+    // The temp folder lies on another filesystem, so only the state drive can refuse.
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some("/proc".into()),
+        cargo_build_target::BUILD_MOUNTS => Some(mount.clone().into_os_string()),
+        _ => None,
+    };
+    let probe = Mounts(vec![mount.clone()]);
+    let sample = |_: &Path| unreachable!("the host has no work mount list");
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    let held = path_device(&mount).unwrap();
+    record(&state, 100, [(held, 4 * GB)].into(), limits).unwrap();
+    for intent in [Intent::Ask, Intent::Take] {
+        let refused =
+            next_start(&lookup, &[], None, "fixture", intent, sample, &probe).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{intent:?}");
     }
 }
 
@@ -554,4 +722,105 @@ fn a_start_reads_each_build_drive_once_and_keeps_a_floor_on_the_drives_it_uses()
     )];
     let full = drives.below_floor(&lookup, &writers, 50 * GB).unwrap();
     assert!(full.contains("65 GB free, 70 GB asked"), "{full}");
+}
+
+/// A start that a hold on its temp folder refuses takes no round-robin turn.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_refused_for_its_temp_folder_takes_no_round_robin_turn() {
+    use crate::disk_pressure::{path_device, record};
+    let dir = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in("/dev/shm").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let held = path_device(temp.path()).unwrap();
+    assert_ne!(
+        held,
+        path_device(&root).unwrap(),
+        "the fixture needs two filesystems"
+    );
+    let drives = [root.join("a-large"), root.join("b-large")];
+    for drive in &drives {
+        std::fs::create_dir(drive).unwrap();
+    }
+    let list = std::env::join_paths(&drives).unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        work_disks::WORKTREE_MOUNTS | cargo_build_target::BUILD_MOUNTS => Some(list.clone()),
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY" | "PLANGRAPH_BUILD_DRIVE_POLICY" => {
+            Some(OsStr::new("round-robin:8:8").into())
+        }
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some(temp.path().as_os_str().to_owned()),
+        _ => None,
+    };
+    let limits = crate::disk_pressure::Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    record(&state, 100, [(held, 4 * GB)].into(), limits).unwrap();
+    let probe = Mounts(drives.to_vec());
+    let sample = |path: &Path| Ok(room(path));
+    let refused =
+        next_start(&lookup, &[], None, "fixture", Intent::Take, sample, &probe).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
+    assert!(!state.join("drive-selection").exists());
+}
+
+/// A work mount that cannot be read stays a fault even when its parent filesystem is held.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_work_mount_on_a_held_filesystem_stays_a_fault() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mount = root.join("work-a");
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        work_disks::WORKTREE_MOUNTS => Some(mount.clone().into_os_string()),
+        _ => None,
+    };
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    record(&state, 100, [(1, 4 * GB)].into(), limits).unwrap();
+    let sample = |_: &Path| -> io::Result<work_disks::DriveSpace> {
+        Err(io::Error::other("work mount unavailable"))
+    };
+    let refused =
+        select_work_drive_on(&lookup, &[], Intent::Take, sample, &|_: &Path| Some(1)).unwrap_err();
+    let text = refused.to_string();
+    assert!(text.contains("work mount unavailable"), "{text}");
+    assert!(!text.contains("build hold"), "{text}");
+}
+
+/// A hold on the filesystem a relocated build folder lies on refuses the build, though the
+/// mount that holds the link is not held.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hold_on_a_relocated_build_folder_refuses_the_build() {
+    use crate::disk_pressure::{admit_placement_with, path_device, record, Checkout, Limits};
+    let dir = tempfile::tempdir().unwrap();
+    let far = tempfile::tempdir_in("/dev/shm").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let held = path_device(far.path()).unwrap();
+    let here = path_device(&root).unwrap();
+    assert_ne!(held, here, "the fixture needs two filesystems");
+    let primary = root.join("cargo-target");
+    std::os::unix::fs::symlink(far.path(), &primary).unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        "TMPDIR" => Some(root.clone().into_os_string()),
+        _ => None,
+    };
+    let placement = Placement {
+        device: Some(here),
+        ..Placement::legacy(primary)
+    };
+    let limits = Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap();
+    record(
+        &state,
+        100,
+        [(here, 40 * GB), (held, 4 * GB)].into(),
+        limits,
+    )
+    .unwrap();
+    let refused = admit_placement_with(&lookup, &placement, Checkout::Absent("test")).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
 }

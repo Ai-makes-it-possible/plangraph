@@ -1,7 +1,7 @@
 //! Build drives from the receiving host's product profile and fleet registry.
 use super::{
-    configured_mounts, pin_room, resolve_with_policy, BuildMountProbe, BuildRules, MountProbe,
-    Placement, BUILD_MOUNTS, BUILD_SELECTION, FREE_PERCENT,
+    configured_mounts, pin_room, resolve_with_policy, BuildMountProbe, BuildRules, Checkout,
+    MountProbe, Placement, BUILD_MOUNTS, BUILD_SELECTION, FREE_PERCENT,
 };
 use crate::host_profile::{
     drive_policy::{free_share, Choice, DrivePolicy},
@@ -41,6 +41,8 @@ struct Admission {
     writer_floor: bool,
     /// A question, which takes no round-robin turn.
     preview: bool,
+    /// No drive is passed over for being held: the question is where a target is.
+    unheld: bool,
 }
 
 /// Check whether Cargo build mounts are configured, without probing the filesystems.
@@ -50,16 +52,18 @@ pub fn has_configured_mounts(lookup: &dyn Fn(&str) -> Option<OsString>) -> io::R
         .is_some_and(|mounts| !mounts.is_empty()))
 }
 
-/// Admit a build or revalidate headroom on a saved run's mount.
-pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
-    resolve_local(pin, false)
+/// Admit a build that runs in `checkout`, or revalidate headroom on a saved run's mount.
+pub fn resolve(pin: Option<&Placement>, checkout: Checkout<'_>) -> io::Result<Placement> {
+    crate::disk_pressure::admit_beforehand(&|key| env::var_os(key), checkout)?;
+    let placement = resolve_local(pin, false)?;
+    crate::disk_pressure::admit_placement(&placement, checkout)?;
+    Ok(placement)
 }
 
 /// Admit the Cargo build that prepares a writer's publication policy.
 #[cfg(target_os = "linux")]
-pub(crate) fn resolve_writer() -> io::Result<Placement> {
-    resolve_writer_with(&|key| env::var_os(key), || {
+pub(crate) fn resolve_writer(checkout: &Path) -> io::Result<Placement> {
+    resolve_writer_with(&|key| env::var_os(key), Checkout::At(checkout), || {
         Ok(crate::cargo_cache::shared_cache_roots()?.remove(0))
     })
 }
@@ -68,10 +72,11 @@ pub(crate) fn resolve_writer() -> io::Result<Placement> {
 #[cfg(target_os = "linux")]
 fn resolve_writer_with(
     lookup: &dyn Fn(&str) -> Option<OsString>,
+    checkout: Checkout<'_>,
     legacy: impl FnOnce() -> io::Result<PathBuf>,
 ) -> io::Result<Placement> {
-    crate::disk_pressure::admit_with(lookup)?;
-    BuildConfig::local_with(lookup)?.resolve_with_cache(
+    crate::disk_pressure::admit_beforehand(lookup, checkout)?;
+    let placement = BuildConfig::local_with(lookup)?.resolve_with_cache(
         None,
         Admission {
             writer_floor: true,
@@ -80,13 +85,18 @@ fn resolve_writer_with(
         lookup(FREE_PERCENT).as_deref(),
         &BuildMountProbe,
         legacy,
-    )
+    )?;
+    crate::disk_pressure::admit_placement_with(lookup, &placement, checkout)?;
+    Ok(placement)
 }
 
-/// Read the build placement without advancing the round-robin cursor.
-pub fn preview() -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
-    resolve_local(None, true)
+/// Read the build placement of a build that runs in `checkout` without advancing the
+/// round-robin cursor.
+pub fn preview(checkout: Checkout<'_>) -> io::Result<Placement> {
+    crate::disk_pressure::admit_beforehand(&|key| env::var_os(key), checkout)?;
+    let placement = resolve_local(None, true)?;
+    crate::disk_pressure::admit_placement(&placement, checkout)?;
+    Ok(placement)
 }
 
 /// Resolve local placement independently of the host's sampled admission hold.
@@ -96,6 +106,29 @@ pub(super) fn resolve_local(pin: Option<&Placement>, preview: bool) -> io::Resul
         ..Admission::default()
     };
     resolve_local_with(pin, admission)
+}
+
+/// Resolve local placement for the startup writability probe.
+pub(super) fn resolve_unheld() -> io::Result<Placement> {
+    resolve_unheld_with(
+        BuildConfig::local()?,
+        env::var_os(FREE_PERCENT).as_deref(),
+        &BuildMountProbe,
+    )
+}
+
+fn resolve_unheld_with(
+    config: BuildConfig,
+    percent: Option<&OsStr>,
+    probe: &impl MountProbe,
+) -> io::Result<Placement> {
+    // A question takes no turn, and no drive is passed over for being held.
+    let admission = Admission {
+        preview: true,
+        unheld: true,
+        ..Admission::default()
+    };
+    config.resolve_with(None, admission, percent, probe)
 }
 
 /// Resolve local build placement using the requested admission floor.
@@ -109,21 +142,28 @@ fn resolve_local_with(pin: Option<&Placement>, admission: Admission) -> io::Resu
 }
 
 /// Admit on the receiving host, moving legacy pins onto configured build drives.
-pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
+pub fn resolve_native(
+    pin: Option<&Placement>,
+    resume: bool,
+    host: &str,
+    checkout: Checkout<'_>,
+) -> io::Result<Placement> {
+    crate::disk_pressure::admit_beforehand(&|key| env::var_os(key), checkout)?;
     let config = BuildConfig::local()?;
     let admission = Admission {
         resume,
         ..Admission::default()
     };
-    resolve_native_with(
+    let placement = resolve_native_with(
         &config,
         pin,
         admission,
         host,
         env::var_os(FREE_PERCENT).as_deref(),
         &BuildMountProbe,
-    )
+    )?;
+    crate::disk_pressure::admit_placement(&placement, checkout)?;
+    Ok(placement)
 }
 
 /// The build drive of a writer that is about to start, on a `probe` that reads each drive once
@@ -362,6 +402,7 @@ impl BuildConfig {
         let choice = Choice {
             new_writer: admission.writer_floor,
             preview: admission.preview,
+            unheld: admission.unheld,
             state: self.state.clone(),
         };
         let rules = BuildRules {

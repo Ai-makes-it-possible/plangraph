@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 #[path = "native_writer_resume_supervisor_tests.rs"]
 mod resume_supervisor_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "native_writer_hold_tests.rs"]
+mod hold_tests;
+
 #[path = "native_writer_resume.rs"]
 mod local_resume;
 pub(crate) use local_resume::resume;
@@ -33,8 +37,15 @@ pub(super) fn cargo_admission(
         .transpose()
         .map_err(|_| "disk_low: invalid admitted cargo target")?;
     let host = record["host"].as_str().unwrap_or("local");
-    cargo_build_target::resolve_native(pin.as_ref(), resume, host)
-        .map_err(|error| error.to_string())
+    // The saved run builds in its own worktree: a hold on that drive refuses the resume.
+    let cwd = record["cwd"].as_str().ok_or("worktree path missing")?;
+    cargo_build_target::resolve_native(
+        pin.as_ref(),
+        resume,
+        host,
+        cargo_build_target::Checkout::At(Path::new(cwd)),
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Record the native writer process as the owner and supervisor of this activation.

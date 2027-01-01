@@ -99,6 +99,8 @@ pub(crate) struct Choice {
     pub(crate) new_writer: bool,
     /// A question, which takes no round-robin turn.
     pub(crate) preview: bool,
+    /// No drive is passed over for being held by the pressure record.
+    pub(crate) unheld: bool,
     /// The state directory that holds the round-robin cursors.
     pub(crate) state: Option<PathBuf>,
 }

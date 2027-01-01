@@ -124,7 +124,9 @@ pub(super) fn run_at(
     // Admit builds before creating check state. Foreign repositories can run a Git-only check.
     let selector =
         lane_base.is_some() || candidate.is_some() || super::gate::selector_at(root, head)?;
-    let pin = selector.then(super::resolve_placement).transpose()?;
+    let pin = selector
+        .then(|| super::resolve_placement(root))
+        .transpose()?;
     let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
     let checkout_head = candidate
         .as_ref()

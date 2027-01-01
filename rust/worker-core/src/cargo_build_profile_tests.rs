@@ -104,6 +104,39 @@ fn a_large_build_mount_keeps_a_saved_writer_with_the_writer_floor() {
     );
 }
 
+/// The startup probe resolves a round-robin host and takes no turn of the cursor.
+#[test]
+fn the_startup_probe_resolves_a_round_robin_host_without_taking_a_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    let (mut config, drives) = fixture(&home, home.to_str().unwrap(), "round-robin");
+    let state = temp.path().join("state");
+    config.state = Some(state.clone());
+    let placement = resolve_unheld_with(config, None, &drives).unwrap();
+    assert!(placement.mount.is_some(), "{placement:?}");
+    assert!(!state.join("drive-selection").exists());
+}
+
+/// The startup writability probe finds a target while every build drive is held; a build does not.
+#[test]
+fn the_startup_probe_resolves_a_target_while_every_build_drive_is_held() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    let (mut config, drives) = fixture(&home, home.to_str().unwrap(), "ordered");
+    let state = temp.path().join("state");
+    config.state = Some(state.clone());
+    let limits = Limits::new(5 * GIB, 10 * GIB, 15 * GIB).unwrap();
+    record(&state, 100, [(1, 4 * GIB)].into(), limits).unwrap();
+    let refused = config
+        .resolve_with(None, Admission::default(), None, &drives)
+        .unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
+    assert!(resolve_unheld_with(config, None, &drives).is_ok());
+}
+
 fn resolve_profile(config: &BuildConfig, drives: &Drives, advance: bool) -> io::Result<PathBuf> {
     let admission = Admission {
         preview: !advance,

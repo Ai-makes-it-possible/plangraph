@@ -10,9 +10,15 @@ mod builds;
 pub use builds::control_builds;
 #[cfg(target_os = "linux")]
 pub(crate) use builds::explicit_cargo_target;
+#[path = "disk_pressure_admit.rs"]
+mod admit;
 #[cfg(target_os = "linux")]
 #[path = "disk_pressure_stalls.rs"]
 mod stalls;
+pub use admit::Checkout;
+pub(crate) use admit::{
+    admit_beforehand, admit_devices_with, admit_placement, admit_placement_with, placement_devices,
+};
 
 type StoppedSample = (String, Vec<String>);
 
@@ -324,14 +330,20 @@ fn record_observed(
 
 /// Reject new builds while a measured filesystem is held.
 pub fn require_capacity(state: &Path) -> io::Result<()> {
+    require_capacity_on(state, &[None])
+}
+
+/// Reject a build whose own filesystems are held: `places` are the devices of its build
+/// folder, temp folder and checkout. A place that is not known (`None`) leaves the check as
+/// wide as [`require_capacity`]: any held device refuses.
+pub fn require_capacity_on(state: &Path, places: &[Option<u64>]) -> io::Result<()> {
     let snapshot = read(state).map_err(|error| {
         io::Error::other(format!("disk_low: cannot read build pressure: {error}"))
     })?;
-    if let Some((device, sample)) = snapshot
-        .devices
-        .into_iter()
-        .find(|(_, sample)| sample.held_since.is_some())
-    {
+    let unknown = places.is_empty() || places.iter().any(Option::is_none);
+    if let Some((device, sample)) = snapshot.devices.into_iter().find(|(device, sample)| {
+        sample.held_since.is_some() && (unknown || places.contains(&Some(*device)))
+    }) {
         return Err(io::Error::new(
             io::ErrorKind::StorageFull,
             format!(
@@ -343,12 +355,36 @@ pub fn require_capacity(state: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Apply local pressure admission to build launches using the configured state directory.
-pub(crate) fn admit() -> io::Result<()> {
-    admit_with(&|key| env::var_os(key))
+/// The filesystems the sampler holds in the record under `state`; empty when none is held, there
+/// is no state directory or the record cannot be read (the admission that follows refuses on an
+/// unreadable record).
+pub(crate) fn held_in(state: Option<&Path>) -> std::collections::BTreeSet<u64> {
+    state
+        .and_then(|state| read(state).ok())
+        .map(|snapshot| {
+            snapshot
+                .devices
+                .into_iter()
+                .filter(|(_, sample)| sample.held_since.is_some())
+                .map(|(device, _)| device)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// [`admit`] on the state directory of the environment that `lookup` reads.
-pub(crate) fn admit_with(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> io::Result<()> {
-    crate::cleanup_policy::site_state_from(lookup).map_or(Ok(()), |state| require_capacity(&state))
+/// The device a path lies on (a folder not made yet lies on that of its nearest existing
+/// parent), `None` when it cannot be read.
+pub(crate) fn path_device(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        path.ancestors()
+            .find_map(|dir| fs::metadata(dir).ok())
+            .map(|meta| meta.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
 }

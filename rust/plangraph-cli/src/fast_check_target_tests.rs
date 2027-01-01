@@ -109,3 +109,67 @@ fn a_pool_of_one_slot_is_refused_busy_at_once() {
     assert!(start.elapsed() < Duration::from_secs(1));
     assert!(refuse_without_check_slot(2).is_ok());
 }
+
+/// A selector check that runs in a checkout on a held drive is refused, though its target and
+/// temp folder lie on drives that are not held.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_selector_check_in_a_checkout_on_a_held_drive_is_refused() {
+    use pg_worker_core::disk_pressure::{record, Limits};
+    use std::os::unix::fs::MetadataExt;
+    const ROOT: &str = "PG_TEST_FAST_CHECK_HELD_CHECKOUT";
+    const GB: u64 = 1_000_000_000;
+    if let Some(root) = std::env::var_os(ROOT) {
+        let root = PathBuf::from(root);
+        let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"]).unwrap();
+        let refused = super::super::owned::run_at(&root, &[], &head, None, None).unwrap_err();
+        assert!(refused.contains("build hold on device"), "{refused}");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir_in("/dev/shm").unwrap();
+    let held = checkout.path().metadata().unwrap().dev();
+    assert_ne!(held, temp.path().metadata().unwrap().dev());
+    let selector = checkout.path().join(super::super::gate::SELECTOR);
+    std::fs::create_dir_all(selector.parent().unwrap()).unwrap();
+    std::fs::write(selector, "").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &["commit", "-qm", "selector"],
+    ] {
+        let output = pg_worker_core::git_test_support::command(checkout.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let state = temp.path().join("state");
+    record(
+        &state,
+        100,
+        [(held, 4 * GB)].into(),
+        Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap(),
+    )
+    .unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    build_host::configure(&mut command, temp.path(), "hold-fixture", None);
+    let output = command
+        .args([
+            "--exact",
+            "fast_checks::target::tests::a_selector_check_in_a_checkout_on_a_held_drive_is_refused",
+        ])
+        .env(ROOT, checkout.path())
+        .env("PLANGRAPH_SPAWN_STATE", &state)
+        .env("TMPDIR", temp.path())
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env_remove(pg_worker_core::host_profile::BUILD_POLICY)
+        .env_remove(cargo_build_target::PIN_ENV)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}

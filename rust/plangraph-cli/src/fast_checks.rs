@@ -423,7 +423,7 @@ fn execute(args: &[String]) -> Result<()> {
     }
     let lease_started = Instant::now();
     let cargo = if matches!(gate, gate::Gate::Selector) {
-        let pin = resolve_placement()?;
+        let pin = resolve_placement(&root)?;
         let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
         #[cfg(target_os = "linux")]
         let mount = pg_worker_core::cargo_cache::BuildMount::open(&pin)
