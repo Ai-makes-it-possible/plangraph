@@ -1,0 +1,1 @@
+- The shared cargo target gives up its `cli-tests/<hash>` builds (newest three stay) and its `policy-bin/<hash>` builds (newest stays) once unused for two hours and unreferenced by any process, also while a build runs; at the cap the same trim runs before a push or build is refused. The two pressure tests of `pg-disk-hygiene` no longer depend on how full the real drive is.

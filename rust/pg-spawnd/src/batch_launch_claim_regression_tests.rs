@@ -1,5 +1,5 @@
 #[path = "../../test_support/writer_proc.rs"]
-mod writer_proc;
+pub(crate) mod writer_proc;
 use super::super::claim_watch::maintain;
 use super::*;
 use crate::test_python::cargo_manifest;

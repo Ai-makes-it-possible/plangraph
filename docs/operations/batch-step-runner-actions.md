@@ -49,3 +49,5 @@ When enabled, the review step writes `chain/vote.json` before reporting its resu
 A later decision replaces a waiting vote. If the batch ends first, the runner publishes a refusal with the terminal reason. The runner saves the evaluated result before consuming late review evidence. An interrupted `vote_write` retries within the same review attempt and resumes from the saved result for the same head and basis. If the basis moves before publication, the existing `base_stale` retry runs.
 
 A batch that opens a draft pull request asks `publication_gate` first: a complete proof file, an accepted review of another family on that head, and green tests. Each missing item is refused with its own reason and nothing is created.
+
+The claim-watch and writer-host request tests record their own process as the former owner and hand the child an idle processor reading, so they give the same result on a host that hides other users processes and on a busy host.

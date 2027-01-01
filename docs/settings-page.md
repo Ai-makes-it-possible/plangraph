@@ -88,6 +88,10 @@ A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME
 The host profile is read as admission reads it: `configuration/hosts/<this computer>.toml` in the checkout
 that the registry's `self` names, else in the published tree.
 
+The setting `hosts.<computer>.build` sits under Builds. With the value `receive` the computer compiles no
+release: host sync installs the programs that a build computer made and kept for that release. Without
+the field the computer builds as before.
+
 ## In force
 
 A running value comes only from a report of a running service:

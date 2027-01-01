@@ -37,6 +37,8 @@ pub(in crate::land_queue) enum Admission {
     DiesAfter,
     /// The first `sent` receipt cannot be written; later admissions queue.
     ReceiptFails,
+    /// GitHub refuses the mutation for its request limit after the receipt was written.
+    Limited,
 }
 
 pub(in crate::land_queue) struct Fixture {
@@ -304,6 +306,13 @@ impl Fixture {
                 Admission::DiesAfter => {
                     hook()?;
                     Err("gh api graphql: cut off".to_owned())
+                }
+                Admission::Limited => {
+                    hook()?;
+                    Err(format!(
+                        "{}GitHub request limit used up",
+                        crate::land::queue_admit::NOT_SENT
+                    ))
                 }
                 Admission::ReceiptFails => {
                     admission = Admission::Queues;
