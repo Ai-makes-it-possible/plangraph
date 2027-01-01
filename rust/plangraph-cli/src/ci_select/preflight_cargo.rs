@@ -12,7 +12,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -224,20 +223,16 @@ impl Admission {
         target: &Path,
         pin: &cargo_build_target::Placement,
     ) -> Result<ExclusiveLease, Outcome> {
-        // Every step waits its turn for the bound the fleet states for a Cargo lease.
+        // Every step waits its turn for the bound the fleet states for a Cargo lease; a request
+        // deadline that falls inside that wait ends it with the holder named.
         let end = Instant::now() + pg_worker_core::cargo_lease_wait::bound();
-        let line = pg_worker_core::cargo_lease_order::Ticket::take(target);
-        let mut waiting = false;
+        let mut line: Option<pg_worker_core::cargo_lease_turn::Turn> = None;
+        let mut my_turn = true;
         loop {
             if let Some(reason) = self.stop_reason() {
                 return Err(failure(reason, "Cargo admission stopped"));
             }
-            if Instant::now() >= self.request.deadline {
-                return Err(failure(
-                    "child_failed",
-                    "Cargo deadline expired before spawn",
-                ));
-            }
+            let waiting = line.is_some();
             if waiting && Instant::now() >= end {
                 return Err(failure(
                     "lease_timeout",
@@ -247,7 +242,21 @@ impl Admission {
                     ),
                 ));
             }
-            if line.as_ref().is_none_or(|line| line.first()) {
+            if Instant::now() >= self.request.deadline {
+                let held = if waiting {
+                    format!(
+                        " while waiting for the lease: {}",
+                        pg_worker_core::disk_runtime::lease_holder_line(target)
+                    )
+                } else {
+                    String::new()
+                };
+                return Err(failure(
+                    "child_failed",
+                    format!("Cargo deadline expired before spawn{held}"),
+                ));
+            }
+            if my_turn {
                 match cargo_cache::try_preflight_lease(target, pin) {
                     Ok(Some(lease)) => return Ok(lease),
                     Ok(None) => (),
@@ -265,14 +274,14 @@ impl Admission {
                     "PREFLIGHT_WAIT cargo target busy, {}, waiting in order",
                     pg_worker_core::disk_runtime::lease_holder_line(target)
                 );
-                waiting = true;
             }
-            thread::sleep(
-                RETRY.min(
-                    end.min(self.request.deadline)
-                        .saturating_duration_since(Instant::now()),
-                ),
+            let slice = RETRY.min(
+                end.min(self.request.deadline)
+                    .saturating_duration_since(Instant::now()),
             );
+            my_turn = line
+                .get_or_insert_with(|| pg_worker_core::cargo_lease_turn::Turn::join(target))
+                .wait(slice);
         }
     }
 

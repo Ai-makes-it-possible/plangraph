@@ -34,7 +34,8 @@ pub fn is_spent(failure: &str) -> bool {
 /// Retry `acquire` while it reports `WouldBlock`, for at most `bound`. `waiting` hears the holder
 /// before every retry and ends the wait by returning an error, for a stopped run. No attempt
 /// follows the deadline. The refusal names the holder that was still there, and after a real wait
-/// it starts with `cargo_lease_timeout`. Waiters for one target are served in the order they came.
+/// it starts with `cargo_lease_timeout`. The first attempt is made at once; after it failed, the
+/// waiters for one target try in the order they came (`cargo_lease_turn`).
 pub fn wait_for_lease<T>(
     target: &Path,
     bound: Duration,
@@ -42,27 +43,20 @@ pub fn wait_for_lease<T>(
     mut waiting: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<T> {
     let deadline = Instant::now() + bound;
-    let line = crate::cargo_lease_order::Ticket::take(target);
+    let mut line = None;
+    let mut attempt = acquire();
     loop {
-        let attempt = match line
-            .as_ref()
-            .map(crate::cargo_lease_order::Ticket::waiting_ahead)
-        {
-            Some(ahead) if ahead > 0 => Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                format!("{ahead} waiting ahead"),
-            )),
-            _ => acquire(),
-        };
         let busy = match attempt {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
             outcome => return outcome,
         };
         let holder = crate::disk_runtime::lease_holder(target);
         let left = deadline.saturating_duration_since(Instant::now());
+        let mut turn = true;
         if !left.is_zero() {
             waiting(&holder)?;
-            std::thread::sleep(left.min(POLL));
+            let line = line.get_or_insert_with(|| crate::cargo_lease_turn::Turn::join(target));
+            turn = line.wait(left.min(POLL));
         }
         if Instant::now() >= deadline {
             let typed = if bound.is_zero() {
@@ -78,6 +72,7 @@ pub fn wait_for_lease<T>(
                 ),
             ));
         }
+        attempt = if turn { acquire() } else { Err(busy) };
     }
 }
 
@@ -139,7 +134,7 @@ mod tests {
     fn a_lease_freed_after_the_deadline_is_not_taken_and_the_timeout_is_typed() {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("cargo-target");
-        let bound = Duration::from_millis(50);
+        let bound = Duration::from_millis(400);
         let mut held = try_exclusive_lease(&target).unwrap();
 
         let late = wait_for_lease(
@@ -167,36 +162,81 @@ mod tests {
         drop(at_once);
     }
 
-    /// Two waiters for one busy target get it in the order they came, not in the order they poll.
+    /// Waiters for one busy target get it in the order they came, although a later one may poll
+    /// first after the release.
     #[test]
     fn waiters_get_the_lease_in_the_order_they_came() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("cargo-target");
-        let held = try_exclusive_lease(&target).unwrap().unwrap();
-        let order = std::sync::Mutex::new(Vec::new());
-        std::thread::scope(|scope| {
-            for name in ["first", "second"] {
-                let (target, order) = (&target, &order);
-                scope.spawn(move || {
-                    let lease = wait_for_lease(
-                        target,
-                        Duration::from_secs(30),
-                        || {
-                            try_exclusive_lease(target)?
-                                .ok_or_else(|| io::ErrorKind::WouldBlock.into())
-                        },
-                        |_| Ok(()),
-                    )
-                    .unwrap();
-                    order.lock().unwrap().push(name);
-                    std::thread::sleep(Duration::from_millis(100));
-                    drop(lease);
-                });
-                std::thread::sleep(Duration::from_millis(300));
+        for round in 0..3 {
+            let held = try_exclusive_lease(&target).unwrap().unwrap();
+            let order = std::sync::Mutex::new(Vec::new());
+            let joined = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for name in 0..4 {
+                    let (target, order, joined) = (&target, &order, &joined);
+                    scope.spawn(move || {
+                        let lease = wait_for_lease(
+                            target,
+                            Duration::from_secs(30),
+                            || {
+                                try_exclusive_lease(target)?
+                                    .ok_or_else(|| io::ErrorKind::WouldBlock.into())
+                            },
+                            |_| {
+                                joined.fetch_max(name + 1, SeqCst);
+                                Ok(())
+                            },
+                        )
+                        .unwrap();
+                        order.lock().unwrap().push(name);
+                        std::thread::sleep(Duration::from_millis(100));
+                        drop(lease);
+                    });
+                    // The next waiter starts only after this one is in the line.
+                    while joined.load(SeqCst) <= name {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    std::thread::sleep(Duration::from_millis(100 + 70 * name as u64));
+                }
+                drop(held);
+            });
+            assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3], "round {round}");
+        }
+    }
+
+    /// A shared request is not held back by an exclusive waiter that is already in the line.
+    #[test]
+    fn a_shared_request_is_not_held_back_by_an_older_exclusive_waiter() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("cargo-target");
+        let _shared = try_shared_lease(&target).unwrap().unwrap();
+        let waiter = std::thread::spawn({
+            let target = target.clone();
+            move || {
+                wait_for_lease(
+                    &target,
+                    Duration::from_millis(1500),
+                    || {
+                        try_exclusive_lease(&target)?
+                            .ok_or_else(|| io::ErrorKind::WouldBlock.into())
+                    },
+                    |_| Ok(()),
+                )
+                .map(drop)
             }
-            std::thread::sleep(Duration::from_millis(300));
-            drop(held);
         });
-        assert_eq!(*order.lock().unwrap(), ["first", "second"]);
+        std::thread::sleep(Duration::from_millis(700));
+        let begun = Instant::now();
+        wait_for_lease(
+            &target,
+            Duration::from_secs(5),
+            || shared(&target),
+            |_| Ok(()),
+        )
+        .expect("a compatible shared lease is taken at once");
+        assert!(begun.elapsed() < Duration::from_millis(200));
+        assert!(waiter.join().unwrap().is_err());
     }
 }

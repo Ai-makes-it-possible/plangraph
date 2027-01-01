@@ -186,9 +186,18 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
         detail.contains("pg-policy build: cargo lease unavailable: target busy"),
         "{detail}"
     );
+    let own = format!("holder pid {}", std::process::id());
     assert!(
-        detail.contains("PREFLIGHT_WAIT cargo target busy, cache lease held (holder pid"),
-        "the wait names the holder: {detail}"
+        detail.contains(&format!(
+            "PREFLIGHT_WAIT cargo target busy, cache lease held ({own}, process running for "
+        )),
+        "the wait names the holder and its process age: {detail}"
+    );
+    assert!(
+        detail.contains(&format!(
+            "target busy, cache lease held ({own}, process running for "
+        )),
+        "the refusal names the holder: {detail}"
     );
     assert!(!detail.contains("cached policy ran"), "{detail}");
     assert!(!fixture.dir.path().join("busy.children").exists());
@@ -275,6 +284,34 @@ fn two_preflights_share_one_compiler_without_counting_waiters() {
         assert_eq!(compiler[0]["phase"], "active");
         assert_eq!(compiler[1]["reason"], "completed");
         assert_eq!(compiler[0]["request_id"], compiler[1]["request_id"]);
+    }
+}
+
+/// Three checks for one target run in the order they came, whichever of the waiters polls first.
+#[test]
+fn waiting_checks_get_the_target_in_the_order_they_came() {
+    let fixture = Fixture::new();
+    let first = fixture.start("first", "build", &fixture.head);
+    first.row("active", "spawned");
+    let second = fixture.start("second", "build", &fixture.head);
+    second.row("wait", "target_busy");
+    let third = fixture.start("third", "build", &fixture.head);
+    third.row("wait", "target_busy");
+    fixture.release("first");
+    first.row("terminal", "completed");
+    second.row("active", "spawned");
+    assert!(
+        third.rows.recv_timeout(Duration::from_millis(400)).is_err(),
+        "the later check went first"
+    );
+    fixture.release("second");
+    second.row("terminal", "completed");
+    third.row("active", "spawned");
+    fixture.release("third");
+    third.row("terminal", "completed");
+    for check in [first, second, third] {
+        let (status, _rows, detail) = check.finish();
+        assert!(status.success(), "{detail}");
     }
 }
 

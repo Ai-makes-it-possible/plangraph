@@ -656,4 +656,4 @@ The caller supplies the remote endpoint and owns the publication attempt.
 
 The managed hook protocol stays at version 1 until every host runs the CLI that answers version 2, so an older CLI keeps being accepted during the rollout.
 
-Waiters for one Cargo target lease are served in the order they came: each takes a ticket file in a folder of /tmp named by the lock file, and tries the lease only while no live older ticket exists; a ticket of a dead process is dropped.
+Waiters for one Cargo target lease are served in the order they came: the first try is made at once, and a waiter that found the lease busy takes a blocking lock on a second file next to the lease file (`<target>.line.plangraph-lock`), which the kernel grants in arrival order and frees when its owner exits; only the owner of that turn retries the lease, so a shared request is never held back by an older exclusive waiter.

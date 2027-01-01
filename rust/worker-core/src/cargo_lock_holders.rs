@@ -15,27 +15,35 @@ pub(crate) fn preflight_refusal(target: &Path) -> String {
     "cache lease held (holder pid unavailable)".into()
 }
 
-/// How long the oldest observed holder has run, as `for 93 s`; empty when no holder is seen.
-pub(crate) fn holder_age(target: &Path) -> String {
+/// One observation of a busy target for the line of a waiting run: the holders and how long the
+/// oldest holder process has run (its process age, not the time it has held the lease). Without
+/// any holder the lease is free and only earlier waiters keep the run back.
+pub(crate) fn holder_line(target: &Path) -> String {
     #[cfg(target_os = "linux")]
-    if let Some(age) = linux::oldest_holder_seconds(Path::new("/proc"), target) {
-        return format!("for {age} s");
+    if let Some(pids) = linux::holder_pids(Path::new("/proc"), target) {
+        if pids.is_empty() {
+            return "no process holds the cache lease, earlier requests are ahead".into();
+        }
+        let ids: Vec<_> = pids.iter().map(u32::to_string).collect();
+        let age = linux::oldest_process_age(Path::new("/proc"), &pids)
+            .map_or_else(String::new, |age| format!(", process running for {age} s"));
+        return format!("cache lease held (holder pid {}{age})", ids.join(", "));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = target;
-    String::new()
+    "cache lease held (holder pid unavailable)".into()
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
-    /// Seconds since the oldest holder of `target` started, read from the process table.
-    pub(super) fn oldest_holder_seconds(root: &Path, target: &Path) -> Option<u64> {
+    /// Seconds since the oldest of `pids` started, read from the process table.
+    pub(super) fn oldest_process_age(root: &Path, pids: &BTreeSet<u32>) -> Option<u64> {
+        // SAFETY: sysconf reads a constant.
         let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
         let up = fs::read_to_string(root.join("uptime")).ok()?;
         let up: f64 = up.split_whitespace().next()?.parse().ok()?;
-        holder_pids(root, target)?
-            .into_iter()
-            .filter_map(|pid| proc_start_time(root, pid))
+        pids.iter()
+            .filter_map(|&pid| proc_start_time(root, pid))
             .map(|start| (up as u64).saturating_sub(start / ticks))
             .max()
     }

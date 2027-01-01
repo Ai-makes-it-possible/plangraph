@@ -15,15 +15,9 @@ pub fn lease_holder(target: &std::path::Path) -> String {
     cargo_lock_holders::preflight_refusal(target)
 }
 
-/// The holder of a busy Cargo target and how long it has held it, for one line of a waiting run.
+/// The holder of a busy Cargo target and the age of its process, read once, for a waiting run.
 pub fn lease_holder_line(target: &std::path::Path) -> String {
-    let age = cargo_lock_holders::holder_age(target);
-    let holder = cargo_lock_holders::preflight_refusal(target);
-    if age.is_empty() {
-        holder
-    } else {
-        format!("{holder} {age}")
-    }
+    cargo_lock_holders::holder_line(target)
 }
 
 /// Atomically persist `disk-hygiene.json` and append a row to `disk-hygiene.ndjson`.
