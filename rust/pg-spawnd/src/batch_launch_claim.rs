@@ -395,7 +395,7 @@ pub(super) fn services(
 
 #[cfg(test)]
 #[path = "batch_launch_claim_regression_tests.rs"]
-mod regression_tests;
+pub(crate) mod regression_tests;
 
 #[cfg(test)]
 mod tests {
