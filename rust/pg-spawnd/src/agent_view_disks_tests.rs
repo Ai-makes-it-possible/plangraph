@@ -46,7 +46,7 @@ fn row(name: &str, used: f64, free: f64, total: f64, watched: bool) -> Value {
         "limit_gb":null,"usable_free_gb":null,"backing_drive":null,"backing_unknown":false,
         "profiled":false,
         "windows_drive":matches!(name, "C:" | "D:").then_some(name),
-        "watched":watched,"reason":null})
+        "watched":watched,"not_used":null,"reason":null})
 }
 
 const FIVE: &str = "/dev/sdd / ext4 rw 0 0
@@ -166,7 +166,7 @@ fn a_disk_that_cannot_be_read_says_so_and_hides_no_other() {
         json!({"name":name,"used_gb":null,"free_gb":null,"total_gb":null,
             "limit_gb":null,"usable_free_gb":null,"backing_drive":null,"backing_unknown":false,"windows_drive":null,
             "profiled":false,
-            "watched":false,"reason":reason})
+            "watched":false,"not_used":null,"reason":reason})
     };
     assert_eq!(
         found,

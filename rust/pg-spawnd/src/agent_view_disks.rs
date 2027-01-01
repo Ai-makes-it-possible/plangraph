@@ -291,7 +291,7 @@ fn read_early(
                 rows.push(
                     json!({"name":unique(&mut named, &name), "used_gb":null, "free_gb":null,
                 "total_gb":null, "limit_gb":null, "usable_free_gb":null, "windows_drive":null,
-                "backing_drive":null, "backing_unknown":false, "profiled":true, "watched":false, "reason":reason}),
+                "backing_drive":null, "backing_unknown":false, "profiled":true, "watched":false, "not_used":null, "reason":reason}),
                 );
             }
             (points, rows)
