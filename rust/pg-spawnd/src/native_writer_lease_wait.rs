@@ -31,8 +31,29 @@ pub(super) struct Needs {
 
 /// The control lock of a worktree step, with the shared lease taken for it.
 pub(super) struct Locked {
+    #[cfg(target_os = "linux")]
+    pub(super) publication: Option<pg_worker_core::writer_publish::NativePreparation>,
     _control: LockGuard,
-    _policy: Option<Box<dyn Any>>,
+    policy: Option<Box<dyn Any>>,
+}
+
+impl Locked {
+    /// Take writer control only after the caller has obtained its Cargo leases.
+    pub(super) fn new(
+        record: &Path,
+        policy: pg_worker_core::writer_publish::Lease,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            publication: None,
+            _control: crate::writer_control::mutation_guard(record)?,
+            policy,
+        })
+    }
+    /// Transfer the build lease while keeping the control lock in this guard.
+    pub(super) fn take_policy(&mut self) -> pg_worker_core::writer_publish::Lease {
+        self.policy.take()
+    }
 }
 
 impl Host {
@@ -47,15 +68,12 @@ impl Host {
         } else {
             None
         };
-        Ok(Locked {
-            _control: crate::writer_control::mutation_guard(&self.record_path)?,
-            _policy: policy,
-        })
+        Locked::new(&self.record_path, policy)
     }
 
     /// The shared lease of the gate policy build, waited for. Only Linux has a build lease.
     #[cfg(target_os = "linux")]
-    fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
+    pub(super) fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
         let pin = self.cargo_build()?;
         let lease = self
             .wait_for_cargo_lease(&pin.primary, || {
@@ -66,7 +84,7 @@ impl Host {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
+    pub(super) fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
         Ok(None)
     }
 
@@ -96,19 +114,23 @@ impl Host {
             && self.cargo_slot.get().is_none()
     }
 
-    /// The build lease of the publication check, which runs under the control lock and therefore
-    /// does not wait: `lock_worktree` took the same shared lease before.
+    /// Supply the pre-acquired publication lease, or take a shared handle without waiting when
+    /// the caller retains its worktree lease.
     pub(super) fn held_policy_lease(
         &self,
         root: &Path,
         cargo: &mut Command,
     ) -> Result<pg_worker_core::writer_publish::Lease, String> {
+        let policy = super::PublicationLeaseScope::take(&self.record_path);
         #[cfg(target_os = "linux")]
         if root.join("rust/pg-policy/Cargo.toml").is_file() {
             let pin = self.cargo_build()?;
             cargo
                 .env("CARGO_TARGET_DIR", &pin.primary)
                 .env("CARGO_BUILD_BUILD_DIR", &pin.primary);
+            if policy.is_some() {
+                return Ok(policy);
+            }
             let lease = pg_worker_core::cargo_cache::build_writer_lease(&pin, &pin.primary)
                 .map_err(|error| error.to_string())?;
             return Ok(Some(Box::new(lease)));
@@ -116,7 +138,7 @@ impl Host {
         // As `writer_publish::policy_lease`: without a build lease there is nothing to take.
         #[cfg(not(target_os = "linux"))]
         let _ = (root, cargo);
-        Ok(None)
+        Ok(policy)
     }
 
     /// Acquire a lease, waiting while another process holds it. A stop request ends the wait.
