@@ -40,7 +40,7 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
    their own branches.
 2. **Fix rounds.** Every fix round counts. Report rounds per open batch by cause and compare
    with the [coordinator's repair limit](../batch-writer/SKILL.md#when-all-items-are-committed).
-   For driver audits, the [native admission backstop](../../docs/native-writer-progress-admission.md) caps native writer repairs at eight rounds.
+   For driver audits, the [native admission backstop](../../docs/native-writer-progress-admission.md) caps native writer repairs at three repair rounds.
 3. **Merged but not live.** Units, timers and binaries on main that are not installed and
    active on their hosts; env files a unit needs that are missing; items whose done
    criteria name a live run without live evidence. Give the age since merge.

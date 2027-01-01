@@ -27,7 +27,7 @@ fn dispatch(argv: &[String], out: &mut dyn Write) -> Result<i32, batch_steps_cli
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     batch_steps_cli::dispatch_native(
         argv,
-        crate::round_progress::MAX_ROUNDS,
+        pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS,
         admit,
         out,
         &mut || chrono::Utc::now().timestamp_millis(),

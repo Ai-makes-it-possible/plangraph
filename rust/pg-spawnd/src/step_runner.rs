@@ -38,7 +38,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             attempts: 2,
-            fix_rounds: 8,
+            fix_rounds: pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS as u32,
         }
     }
 }

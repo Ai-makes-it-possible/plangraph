@@ -85,11 +85,11 @@ directory. Admission counts numbered implement rounds and skips prompt-only
 directories, dry runs, refusals, and voided attempts. Malformed existing
 records refuse admission.
 
-The coordinating session applies the [batch writer repair limit](../skills/batch-writer/SKILL.md#when-all-items-are-committed), while the native admission backstop in `rust/pg-spawnd/src/round_progress.rs` allows up to eight rounds. A count must be
+The coordinating session applies the [batch writer repair limit](../skills/batch-writer/SKILL.md#when-all-items-are-committed), while the native admission backstop in `rust/pg-spawnd/src/round_progress.rs` allows the first implementation and three repair rounds (`MAX_REPAIR_ROUNDS` in `rust/worker-core/src/fix_rounds.rs`, four reviews). A count must be
 strictly below the earlier best to reset the miss streak. Round 1 counts as
 a miss. Three consecutive misses trigger `no_progress`. From round 3 at the
 initial level, a count above half the round-1 count triggers `slow_progress`.
-Round 9 always refuses with `round_cap`. At a stall, `card.narrow_fix: true`
+The fourth repair round always refuses with `round_cap` and queues one replan; the batch brief (`ROUND_CAP`), the feeder start and the batch-step runner use the same constant, and a resume or a narrow fix never resets the count. A record saved under the earlier limit of eight that stands above three rounds stops at its next repair request the same way. At a stall, `card.narrow_fix: true`
 permits a single final fix within the cap when the latest verdict has 1–2
 confirmed MED findings, all marked `clear_fix: true`, and zero confirmed HIGH
 findings.
@@ -161,7 +161,7 @@ A native Codex writer with an item identity takes the host admission lock
 before its first turn. Its run record stores numbered `native_fix_rounds`
 with the head, failure cause, blocker count and redacted failure output.
 Admission reads them alongside standalone rounds. Failed checks and review
-findings share the eight-round ceiling across sessions. A stall queues the
+findings share the three-repair-round ceiling across sessions. A stall queues the
 existing PR replan or PR-less return job.
 
 Native submit and typed fleet writer briefs use the same host run and Keeper lane

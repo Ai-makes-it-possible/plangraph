@@ -66,7 +66,7 @@ fn production_typed_batch_input_needs_no_explicit_initial_cause() {
 }
 
 #[test]
-fn the_saved_replan_holds_a_retry_with_fewer_failing_checks_until_delivery() {
+fn the_fourth_repair_is_refused_and_a_delivered_replan_gives_the_ledger_no_new_allowance() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let mut args = card(
@@ -86,20 +86,18 @@ fn the_saved_replan_holds_a_retry_with_fewer_failing_checks_until_delivery() {
     }
     let stopped = admit(state, &args)
         .err()
-        .expect("three equal rounds must stop");
-    assert!(stopped
-        .into_error_data()
-        .message
-        .starts_with("round_replan_pending"));
+        .expect("the fourth repair round must stop");
+    assert!(stopped.into_error_data().message.starts_with("round_cap"));
     args["card"]["failing_checks"] = json!(2);
     args["card"]["item_key"] = json!("p:B");
     let stopped = admit(state, &args)
         .err()
-        .expect("a lower count must wait for the report");
-    assert!(stopped
-        .into_error_data()
-        .message
-        .starts_with("round_replan_pending"));
+        .expect("a lower count does not reopen the ledger");
+    assert!(stopped.into_error_data().message.starts_with("round_cap"));
+    // Even with a delivered replan of the capped PR the ledger keeps its count: no fresh allowance.
+    crate::round_replan::enqueue(state, "p:BATCH", "p:A", PR, "round_cap")
+        .ok()
+        .unwrap();
     let job = std::fs::read_dir(state.join("replans"))
         .unwrap()
         .filter_map(Result::ok)
@@ -107,15 +105,15 @@ fn the_saved_replan_holds_a_retry_with_fewer_failing_checks_until_delivery() {
         .find(|path| path.extension().is_some_and(|ext| ext == "json"))
         .unwrap();
     let mut saved = read_json(&job).ok().unwrap();
-    saved["report"] = json!("sending");
-    std::fs::write(&job, saved.to_string()).unwrap();
-    assert!(admit(state, &args).is_err());
     saved["plan"] = json!({"slices":[]});
     saved["report"] = json!("sent");
     std::fs::write(job, saved.to_string()).unwrap();
-    let resumed = admit(state, &args).ok().unwrap();
-    assert_eq!(resumed.fields["writer_round"], 4);
-    assert_eq!(resumed.fields["round_escalation"], 1);
+    assert!(admit(state, &args)
+        .err()
+        .expect("a delivered replan does not reopen the ledger")
+        .into_error_data()
+        .message
+        .starts_with("round_cap"));
 }
 
 #[test]

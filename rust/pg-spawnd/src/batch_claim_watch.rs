@@ -218,7 +218,8 @@ fn saved_decision(
     };
     let steps = serde_json::from_value(journal).ok()?;
     let limits =
-        pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS).ok()?;
+        pg_spawnd::batch_steps_cli::review_limits(pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS)
+            .ok()?;
     Runner::resume(inputs, limits, steps).ok()?.terminal()
 }
 

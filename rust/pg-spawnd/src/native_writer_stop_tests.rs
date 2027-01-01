@@ -49,12 +49,37 @@ fn native_writer_stop_during_base_refresh_is_not_blocked() {
 #[test]
 fn round_stop_is_the_round_progress_rule_capped_at_max_rounds() {
     assert_eq!(round_stop(&[3]), None);
-    assert_eq!(round_stop(&[3, 2, 1, 0]), None);
+    assert_eq!(round_stop(&[3, 2, 1]), None);
     assert_eq!(round_stop(&[3, 3, 3]), Some("no_progress"));
-    assert_eq!(round_stop(&[5, 4, 3, 2, 1]), None);
+    assert_eq!(round_stop(&[5, 3, 2, 1]), Some("round_cap"));
+    assert_eq!(round_stop(&[16, 8, 7, 6]), Some("round_cap"));
     assert_eq!(round_stop(&[16, 8, 7, 6, 5, 4, 3, 2]), Some("round_cap"));
     assert_eq!(
         high_med("HIGH a.rs:1 x\n- MED b.rs:2 y\nLOW c\nVERDICT: REQUEST_CHANGES\n"),
         2
     );
+}
+
+#[test]
+fn a_resume_never_resets_the_repair_count() {
+    use pg_worker_core::fix_rounds::{MAX_REPAIR_ROUNDS, MAX_REVIEW_ROUNDS};
+    // A run without a batch ledger carries its reviews across resumes.
+    let mut record = json!({"review_rounds": MAX_REVIEW_ROUNDS - 1});
+    assert_eq!(rounds::resume_stop(&record), None);
+    record["review_rounds"] = json!(MAX_REVIEW_ROUNDS);
+    assert_eq!(rounds::resume_stop(&record), Some("round_cap"));
+    let carried = json!({"review_rounds_carried": MAX_REVIEW_ROUNDS - 1, "review_rounds": 1});
+    assert_eq!(rounds::review_rounds_used(&carried), MAX_REVIEW_ROUNDS);
+    assert_eq!(rounds::resume_stop(&carried), Some("round_cap"));
+    assert!(round_cap(&carried));
+    // A ledger run stops at the fourth repair round, and a saved record above it from the
+    // earlier limit of eight stops the same way.
+    for last in [MAX_REPAIR_ROUNDS + 1, 6, 8] {
+        let tracked = json!({"batch_key":"p:B", "round_item_key":"p:I",
+            "native_fix_rounds":[{"writer_round": last}]});
+        assert_eq!(rounds::resume_stop(&tracked), Some("round_cap"));
+    }
+    let tracked = json!({"batch_key":"p:B", "round_item_key":"p:I",
+        "native_fix_rounds":[{"writer_round": MAX_REPAIR_ROUNDS}]});
+    assert_eq!(rounds::resume_stop(&tracked), None);
 }

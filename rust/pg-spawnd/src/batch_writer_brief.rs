@@ -28,7 +28,7 @@ fn render_run(run: RunValues, brief: &mut String, checkout: &Path) -> Result<(),
     if fields.iter().any(|(_, value)| !single_line(value))
         || !single_line(&run.review_cmd)
         || run.review_wait_seconds == 0
-        || !(1..=8).contains(&run.round_cap)
+        || !(1..=pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS).contains(&u64::from(run.round_cap))
         || run.trailers.is_empty()
         || run.trailers.iter().any(|value| !single_line(value))
     {

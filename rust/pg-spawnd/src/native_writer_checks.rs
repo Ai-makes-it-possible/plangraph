@@ -114,7 +114,7 @@ pub(super) fn fast_checks_through_infra(
 /// round so far: the round progress rule of `round_progress`, applied to the round just
 /// finished. The one seam a later stop rule replaces.
 pub(crate) fn round_stop(counts: &[u64]) -> Option<&'static str> {
-    if counts.len() as u64 >= crate::round_progress::MAX_ROUNDS {
+    if counts.len() as u64 >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS {
         return Some("round_cap");
     }
     crate::round_progress::stop_reason(counts, counts.len() as u64, false)
@@ -138,7 +138,7 @@ pub(super) fn round_cap(record: &Value) -> bool {
     if rounds::tracked(record) {
         return rounds::at_cap(record);
     }
-    record["review_rounds"].as_u64().unwrap_or(0) >= crate::round_progress::MAX_ROUNDS
+    rounds::review_rounds_used(record) >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS
 }
 
 /// Save a publication refusal and return the current retry count.

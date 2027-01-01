@@ -36,7 +36,7 @@ fn refused(reason: &str) -> ToolError {
 /// skill and the batch card quote it): the loop ends when `STALL_ROUNDS` rounds in a row bring
 /// the HIGH+MED count no lower than the best count so far, when from round `STALL_ROUNDS`
 /// on the count is still above half of the round-1 count, and never runs past `MAX_ROUNDS`.
-pub(crate) const MAX_ROUNDS: u64 = 8;
+pub(crate) use pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS as MAX_ROUNDS;
 pub(crate) const STALL_ROUNDS: u64 = 3;
 
 /// Why the next writer round (`next`) must not start, given the confirmed HIGH+MED count of
@@ -277,15 +277,15 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
                 .saturating_add(observed_checks)
         })
         .collect();
-    if next > MAX_ROUNDS {
-        return Err(refused("round_cap"));
-    }
     if summaries
         .last()
         .is_some_and(|s| s["verdict"]["verdict"] == "ACCEPT")
         && cause == REVIEW
     {
         return Err(refused("round_accepted"));
+    }
+    if next > MAX_ROUNDS {
+        return Err(refused("round_cap"));
     }
     if used_exception {
         return Err(refused("round_cap"));

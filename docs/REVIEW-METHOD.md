@@ -8,7 +8,7 @@ valid answers reports `NOREVIEW`. Review seats start at [agent priority](operati
 
 The following are review-method settings read from `plangraph.settings`.
 Defaults: `mode = "batch"`, seats `{standard: 1, high: 2}`,
-`distinct_families = true`, `family_source = "D-1704"`, `max_rounds = 8` (advisory)
+`distinct_families = true`, `family_source = "D-1704"`, `max_rounds = 4` (advisory)
 and `fixer_split_threshold = 10`.
 The threshold controls connected-finding splitting; indivisible components may
 exceed it. This setting does not add seat-count admission checks.

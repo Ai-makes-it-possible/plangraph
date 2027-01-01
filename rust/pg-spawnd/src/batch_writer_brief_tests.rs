@@ -45,7 +45,10 @@ fn assert_rejected(input: Value, error: &str) {
 fn rejects_invalid_run_values() {
     for (field, value) in [
         ("round_cap", json!(0)),
-        ("round_cap", json!(9)),
+        (
+            "round_cap",
+            json!(pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS + 1),
+        ),
         ("review_wait_seconds", json!(0)),
         ("trailers", json!([])),
         ("name", json!(" ")),
@@ -129,7 +132,7 @@ fn the_feeder_brief_lists_the_gate_paths_of_the_real_checkout_not_its_display_wo
 
 #[test]
 fn accepts_round_cap_boundaries() {
-    for cap in [1, 8] {
+    for cap in [1, pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS] {
         let mut input = fixture();
         input["run"]["round_cap"] = json!(cap);
         let text = format!("{PREFIX}{input}");

@@ -174,6 +174,8 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     record["status"] = json!("running");
     record["cargo_build"] = json!(placement);
     record["started"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
+    // The session count restarts; the review budget of the run does not.
+    record["review_rounds_carried"] = json!(native_writer::rounds::review_rounds_used(&record));
     record["review_rounds"] = json!(0);
     native_writer::clear_ended(&mut record, native_writer::RESUME_REOPEN_FIELDS);
     record.as_object_mut().unwrap().remove("final_head");

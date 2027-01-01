@@ -238,6 +238,6 @@ pub(super) fn native_batch_brief(
         // The native host pushes the accepted head and its receipt itself: no writer push line.
         "push":false,
         "review_cmd":"the native worker starts the review of another family on the exact head",
-        "review_wait_seconds":1800, "round_cap":8, "trailers":trailers}});
+        "review_wait_seconds":1800, "round_cap":pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS, "trailers":trailers}});
     format!("{}{input}", pg_worker_core::writer_batch_input::PREFIX)
 }

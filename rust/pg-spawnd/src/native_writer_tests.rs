@@ -88,26 +88,22 @@ fn native_disk_floor_and_stale_base_prevent_execution() {
 #[test]
 fn native_resume_cap_and_final_gates_fail_closed() {
     // Falling HIGH+MED counts at or below half of round 1 from round 3 on keep progress;
-    // the eighth REQUEST_CHANGES round is the ceiling of the one stop rule (round_progress.rs).
+    // the fourth REQUEST_CHANGES round is the ceiling of the one stop rule (round_progress.rs).
     let mut driver = Fake {
         verdicts: vec![
             ("REQUEST_CHANGES", 20),
-            ("REQUEST_CHANGES", 15),
-            ("REQUEST_CHANGES", 9),
-            ("REQUEST_CHANGES", 8),
-            ("REQUEST_CHANGES", 7),
+            ("REQUEST_CHANGES", 12),
             ("REQUEST_CHANGES", 6),
             ("REQUEST_CHANGES", 5),
-            ("REQUEST_CHANGES", 4),
         ],
         ..fake()
     };
     let record = run(&mut driver, json!({}), "brief");
     assert_eq!(record["exit_code"], 3);
     assert_eq!(record["round_stop"], "round_cap");
-    assert_eq!(record["review_rounds"], 8);
-    assert_eq!(driver.calls.len(), 8);
-    assert_eq!(driver.reviews.len(), 8);
+    assert_eq!(record["review_rounds"], 4);
+    assert_eq!(driver.calls.len(), 4);
+    assert_eq!(driver.reviews.len(), 4);
     assert!(driver.pushed.is_empty());
     let mut driver = Fake {
         gates: false,
@@ -736,9 +732,10 @@ use crash_fixture::CrashOnSecond;
 #[test]
 fn round_stop_is_the_round_progress_rule_capped_at_max_rounds() {
     assert_eq!(round_stop(&[3]), None);
-    assert_eq!(round_stop(&[3, 2, 1, 0]), None);
+    assert_eq!(round_stop(&[3, 2, 1]), None);
     assert_eq!(round_stop(&[3, 3, 3]), Some("no_progress"));
-    assert_eq!(round_stop(&[5, 4, 3, 2, 1]), None);
+    assert_eq!(round_stop(&[5, 3, 2, 1]), Some("round_cap"));
+    assert_eq!(round_stop(&[16, 8, 7, 6]), Some("round_cap"));
     assert_eq!(round_stop(&[16, 8, 7, 6, 5, 4, 3, 2]), Some("round_cap"));
     assert_eq!(
         high_med("HIGH a.rs:1 x\n- MED b.rs:2 y\nLOW c\nVERDICT: REQUEST_CHANGES\n"),

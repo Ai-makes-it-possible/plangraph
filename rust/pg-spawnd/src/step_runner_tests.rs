@@ -262,6 +262,23 @@ fn fix_rounds_stop_at_the_limit_before_the_next_fix_runs() {
 }
 
 #[test]
+fn the_default_limit_runs_three_fixes_and_refuses_the_fourth() {
+    let limits = Limits::default();
+    assert_eq!(
+        u64::from(limits.fix_rounds),
+        pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS
+    );
+    let mut actions = Script::new(&[Verdict::RequestChanges; 8]);
+    let mut runner = Runner::new(inputs(), limits);
+    let outcome = runner.run(&mut actions, &mut Rows::default(), &mut tick());
+    assert_eq!(outcome, Outcome::FixRoundsExhausted { rounds: 3 });
+    assert_eq!(
+        actions.calls.iter().filter(|call| **call == "fix").count(),
+        3
+    );
+}
+
+#[test]
 fn output_the_contract_refuses_is_not_recorded() {
     let actions = Script::new(&[]);
     // An action that returns a blank stamp, which the contract refuses.

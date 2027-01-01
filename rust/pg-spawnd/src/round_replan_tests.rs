@@ -115,7 +115,7 @@ fn slices_are_split_to_fit_the_keeper_note_cap_and_the_shared_runner_list_is_cur
 fn refusal_enqueues_one_job_and_a_replayed_trigger_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let first = refused_run(dir.path());
-    assert_eq!(first["reason"], "no_progress");
+    assert_eq!(first["reason"], "round_cap");
     assert_eq!(first["replan"], "queued");
     let again = refused_run(dir.path());
     assert!(again.get("replan").is_none());
@@ -188,7 +188,7 @@ fn the_third_round_below_target_progress_queues_a_replan() {
     let record = crate::round_progress::record_refusal(state.path(), "fixture", &args, error)
         .ok()
         .unwrap();
-    assert_eq!(record["reason"], "slow_progress");
+    assert_eq!(record["reason"], "round_cap");
     assert_eq!(record["replan"], "queued");
 
     let ports = Fixture::default();
@@ -228,7 +228,7 @@ fn job_closes_the_pr_once_defines_slices_with_findings_and_reports_once() {
         .unwrap();
     assert_eq!(
         routed,
-        "route REPLAN p:I no_progress | PR https://forge/p/1 closed unmerged | slices p:I-S1 p:I-S2"
+        "route REPLAN p:I round_cap | PR https://forge/p/1 closed unmerged | slices p:I-S1 p:I-S2"
     );
     let job = load(
         &std::fs::read_dir(job_dir(dir.path()))

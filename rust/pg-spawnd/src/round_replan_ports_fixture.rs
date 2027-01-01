@@ -14,6 +14,7 @@ pub(crate) struct Recorder {
     pub(crate) expect_check_failures: bool,
     pub(crate) incomplete_plan: RefCell<bool>,
     pub(crate) group_runner_with_source: bool,
+    pub(crate) one_slice: bool,
 }
 impl Recorder {
     pub(crate) fn count(&self, prefix: &str) -> usize {
@@ -59,6 +60,8 @@ impl Exec for Recorder {
                 }
                 let slices = if *self.incomplete_plan.borrow() {
                     json!([["a/one.rs"], ["tools/affected_tests.py"]])
+                } else if self.one_slice {
+                    json!([["a/one.rs", "a/two.rs"]])
                 } else if self.group_runner_with_source {
                     json!([["a/one.rs", "tools/affected_tests.py"], ["b/two.rs"]])
                 } else if self.split_by_area {

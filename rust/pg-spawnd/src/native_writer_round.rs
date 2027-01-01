@@ -70,13 +70,22 @@ fn last_number(record: &Value) -> u64 {
 
 /// Check the batch ceiling before starting another turn.
 pub(super) fn at_cap(record: &Value) -> bool {
-    last_number(record) >= round_progress::MAX_ROUNDS
+    last_number(record) >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS
 }
 
-/// A saved session cannot bypass its ledger stop through an explicit resume.
+/// Reviews a run without a batch ledger has held, across its resumes.
+pub(crate) fn review_rounds_used(record: &Value) -> u64 {
+    record["review_rounds_carried"]
+        .as_u64()
+        .unwrap_or(0)
+        .saturating_add(record["review_rounds"].as_u64().unwrap_or(0))
+}
+
+/// A saved session cannot bypass its ledger stop, or its review budget, through an explicit resume.
 pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
     if !tracked(record) {
-        return None;
+        return (review_rounds_used(record) >= pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS)
+            .then_some("round_cap");
     }
     record["round_stop"]
         .as_str()
@@ -144,7 +153,7 @@ pub(crate) fn observe(
         .or_else(|| {
             round_progress::stop_reason_since(
                 &counts,
-                last_number(record).saturating_add(1),
+                last_number(record),
                 record["narrow_fix"] == true,
                 record["round_progress_since"].as_u64().unwrap_or(0) as usize,
             )
