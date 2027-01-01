@@ -71,6 +71,7 @@ fn single_user_inventory_reclaims_idle_sibling() {
             .unwrap(),
     );
     let pid = child.0.id().to_string();
+    wait_for_directory_and_target(&pid, &paths[0], &paths[1]);
     symlink(Path::new("/proc").join(&pid), proc.join(&pid)).unwrap();
     let foreign = fixture_process(&proc, "1", uid + 1, &paths[2]);
     symlink(paths[3].join("artifact"), foreign.join("fd/3")).unwrap();
@@ -345,22 +346,37 @@ fn unreadable_session_helpers_allow_hand_writer_cleanup() {
     }
 }
 
-/// Wait until the child shows its own command line: right after the spawn the kernel still
-/// reports the test process's command line until the child has run `exec`.
-fn wait_for_command_line(pid: &str, path: &Path) {
-    let needle = path.to_string_lossy().into_owned();
+/// Wait, for at most 30 seconds, until `ready` holds: right after the spawn the kernel still
+/// reports the test process's own command line, working directory and environment until the
+/// child has run `exec`.
+fn wait_for_child(pid: &str, what: &str, ready: impl Fn() -> bool) {
     let limit = Instant::now() + Duration::from_secs(30);
-    loop {
-        let line = fs::read(Path::new("/proc").join(pid).join("cmdline")).unwrap_or_default();
-        if String::from_utf8_lossy(&line).contains(&needle) {
-            return;
-        }
-        assert!(
-            Instant::now() < limit,
-            "child {pid} never showed its command line"
-        );
+    while !ready() {
+        assert!(Instant::now() < limit, "child {pid} never showed {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Wait until the child shows its own command line, with `path` in it.
+fn wait_for_command_line(pid: &str, path: &Path) {
+    let needle = path.to_string_lossy().into_owned();
+    wait_for_child(pid, "its command line", || {
+        let line = fs::read(Path::new("/proc").join(pid).join("cmdline")).unwrap_or_default();
+        String::from_utf8_lossy(&line).contains(&needle)
+    });
+}
+
+/// Wait until the child stands in `cwd` and holds `CARGO_TARGET_DIR=target` in its environment.
+fn wait_for_directory_and_target(pid: &str, cwd: &Path, target: &Path) {
+    let needle = format!("CARGO_TARGET_DIR={}", target.display());
+    wait_for_child(pid, "its directory and environment", || {
+        let proc = Path::new("/proc").join(pid);
+        let environment = fs::read(proc.join("environ")).unwrap_or_default();
+        fs::read_link(proc.join("cwd")).is_ok_and(|now| now == cwd)
+            && String::from_utf8_lossy(&environment)
+                .split('\0')
+                .any(|entry| entry == needle)
+    });
 }
 
 /// A process that only names a clone on its command line still holds it, bare or after `=`.
