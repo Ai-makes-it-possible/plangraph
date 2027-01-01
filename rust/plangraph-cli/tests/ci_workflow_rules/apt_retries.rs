@@ -223,3 +223,6 @@ sudo() {
         assert_eq!(calls.join(" "), want, "{target}: {flags:?}\n{stdout}");
     }
 }
+
+#[path = "cache_warm.rs"]
+mod cache_warm;

@@ -279,3 +279,16 @@ fn every_python_shard_takes_the_one_helper_build_and_never_builds_its_own() {
     let saves = saves.filter(|step| step["uses"] == "./.github/actions/cache-save");
     assert_eq!(saves.count(), 1);
 }
+
+/// A full run is refused when the clippy job or the cross check did not succeed, and passes when both did.
+#[test]
+fn the_gate_refuses_a_full_run_without_a_green_lint_and_cross_job() {
+    let workflow = workflow();
+    assert_eq!(verdicts(&workflow, &full_run(&workflow, &[])), (true, true));
+    for job in ["rust-lint", "rust-cross"] {
+        for result in ["failure", "cancelled", "skipped"] {
+            let (program, script) = verdicts(&workflow, &full_run(&workflow, &[(job, result)]));
+            assert!(!(program && script), "{job} {result}");
+        }
+    }
+}
