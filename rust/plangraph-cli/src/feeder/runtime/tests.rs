@@ -36,6 +36,7 @@ printf '{"epoch":1,"items":[]}\n200'
         state: dir.path().into(),
         host: "fixture".into(),
         gate: None,
+        remote: None,
     };
     for claim in [true, false] {
         let start = Instant::now();
@@ -295,6 +296,7 @@ esac
             state: dir.path().into(),
             host: "fixture-host".into(),
             gate: None,
+            remote: None,
         };
         let facts: HostFacts = serde_json::from_value(json!({
             "host":"fixture-host","free_ram_bytes":12000000000u64,"free_disk_bytes":20000000000u64,

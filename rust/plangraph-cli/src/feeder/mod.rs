@@ -202,6 +202,7 @@ pub(crate) fn settle_unstarted(
             state: state.into(),
             host: "alpha".into(),
             gate: None,
+            remote: None,
         };
         let card = json!({});
         Launch::start_with_ownership(&mut late, &card, "", claims).unwrap_err();

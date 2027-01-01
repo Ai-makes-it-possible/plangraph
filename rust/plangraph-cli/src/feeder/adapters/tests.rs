@@ -76,6 +76,7 @@ fn status_files_are_reserved_exclusively() {
         state: dir.path().into(),
         host: "h".into(),
         gate: None,
+        remote: None,
     };
     let first = a.allocate_status(wanted).unwrap();
     let second = a.allocate_status(wanted).unwrap();
@@ -126,6 +127,7 @@ fn binary_not_found_releases_claims() {
         state: dir.path().into(),
         host: "fixture".into(),
         gate: None,
+        remote: None,
     };
     let error = spawn(
         &json!({"item_key":"plangraph:ITEM"}),
@@ -256,6 +258,7 @@ fn keeper_payloads_match_cli_and_release_claim_epoch() {
         state: temp.path().into(),
         host: "dell".into(),
         gate: None,
+        remote: None,
     };
     let epoch = a.claim("plangraph:A").unwrap();
     a.release("plangraph:A", epoch).unwrap();
@@ -297,6 +300,7 @@ fn rival_is_a_live_claim_on_an_overlapping_file_outside_the_batch() {
         state: temp.path().into(),
         host: "dell".into(),
         gate: None,
+        remote: None,
     };
     let files = vec!["src/a.rs".to_owned()];
     let batch = vec!["plangraph:ME".to_owned(), "plangraph:MATE".to_owned()];
@@ -331,6 +335,7 @@ fn rival_keeps_the_files_assigned_by_its_spec_even_if_its_note_names_older_files
         state: temp.path().into(),
         host: "test".into(),
         gate: None,
+        remote: None,
     };
     assert_eq!(
         a.rival("plangraph:MINE", &["src/shared.rs".into()], &[])
@@ -363,6 +368,7 @@ fn rival_reserves_a_file_aliased_in_either_spec_or_keeper_note() {
             state: repo.path().into(),
             host: "test".into(),
             gate: None,
+            remote: None,
         };
         assert_eq!(
             adapter
@@ -390,6 +396,7 @@ fn invalid_or_unreadable_spec_claim_is_a_rival_even_with_a_disjoint_note() {
         state: repo.path().into(),
         host: "test".into(),
         gate: None,
+        remote: None,
     };
     for invalid in [b"{".as_slice(), b"\xff"] {
         std::fs::write(&spec, invalid).unwrap();
@@ -417,6 +424,7 @@ fn a_claim_with_unreadable_files_is_a_rival() {
         state: temp.path().into(),
         host: "dell".into(),
         gate: None,
+        remote: None,
     };
     let files = vec!["src/a.rs".to_owned()];
     assert_eq!(
@@ -450,6 +458,7 @@ fn listed_admission_refuses_another_roster_on_the_same_status_path() {
         state: dir.path().into(),
         host: "fixture".into(),
         gate: None,
+        remote: None,
     };
     let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
     for (key, adopted) in [("plangraph:B", false), ("plangraph:A", true)] {
@@ -486,6 +495,7 @@ fn a_dispatch_that_never_left_gives_the_start_back_as_capacity() {
         state: dir.path().into(),
         host: "fixture".into(),
         gate: None,
+        remote: None,
     };
     let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
     let (_, may_own) = adapter
@@ -528,6 +538,7 @@ fn a_local_fault_before_the_dispatch_is_a_failed_start() {
             state: dir.path().into(),
             host: "fixture".into(),
             gate: None,
+            remote: None,
         };
         let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
         let (_, may_own) = adapter
@@ -553,4 +564,120 @@ fn waiting_reviews_ignore_dead_runs_and_refuse_a_partial_listing() {
     assert_eq!(count(vec![run(true)]), Ok(1));
     let unreachable = serde_json::json!({"host":"h","status":"unknown"});
     assert!(count(vec![run(false), unreachable]).is_err());
+}
+
+/// A spawner stand-in that keeps the card it was given and then answers as `body` says.
+#[cfg(unix)]
+fn spawner_answering(dir: &Path, body: &str) -> Env {
+    let script = format!(
+        "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in @*) /bin/cp \"${{a#@}}\" \"$SPAWN_LOG\";; esac; done\n{body}\n"
+    );
+    pg_worker_core::executable_test_support::write_private_executable(dir.join("python3"), &script);
+    Env::from([
+        ("PATH".into(), dir.to_string_lossy().into()),
+        (
+            "SPAWN_LOG".into(),
+            dir.join("card.json").to_string_lossy().into(),
+        ),
+    ])
+}
+
+/// The adapter of a controller that starts on `worker`, whose build drive reads `free` bytes.
+#[cfg(unix)]
+fn controller_adapter<'a>(dir: &Path, env: &'a Env, worker: &str, free: u64) -> Adapters<'a, Fake> {
+    Adapters {
+        keeper: Fake(RefCell::new(vec![])),
+        env,
+        repo: dir.into(),
+        state: dir.into(),
+        host: worker.into(),
+        gate: None,
+        remote: Some(Some(free)),
+    }
+}
+
+/// A start from a controller names the worker in the card, keeps the controller's claim and
+/// books the start on the worker.
+#[cfg(unix)]
+#[test]
+fn a_controller_start_lands_on_the_named_worker_with_its_own_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = spawner_answering(
+        dir.path(),
+        r#"echo '{"run_id":"run-b","status":"running","host":"worker-b"}'"#,
+    );
+    let mut adapter = controller_adapter(dir.path(), &env, "worker-b", 200 << 30);
+    let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+    let run = spawn(&card, "brief", &mut adapter).unwrap();
+    assert_eq!(run["host"], "worker-b");
+    let sent: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("card.json")).unwrap()).unwrap();
+    assert_eq!(sent["placement_host"], "worker-b", "{sent}");
+    assert_eq!(sent["claim_epochs"], json!({"plangraph:A":19}), "{sent}");
+    let calls = adapter.keeper.0.borrow();
+    assert!(calls.iter().any(|(verb, body)| verb.starts_with("claim")
+        && body.as_ref().is_some_and(|b| b["key"] == "plangraph:A")));
+    assert!(calls
+        .iter()
+        .any(|(verb, body)| verb.starts_with("feeder_backoff")
+            && body
+                .as_ref()
+                .is_some_and(|b| b.to_string().contains("worker-b"))));
+    assert!(!calls.iter().any(|(verb, _)| verb.starts_with("release")));
+}
+
+/// A worker that cannot be reached starts no run, and the claim goes back.
+#[cfg(unix)]
+#[test]
+fn an_unreachable_worker_gives_the_claim_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = spawner_answering(
+        dir.path(),
+        r#"echo '{"run_id":"run-r","status":"refused","ended":1.0,"error":"remote staging failed","reason":"remote staging failed"}'; exit 2"#,
+    );
+    let mut adapter = controller_adapter(dir.path(), &env, "worker-b", 200 << 30);
+    let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+    let error = spawn(&card, "brief", &mut adapter).unwrap_err().to_string();
+    assert!(error.contains("claim released"), "{error}");
+    let calls = adapter.keeper.0.borrow();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(
+            "release?fmt=json".into(),
+            Some(json!({"key":"plangraph:A","epoch":19}))
+        )
+    );
+}
+
+/// An answer that never came back may hide a started run: the claim stays, so the item is not
+/// started a second time.
+#[cfg(unix)]
+#[test]
+fn a_lost_answer_from_the_worker_keeps_the_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = spawner_answering(dir.path(), "exit 1");
+    let mut adapter = controller_adapter(dir.path(), &env, "worker-b", 200 << 30);
+    let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+    let error = spawn(&card, "brief", &mut adapter).unwrap_err().to_string();
+    assert!(error.contains("claims retained"), "{error}");
+    let calls = adapter.keeper.0.borrow();
+    assert!(!calls.iter().any(|(verb, _)| verb.starts_with("release")));
+}
+
+/// The drives asked for a controller's start are the worker's, from its reading.
+#[cfg(unix)]
+#[test]
+fn a_controller_asks_the_workers_reading_for_its_drives() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new();
+    let policy = Policy::default();
+    let mut adapter = controller_adapter(dir.path(), &env, "worker-b", 1 << 30);
+    assert!(matches!(
+        adapter.may_start(&[], &policy),
+        Err(NoStart::Full(reason)) if reason.contains("worker-b")
+    ));
+    adapter.remote = Some(None);
+    assert!(adapter.may_start(&[], &policy).is_err());
+    adapter.remote = Some(Some(200 << 30));
+    assert!(adapter.may_start(&[], &policy).is_ok());
 }

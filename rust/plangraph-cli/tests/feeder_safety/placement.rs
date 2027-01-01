@@ -219,15 +219,4 @@ fn a_controller_tick_proposes_the_free_worker_and_never_itself() {
         .get("fixture-controller")
         .is_none());
     assert!(!feeder.at("claims").exists());
-
-    // A real tick would start the run on the controller itself, so it starts nothing.
-    let live = feeder.mechanical_command(FIXED_FACTS).output().unwrap();
-    let live = tick_row(&live);
-    assert_eq!(live["decision"], "refused", "{live}");
-    assert!(live["refusals"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("remote_start_not_wired")));
-    assert!(!feeder.at("claims").exists());
-    assert!(!feeder.at("spawns").exists());
 }

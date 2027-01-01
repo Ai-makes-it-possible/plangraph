@@ -355,6 +355,8 @@ fn decide(
             state: state.into(),
             host: facts.host.clone(),
             gate,
+            remote: controller
+                .then(|| placement["candidates"][facts.host.as_str()]["build_free_bytes"].as_u64()),
         },
         writer,
     );

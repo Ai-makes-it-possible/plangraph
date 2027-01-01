@@ -166,6 +166,7 @@ printf '{"status":"running","run_id":"fixture-routed"}'
         state: root.into(),
         host: "fixture-worker".into(),
         gate: None,
+        remote: None,
     };
     let claims = BTreeMap::from([(card["item_key"].as_str().unwrap().into(), 7)]);
     assert!(adapter.reserve(&claims).unwrap().is_empty());

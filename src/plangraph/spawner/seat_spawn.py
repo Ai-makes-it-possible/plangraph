@@ -296,8 +296,8 @@ def admit(service, options, *, card=None, preview=False):
     if review_workspace:
         remote_first = False
         compare_local = not (placed or pinned_cwd)
-    if placed or local_repository_review:
-        config['hosts'] = {}
+    target = (card or {}).get('placement_host')  # the feeder's chosen computer is the only candidate
+    config['hosts'] = {} if placed or local_repository_review else {n: r for n, r in config.get('hosts', {}).items() if not target or n == target}
     # A repository review without a diff still needs orchestration fallback health.
     if placed and not local_repository_review:
         remote_first = False

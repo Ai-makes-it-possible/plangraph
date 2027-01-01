@@ -320,8 +320,10 @@ harness alias bookings in that scope. The feeder reads the [routing ledger](spaw
 `quota_booking_unreadable` (D-7462).
 
 On a controller (registry roles without `implement`) the tick judges the worker the shared
-placement ranks first, by that worker's numbers. A real tick there refuses `remote_start_not_wired`:
-the launch starts the run on the computer that ticks.
+placement ranks first, by that worker's numbers. A real tick there claims and books on the
+controller, asks that worker's build drive reading (not the controller's drives) and hands the
+spawner the card with `placement_host`: the spawner's own remote start takes the run to that
+computer only. An unreachable worker gives the claim back; a lost answer keeps it.
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn

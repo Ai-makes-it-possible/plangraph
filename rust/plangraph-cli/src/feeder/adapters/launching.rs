@@ -21,9 +21,13 @@ pub(in crate::feeder) struct Adapters<'a, T> {
     pub env: &'a Env,
     pub repo: PathBuf,
     pub state: PathBuf,
+    /// The computer the run starts on; another one than this when `remote` is set.
     pub host: String,
     /// The limits and the record of real starts; `None` for mechanics without a setting.
     pub gate: Option<live::Gate>,
+    /// Set on a controller: the start names `host` to the spawner and the drives are judged by
+    /// the worker's reading (its build drive free bytes, `None` without one), not this computer's.
+    pub remote: Option<Option<u64>>,
 }
 
 /// One cleanup share for settlement, so the claim releases that follow keep their time.
@@ -40,7 +44,21 @@ fn batch_call_deadline() -> Instant {
 
 impl<T: Transport> Launch for Adapters<'_, T> {
     fn may_start(&mut self, runs: &[Run], policy: &Policy) -> Result<(), NoStart> {
-        super::start_disk::may_start_here(self.env, &self.host, runs, policy)
+        let Some(remote) = self.remote else {
+            return super::start_disk::may_start_here(self.env, &self.host, runs, policy);
+        };
+        // The controller's own drives say nothing about the worker: its reading does.
+        match remote {
+            Some(free) if free >= policy.disk_floor_bytes => Ok(()),
+            Some(free) => Err(NoStart::Full(format!(
+                "{} build drive has {free} bytes free, below the floor of {}",
+                self.host, policy.disk_floor_bytes
+            ))),
+            None => Err(NoStart::Full(format!(
+                "{} has no current build drive reading",
+                self.host
+            ))),
+        }
     }
 
     /// Admit another attempt only while the tick work window is open.
@@ -320,11 +338,18 @@ impl<T: Transport> Adapters<'_, T> {
             .map_err(|_| io::Error::other("cannot create launch directory"))?;
         let card_path = dir.path().join("card.json");
         let prompt_path = dir.path().join("brief.md");
-        fs::write(&card_path, launch::launch_card(card, claims).to_string())
+        let mut sent = launch::launch_card(card, claims);
+        if self.remote.is_some() {
+            // The spawner's own remote start takes the run to this computer and no other.
+            sent["placement_host"] = json!(self.host);
+        }
+        fs::write(&card_path, sent.to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
         let mut cmd = python(self.env, &self.repo);
-        pin_local(&mut cmd, dir.path())?;
+        if self.remote.is_none() {
+            pin_local(&mut cmd, dir.path())?;
+        }
         cmd.args([
             "-m",
             "plangraph.spawner.cli",

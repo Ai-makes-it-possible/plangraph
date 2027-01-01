@@ -363,10 +363,6 @@ pub(in crate::feeder) fn judge(
         None if controller => reasons.push("no_worker_reading".into()),
         _ => (),
     }
-    // The launch below starts the run on the computer that ticks and checks only its drives.
-    if controller && !o.dry {
-        reasons.push("remote_start_not_wired".into());
-    }
     Ok(Judged {
         facts,
         reasons,
