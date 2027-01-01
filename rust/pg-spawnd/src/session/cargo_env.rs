@@ -184,7 +184,14 @@ mod tests {
         let record = state.join("runs/run-stuck1/record.json");
         fs::create_dir_all(record.parent().unwrap()).unwrap();
         let program = dir.join("claude");
-        fs::write(&program, format!("#!/bin/sh\necho \"$@\" > '{}/asked'\n{script}\n", dir.display())).unwrap();
+        fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho \"$@\" > '{}/asked'\n{script}\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let row = serde_json::json!({
             "run_id": "run-stuck1", "status": "failed", "started": 1.0, "ended": 2.0,
@@ -204,7 +211,10 @@ mod tests {
         let read = || -> serde_json::Value {
             serde_json::from_slice(&fs::read(&record).unwrap()).unwrap()
         };
-        assert!(!retry_stop(&state, "run-stuck1"), "a refused stop keeps the survivor");
+        assert!(
+            !retry_stop(&state, "run-stuck1"),
+            "a refused stop keeps the survivor"
+        );
         assert_eq!(read()["survivors"], serde_json::json!(["job1"]));
 
         let (state, record) = stuck_record(&dir.path().join("second"), "exit 0");
