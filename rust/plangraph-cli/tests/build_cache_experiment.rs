@@ -11,12 +11,16 @@ fn the_report_never_carries_a_credential() {
         "--config",
         "http.proxy=\"https://user:pw@proxy.example:3128/x\"",
         "registry.token=abc",
+        "--config=registry.token=def",
         "--features=x",
     ]
     .map(String::from)
     .to_vec();
     let shown = redact(&args).join(" ");
-    assert!(!shown.contains("pw@") && !shown.contains("abc"), "{shown}");
+    assert!(
+        !shown.contains("pw@") && !shown.contains("abc") && !shown.contains("def"),
+        "{shown}"
+    );
     assert!(
         shown.contains("--features=x") && shown.contains("proxy.example"),
         "{shown}"

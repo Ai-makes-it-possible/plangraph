@@ -377,7 +377,7 @@ pub fn recommend(samples: &[Sample], baseline: &str, rounds: u32) -> Vec<Verdict
 
 /// Arguments with their boundaries, as a shell would split them.
 fn words(value: &str) -> Result<Vec<String>, String> {
-    shlex::split(value).ok_or_else(|| format!("unbalanced quotes in {value}"))
+    shlex::split(value).ok_or_else(|| "unbalanced quotes in the arguments".to_owned())
 }
 
 fn config(args: &[String]) -> Result<(Config, String), String> {
@@ -469,12 +469,23 @@ pub fn redact(args: &[String]) -> Vec<String> {
                     shown = format!("{scheme}://<redacted>@{after}{}", &rest[host.len()..]);
                 }
             }
-            match shown.split_once('=') {
-                Some((key, _)) if NAMES.iter().any(|name| key.to_lowercase().contains(name)) => {
-                    format!("{key}=<redacted>")
+            // Every `name=value` part is read, so `--config=registry.token=VALUE` is covered too.
+            let mut kept = String::new();
+            let mut key = String::new();
+            let mut rest = shown.as_str();
+            while let Some((before, after)) = rest.split_once('=') {
+                key.push_str(&before.to_lowercase());
+                kept.push_str(before);
+                kept.push('=');
+                if NAMES.iter().any(|name| key.contains(name)) {
+                    kept.push_str("<redacted>");
+                    return kept;
                 }
-                _ => shown,
+                key.clear();
+                rest = after;
             }
+            kept.push_str(rest);
+            kept
         })
         .collect()
 }
