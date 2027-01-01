@@ -50,6 +50,10 @@ to numeric decision IDs. A withdrawal, duplicate or missing row, incomplete
 document, unreadable source or scope mismatch exits nonzero with a reason on
 stderr. The command writes no decision text to stdout.
 
+The Rust test `decision_port_invocations` checks all six Python calls against
+the same invocation parser that runs during publication. Run it when changing
+a decision command or its arguments.
+
 Before sending a verdict, including a first delivery from a saved payload,
 verify the operator order again for the actual Keeper endpoint. When the
 review command supplies only a Keeper URL, its configured router profile
