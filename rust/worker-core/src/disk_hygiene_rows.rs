@@ -144,16 +144,30 @@ pub(in crate::disk_hygiene::plan) fn keep(
     }
 }
 
-/// Keep the first candidate of each path.
+/// Keep the first candidate of each path, a stray target when any finding of the path says so.
 pub(super) fn unique(candidates: &mut Vec<Candidate>) {
+    let stray: BTreeSet<_> = candidates
+        .iter()
+        .filter(|item| item.stray_target)
+        .map(|item| item.path.clone())
+        .collect();
     let mut seen = BTreeSet::new();
     candidates.retain(|item| seen.insert(item.path.clone()));
+    for item in candidates.iter_mut().filter(|item| stray.contains(&item.path)) {
+        item.stray_target = true;
+    }
 }
 
-/// The newest file date in the output under `path`: a folder's own date moves only when its
-/// direct children do.
-pub(super) fn newest_change(path: &Path, _budget: &Budget<'_>) -> Option<std::time::SystemTime> {
-    crate::disk_hygiene::scan_until(path, &mut |_| true)
+/// The newest file date in the output under `path`, read within the entries and the time of
+/// one candidate: a folder's own date moves only when its direct children do.
+pub(super) fn newest_change(path: &Path, budget: &Budget<'_>) -> Option<std::time::SystemTime> {
+    let end = (budget.clock)() + budget.candidate_for;
+    let mut visits = 0usize;
+    let mut within = |_: u64| {
+        visits += 1;
+        visits <= budget.candidate_entries && (budget.clock)() < end
+    };
+    crate::disk_hygiene::scan_until(path, &mut within)
         .ok()
         .map(|(_, newest)| newest)
 }
