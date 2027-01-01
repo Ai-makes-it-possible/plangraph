@@ -17,6 +17,8 @@ fn section_reads_the_trusted_host_profile() {
     let fixture = tempfile::tempdir().unwrap();
     let home = fixture.path().join("fixture-account");
     fs::create_dir(&home).unwrap();
+    fs::create_dir(home.join(".cache")).unwrap();
+    fs::create_dir(home.join("x")).unwrap();
     let profile = HostProfile::path_in(&home.join("checkout"), "tower-1");
     let registry = json!({"self":"tower-1","hosts":[{"id":"tower-1",
         "repos":{"plangraph":{"root":"~/checkout"}}}]});
@@ -55,10 +57,22 @@ path = "/media/fixture-account"
 roles = ["worktree"]
 order = 2
 min_free_gb = 24
+[[drives]]
+path = "$HOME/.cache"
+roles = ["cache"]
+order = 3
+min_free_gb = 30
+[[drives]]
+path = "~/x"
+roles = ["tmp"]
+order = 4
+min_free_gb = 42
 "#,
     )
     .unwrap();
     let configured = measure();
+    assert_eq!(configured["rows"][0]["name"], "/");
+    assert_eq!(configured["rows"][0]["limit_gb"], 42);
     assert_eq!(configured["rows"][5]["limit_gb"], 18);
     assert_eq!(configured["rows"][5]["backing_drive"], "D:");
     assert_eq!(configured["used"], 7);

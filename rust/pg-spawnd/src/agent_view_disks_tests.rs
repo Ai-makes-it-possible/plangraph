@@ -278,6 +278,31 @@ fn wsl_disks_keep_local_free_and_use_the_smaller_backing_free() {
     assert_eq!(found[0]["usable_free_gb"], Value::Null);
 }
 
+/// A home folder contributes its floor to the VHDX-backed mount that holds it.
+#[test]
+fn home_folder_uses_its_holding_mounts_vhdx() {
+    let table = format!("{FIVE}/dev/sdf /fixture/accounts ext4 rw 0 0");
+    let found = profiled_rows(
+        &table,
+        &[
+            ("/fixture/accounts", 12, Some("D")),
+            ("$HOME/.cache", 42, None),
+        ],
+        true,
+        |at| {
+            Ok(if at == Path::new("/mnt/d") {
+                size(100, 70, 30)
+            } else {
+                size(100, 10, 90)
+            })
+        },
+    );
+    assert_eq!(found.len(), 6);
+    assert_eq!(found[5]["limit_gb"], 42);
+    assert_eq!(found[5]["backing_drive"], "D:");
+    assert_eq!(found[5]["usable_free_gb"], 30.0);
+}
+
 /// Missing and unread drives keep their masked names and no measured capacity or floor.
 #[test]
 fn profile_disks_keep_missing_and_unread_rows() {
@@ -350,7 +375,16 @@ fn profiled_rows(
         super::DriveContext {
             drives: &|| drives.clone(),
             wsl,
-            exists: |path| matches!(path.to_str(), Some("/srv/alias/trees" | "/mnt/offline")),
+            exists: |path| {
+                matches!(
+                    path.to_str(),
+                    Some(
+                        "/srv/alias/trees"
+                            | "/mnt/offline"
+                            | "/fixture/accounts/example-user/.cache"
+                    )
+                )
+            },
         },
     )
 }

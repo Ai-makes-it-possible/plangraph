@@ -6,7 +6,7 @@ use super::{
 use std::collections::BTreeMap;
 
 /// Expand the home-relative prefix of a single path.
-pub(crate) fn expand_home(value: &str, home: &str) -> String {
+pub fn expand_home(value: &str, home: &str) -> String {
     match home_form(value).strip_prefix("$HOME/") {
         Some(rest) => format!("{}/{rest}", home.trim_end_matches(['/', '\\'])),
         None => value.to_owned(),

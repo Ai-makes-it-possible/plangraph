@@ -6,7 +6,7 @@ mod cpu;
 pub(crate) mod drive_policy;
 mod environment;
 pub use drive_policy::{reserve_drive_cursor, Selection, BUILD_POLICY, WORKTREE_POLICY};
-pub(crate) use environment::expand_home;
+pub use environment::expand_home;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

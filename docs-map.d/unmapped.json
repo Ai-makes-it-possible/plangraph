@@ -900,7 +900,6 @@
   "rust/worker-core/src/host_overflow.rs",
   "rust/worker-core/src/host_policy_copy.rs",
   "rust/worker-core/src/host_probe.rs",
-  "rust/worker-core/src/host_profile.rs",
   "rust/worker-core/src/host_profile/tests.rs",
   "rust/worker-core/src/hosts.rs",
   "rust/worker-core/src/hosts/tests.rs",

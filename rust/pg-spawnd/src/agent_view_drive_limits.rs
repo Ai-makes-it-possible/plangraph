@@ -1,7 +1,7 @@
 //! Associate profile reserves and WSL backing drives before a disk name is published.
 
 use super::{holder, mount_name, plain, Mount};
-use pg_worker_core::host_profile::{home_form, propose::backing_letter, Drive};
+use pg_worker_core::host_profile::{expand_home, propose::backing_letter, Drive};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -23,29 +23,26 @@ pub(super) struct DriveLimit {
     pub(super) unknown: bool,
 }
 
-/// Expand a profile path exactly where the home-relative prefix is used.
-fn profile_path(drive: &Drive, home: &Path) -> PathBuf {
-    let path = home_form(&drive.path);
-    path.strip_prefix("$HOME/")
-        .map_or_else(|| PathBuf::from(&path), |relative| home.join(relative))
-}
-
-/// A subdirectory can share a data mount. The root fallback cannot identify an unmounted drive.
+/// Home folders can share root. A configured backing disk needs its own mount.
 fn resolve(
     disk: Option<(usize, &Path)>,
     path: &Path,
     drive: &Drive,
-    wsl: bool,
-    exists: fn(&Path) -> bool,
+    home: &Path,
+    context: &DriveContext<'_>,
 ) -> Option<(usize, Option<mpsc::Receiver<bool>>)> {
     let (disk, mount) = disk?;
     if path == mount {
         return Some((disk, None));
     }
-    if mount == Path::new("/") || drive.wsl.is_some() || (wsl && backing_letter(path).is_some()) {
+    if (mount == Path::new("/") && !path.starts_with(home))
+        || drive.wsl.is_some()
+        || (context.wsl && backing_letter(path).is_some())
+    {
         return None;
     }
     let path = path.to_owned();
+    let exists = context.exists;
     let (sent, answer) = mpsc::channel();
     thread::spawn(move || {
         let _ = sent.send(exists(&path));
@@ -70,13 +67,13 @@ pub(super) fn limits(
     let candidates: Vec<_> = drives
         .iter()
         .map(|drive| {
-            let path = profile_path(drive, home);
+            let path = PathBuf::from(expand_home(&drive.path, &home.to_string_lossy()));
             let disk = holder(mounts, &path).filter(|(_, mount)| {
                 !mount_points.iter().any(|point| {
                     point != *mount && point.starts_with(mount) && path.starts_with(point)
                 })
             });
-            let found = resolve(disk, &path, drive, context.wsl, context.exists);
+            let found = resolve(disk, &path, drive, home, context);
             (drive, path, found)
         })
         .collect();
