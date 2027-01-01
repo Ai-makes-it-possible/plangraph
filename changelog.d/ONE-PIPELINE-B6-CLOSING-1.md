@@ -1,0 +1,1 @@
+- The scheduled merge-only close leaves an item alone while the install watch of its landing is pending or failed. It closes the item once every computer's watch time ran out (or the scope is verified empty) and keeps the receipt's run and digest as `install_proof` on the closed row.

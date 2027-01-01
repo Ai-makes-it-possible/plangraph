@@ -1,6 +1,6 @@
 //! Persist one install watch for the controller's exact merged run.
 mod controller;
-pub(in crate::keeper_policy::refresh_preview) use controller::tick;
+pub(in crate::keeper_policy::refresh_preview) use controller::{controller_state, tick};
 #[cfg(test)]
 mod tests;
 

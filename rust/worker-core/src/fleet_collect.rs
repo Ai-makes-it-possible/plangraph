@@ -165,7 +165,11 @@ pub fn publish_checked<T: Into<Snapshot>>(
                     scope.spawn(|| {
                         read(host).and_then(|row| {
                             let row: Snapshot = row.into();
-                            if row.observation.probe.host_id == host.id {
+                            // A peer may name itself by an alias its registry entry lists.
+                            if registry
+                                .resolve(&row.observation.probe.host_id)
+                                .is_some_and(|named| named.id == host.id)
+                            {
                                 Ok((row, ready(host)))
                             } else {
                                 Err(io::Error::other("host reading identity mismatch"))

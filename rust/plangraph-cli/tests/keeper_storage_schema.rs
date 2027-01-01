@@ -42,6 +42,7 @@ const TESTS: &[harness::Trial] = harness::trials!["";
     feeder_backoff_attempt_lookup_passes_an_escaped_nul,
     deployment::candidate_native_migration_raises_landing_schema,
     deployment::deployment_backfill_and_restore_preserve_legacy_rows,
+    install_fault::install_fault_rows_are_written_once_and_end_with_their_answer,
 ];
 
 /// Tests without a PostgreSQL DSN are reported as ignored; CI always sets the DSN.
@@ -282,6 +283,10 @@ mod locking;
 #[cfg(unix)]
 #[path = "keeper_storage_schema/deployment.rs"]
 mod deployment;
+
+#[cfg(unix)]
+#[path = "keeper_storage_schema/install_fault.rs"]
+mod install_fault;
 
 /// Another record's escaped NUL does not break the feeder's attempt lookup on PostgreSQL.
 #[cfg(unix)]
