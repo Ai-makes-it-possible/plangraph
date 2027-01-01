@@ -214,6 +214,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let mut command = Command::new("cargo");
         command.env("CARGO_INCREMENTAL", "stale");
+        command.env_remove("CARGO_BUILD_JOBS");
         let scratch = prepare(state.path(), "run-fixture", &mut command).unwrap();
         let setting = |name: &str| {
             command
@@ -224,7 +225,10 @@ mod tests {
         };
         let target = scratch.path().join("cargo-target");
         assert_eq!(setting("CARGO_TARGET_DIR").unwrap(), target.as_os_str());
-        assert_eq!(setting("CARGO_BUILD_BUILD_DIR").unwrap(), target.as_os_str());
+        assert_eq!(
+            setting("CARGO_BUILD_BUILD_DIR").unwrap(),
+            target.as_os_str()
+        );
         assert_eq!(
             setting("CARGO_INCREMENTAL").unwrap(),
             pg_worker_core::rust_build::RustBuild::current().incremental_flag()

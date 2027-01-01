@@ -17,11 +17,7 @@ use std::{
 
 const USAGE: &str = "Usage: pg-spawnd hand-run [--writer-model MODEL] [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
 
-fn writer_target(
-    cwd: &Path,
-    command: &mut Command,
-    args: &[String],
-) -> Result<WriterSlot, String> {
+fn writer_target(cwd: &Path, command: &mut Command, args: &[String]) -> Result<WriterSlot, String> {
     let state = crate::state::resolve_state(None, |key| env::var_os(key))?;
     let lease = WriterSlot::acquire(cwd, &state, env::var_os("CARGO_TARGET_DIR").as_deref())
         .map_err(|error| error.to_string())?;
@@ -33,7 +29,10 @@ fn writer_target(
 
 /// The arguments of a `cargo` command, which the build decision reads; any other program has none.
 fn cargo_args<'a>(program: &str, args: &'a [String]) -> &'a [String] {
-    if Path::new(program).file_name().is_some_and(|name| name == "cargo") {
+    if Path::new(program)
+        .file_name()
+        .is_some_and(|name| name == "cargo")
+    {
         args
     } else {
         &[]

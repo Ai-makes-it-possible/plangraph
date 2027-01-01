@@ -24,7 +24,8 @@ const BUILDER: [&str; 2] = [
 fn setters(source: &str) -> Vec<&str> {
     source
         .lines()
-        .take_while(|line| line.trim() != "#[cfg(test)]")
+        .take_while(|line| !line.trim_start().starts_with("mod tests"))
+        .filter(|line| !line.contains("strip_prefix"))
         .filter(|line| {
             NAMES.iter().any(|name| {
                 line.contains(&format!(".env(\"{name}\""))
@@ -60,7 +61,13 @@ fn the_check_finds_a_source_that_sets_the_settings() {
     assert_eq!(setters("s += \"export CARGO_INCREMENTAL=0\";").len(), 1);
     assert!(setters("std::env::var_os(\"CARGO_TARGET_DIR\");").is_empty());
     assert!(setters("cmd.env_remove(\"CARGO_TARGET_DIR\");").is_empty());
-    assert!(setters("fn a() {}\n#[cfg(test)]\nenv(\"CARGO_TARGET_DIR\", x);").is_empty());
+    assert!(
+        setters("fn a() {}\n#[cfg(test)]\nmod tests {\nenv(\"CARGO_TARGET_DIR\", x);").is_empty()
+    );
+    assert!(setters(
+        "fn a() {}\n#[cfg(all(test, unix))]\nmod tests {\nenv(\"CARGO_TARGET_DIR\", x);"
+    )
+    .is_empty());
 }
 
 #[test]

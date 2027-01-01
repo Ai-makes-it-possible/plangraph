@@ -279,8 +279,8 @@ impl Host {
             running,
         )?;
         pg_worker_core::cargo_pool::configure_writer_slot(&mut command, cargo_target);
+        pg_worker_core::cargo_caller_env::set_primary(&mut command, &pin.primary);
         command
-            .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
             .args(["--json"])
             .args(model_args(&self.effort))
             .args(["-c", "approval_policy=never"])

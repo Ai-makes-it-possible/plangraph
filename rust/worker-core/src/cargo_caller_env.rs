@@ -162,7 +162,13 @@ fn whole_package_tests(args: &[String]) -> bool {
     matches!(*sub, "test" | "t")
         && !words.iter().any(|arg| {
             [
-                "--no-run", "--lib", "--doc", "--test", "--bin", "--bins", "--example",
+                "--no-run",
+                "--lib",
+                "--doc",
+                "--test",
+                "--bin",
+                "--bins",
+                "--example",
             ]
             .contains(arg)
                 || arg.starts_with("--test=")
@@ -221,6 +227,11 @@ pub fn target_vars(target: &Path) -> [(&'static str, OsString); 3] {
     ]
 }
 
+/// Tell children which primary target the host placed, beside the leased folder.
+pub fn set_primary(command: &mut Command, primary: &Path) {
+    command.env("PLANGRAPH_CARGO_TARGET_DIR", primary);
+}
+
 /// Put the leased folder on a command: Cargo's target and build folders.
 pub fn set_target(command: &mut Command, target: &Path) {
     for (key, value) in target_vars(target).into_iter().take(2) {
@@ -237,13 +248,14 @@ pub fn apply(
     target: &Path,
     running: usize,
 ) -> Result<(), String> {
-    apply_with(
-        command,
-        caller,
-        args,
-        target,
-        &Facts::measure(target, running),
-    )
+    // The pin of a code caller is admitted by `disk_pressure` before it exists, which holds the
+    // disk floor of its drive; the floor of `plan` is the one of a bare `cargo` start.
+    let facts = Facts {
+        free_gb: u64::MAX,
+        host_drive_free_gb: None,
+        ..Facts::measure(target, running)
+    };
+    apply_with(command, caller, args, target, &facts)
 }
 
 /// `apply` with the host's facts given.

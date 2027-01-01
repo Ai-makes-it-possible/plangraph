@@ -196,6 +196,8 @@ fn policy_lease_uses_the_writer_build_floor() {
             ])
             .env("XDG_CONFIG_HOME", root.path())
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+            .env_remove("CARGO_BUILD_JOBS")
+            .env_remove("CARGO_INCREMENTAL")
             .env("PG_TEST_BUILD_MOUNT", &mount)
             .env(FIXTURE, &mount)
             .output()

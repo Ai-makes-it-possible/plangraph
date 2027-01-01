@@ -91,9 +91,7 @@ pub(super) fn with_artifacts<T>(
         LEASE_POLL,
     )?;
     let mut build = Command::new(cargo);
-    build
-        .current_dir(source.join("rust"))
-        .args(args);
+    build.current_dir(source.join("rust")).args(args);
     pg_worker_core::cargo_caller_env::set_target(&mut build, &target);
     pg_worker_core::priority::apply(&mut build, pg_worker_core::priority::Class::BUILD);
     pin.revalidate()?;

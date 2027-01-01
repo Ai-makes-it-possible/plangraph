@@ -537,8 +537,7 @@ pub const WRITER_SLOT_ENV: &str = "PG_WRITER_CARGO_LEASE";
 
 /// Pass the writer's reserved target to Cargo and child tools.
 pub fn configure_writer_slot(command: &mut std::process::Command, target: &Path) {
-    command
-        .env_remove(WRITER_SLOT_ENV);
+    command.env_remove(WRITER_SLOT_ENV);
     crate::cargo_caller_env::set_target(command, target);
     #[cfg(target_os = "linux")]
     if let Ok(Some(identity)) = writer_receipt_identity(target) {
