@@ -202,7 +202,9 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
         .filter(|line| line.contains("process running for "))
     {
         let age = line.split("process running for ").nth(1).unwrap();
-        assert!(age.chars().next().unwrap().is_ascii_digit(), "{line}");
+        let digits: String = age.chars().take_while(char::is_ascii_digit).collect();
+        assert!(digits.parse::<u64>().is_ok(), "{line}");
+        assert!(age[digits.len()..].starts_with(" s"), "{line}");
     }
     assert!(
         detail.contains(&format!(

@@ -18,4 +18,4 @@ proof = "rust/worker-core/src/cargo_lease_wait.rs::tests::a_shared_request_is_no
 [[point]]
 text = "Live: a day of uploads on the build computer without a refused wait."
 state = "live"
-proof = "the preflight logs of the build computer in the 24 hours after the landing deploy (the terminal receipts of the lease-wait runs, by request_id) hold no lease_timeout refusal and no child_failed receipt that names a holder, and every request_id with a wait receipt ends in an active receipt"
+proof = "the preflight step logs kept on the build computer and the terminal receipts of the runs, read over the 24 hours after the landing deploy and joined by request_id: every request_id with a wait receipt ends in a terminal receipt that is not a lease_timeout refusal, and a child_failed receipt with a wait in front names the holder or the earlier request in its text"

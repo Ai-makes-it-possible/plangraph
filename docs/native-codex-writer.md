@@ -658,4 +658,4 @@ The request tests hand the isolated writer child an idle processor reading, so t
 
 The managed hook protocol stays at version 1 until every host runs the CLI that answers version 2, so an older CLI keeps being accepted during the rollout.
 
-Exclusive waiters for one Cargo target lease (the upload checks and the run target of a native writer) are served in the order they came, by numbered tickets in a folder next to the lease file ([upload checks](ci-gate.md)); a waiter that shares the lease (the policy build of a writer) is never queued behind an exclusive waiter, so a shared request is never held back by an older exclusive one.
+Exclusive waiters for one Cargo target lease (the upload checks and the run target of a native writer) are served in the order they came, by numbered tickets in a folder next to the lease file ([upload checks](ci-gate.md)); a waiter that shares the lease (the policy build of a writer) is never queued behind an exclusive waiter, so a shared request is never held back by an older exclusive one. A wait record names the holder with its process age and says when an earlier request is ahead.

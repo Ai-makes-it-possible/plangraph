@@ -232,12 +232,14 @@ impl Admission {
         // The place in the line is taken before the first attempt, so a newcomer never passes a
         // waiter that came first.
         let mut line = pg_worker_core::cargo_lease_turn::Turn::join(target);
-        let mut behind = false;
+        let mut behind;
         let mut waiting = false;
         loop {
             if let Some(reason) = self.stop_reason() {
                 return Err(failure(reason, "Cargo admission stopped"));
             }
+            let ready = line.ready();
+            behind = !ready;
             if waiting && Instant::now() >= end {
                 return Err(failure(
                     "lease_timeout",
@@ -258,8 +260,6 @@ impl Admission {
                     format!("Cargo deadline expired before spawn{held}"),
                 ));
             }
-            let ready = line.ready();
-            behind = !ready;
             if ready {
                 match cargo_cache::try_preflight_lease(target, pin) {
                     Ok(Some(lease)) => return Ok(lease),
@@ -353,10 +353,11 @@ impl Admission {
 
 /// What keeps the request waiting: an earlier request in the line, or the holder of the lease.
 fn cause(target: &Path, behind: bool) -> String {
+    let holder = pg_worker_core::disk_runtime::lease_holder_line(target);
     if behind {
-        "queued behind an earlier request".into()
+        format!("queued behind an earlier request; {holder}")
     } else {
-        pg_worker_core::disk_runtime::lease_holder_line(target)
+        holder
     }
 }
 

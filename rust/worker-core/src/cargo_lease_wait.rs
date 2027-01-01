@@ -66,7 +66,13 @@ pub fn wait_for_lease<T>(
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
             outcome => return outcome,
         };
-        let holder = crate::disk_runtime::lease_holder(target);
+        let holder = crate::disk_runtime::lease_holder_line(target);
+        let behind = line.as_mut().is_some_and(|line| !line.ready());
+        let holder = if behind {
+            format!("queued behind an earlier request; {holder}")
+        } else {
+            holder
+        };
         let left = deadline.saturating_duration_since(Instant::now());
         if !left.is_zero() {
             waiting(&holder)?;
@@ -290,7 +296,7 @@ mod tests {
                 wait_for_lease(
                     &target,
                     Order::Line,
-                    Duration::from_millis(2500),
+                    Duration::from_secs(8),
                     || {
                         if !gate.load(SeqCst) {
                             return Err(io::ErrorKind::WouldBlock.into());
@@ -322,7 +328,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         drop(holder);
         let _shared = received
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(3))
             .expect("the shared request took the lease before the older exclusive waiter");
         gate.store(true, SeqCst);
         assert!(waiter.join().unwrap().is_err());

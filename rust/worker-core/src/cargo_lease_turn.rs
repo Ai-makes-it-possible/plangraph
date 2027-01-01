@@ -1,12 +1,13 @@
 //! First come, first served order among the waiters of one Cargo lease, kept as tickets in a folder.
 //!
-//! A waiter joins by creating a numbered ticket file in a folder next to the lease file and keeps
-//! an exclusive lock on it for as long as it waits. The number is given under a short lock on the
-//! folder, so the place in the line is fixed when `join` returns. A waiter holds the turn once
-//! no ticket with a smaller number is still locked by a live process. A ticket whose owner has
-//! gone is removed by the next waiter that finds it, and dropping a `Turn` removes its ticket at
-//! once. The folder and its tickets are opened without following links and must belong to the
-//! caller; they do not share a name with any lease file.
+//! A waiter joins by creating a ticket file in a folder next to the lease file, named by the time
+//! it came (always above every ticket present), and keeps an exclusive lock on it for as long as
+//! it waits. The ticket is locked before it gets its name, so a ticket that shows up is already
+//! held by a live process. A waiter holds the turn once no ticket with a smaller number is still
+//! locked by a live process. A ticket whose owner has gone is removed by the next waiter that
+//! finds it, and dropping a `Turn` removes its ticket at once. No lock is taken on the folder, so
+//! no waiter can hold another back. The folder and its tickets are opened without following links
+//! and must belong to the caller; they do not share a name with any lease file.
 use std::{path::Path, time::Duration};
 
 /// Whether this host keeps the line; elsewhere every waiter retries at once.
@@ -51,9 +52,13 @@ impl Turn {
     }
 
     /// Wait at most `slice` for the turn. True when the waiter may try the lease now: a waiter
-    /// that already has the turn sleeps the whole slice first, so a caller that retries in a loop
-    /// does not spin.
+    /// that already has the turn, or keeps no line, sleeps the whole slice first, so a caller
+    /// that retries in a loop does not spin.
     pub fn wait(&mut self, slice: Duration) -> bool {
+        if !self.kept() {
+            std::thread::sleep(slice);
+            return true;
+        }
         let end = std::time::Instant::now() + slice;
         if !self.mine && self.ready() {
             return true;
@@ -76,19 +81,22 @@ impl Turn {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
-        ffi::{CString, OsStr},
+        ffi::{CString, OsStr, OsString},
         fs::File,
         io,
         os::{
             fd::{AsRawFd, FromRawFd, OwnedFd},
-            unix::ffi::OsStrExt,
+            unix::ffi::{OsStrExt, OsStringExt},
         },
         path::Path,
+        time::{SystemTime, UNIX_EPOCH},
     };
 
     /// The folder that holds every line of one parent folder.
     const FOLDER: &str = ".plangraph-cargo-line";
     const DIGITS: usize = 20;
+    /// Names of the line folder are kept far below the limit of a folder entry.
+    const KEY_BYTES: usize = 100;
 
     pub struct Ticket {
         folder: OwnedFd,
@@ -110,6 +118,19 @@ mod linux {
         } else {
             Ok(code)
         }
+    }
+
+    /// A name for the line of one target that fits a folder entry: the bytes in hex while short,
+    /// else a prefix and a hash of the whole name.
+    fn key(name: &[u8]) -> String {
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        if name.len() <= KEY_BYTES / 2 {
+            return hex(name);
+        }
+        let hash = name.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        format!("{}-{hash:016x}", hex(&name[..KEY_BYTES / 4]))
     }
 
     /// Open a folder below `parent` without following a link; it is made on the first use and
@@ -149,50 +170,48 @@ mod linux {
         }
     }
 
-    /// Lock the folder without ever blocking: short tries, then the caller gives up for now, so a
-    /// stalled holder cannot hold any waiter past its own deadline.
-    fn lock(fd: &impl AsRawFd) -> bool {
-        for _ in 0..50 {
-            // SAFETY: the descriptor stays open for the call; flock keeps no pointers.
-            if unsafe { libc::flock(fd.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                return true;
+    /// The names in the open folder, read through its own descriptor; `None` when the folder
+    /// cannot be read, which is never taken for an empty one.
+    fn names(folder: &OwnedFd) -> Option<Vec<OsString>> {
+        // SAFETY: the duplicate is owned by the directory stream, which is closed before return;
+        // every entry name is a NUL-ended string that lives until the next `readdir` call.
+        unsafe {
+            let fd = libc::fcntl(folder.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3);
+            if fd < 0 {
+                return None;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            let dir = libc::fdopendir(fd);
+            if dir.is_null() {
+                libc::close(fd);
+                return None;
+            }
+            libc::rewinddir(dir);
+            let mut found = Vec::new();
+            loop {
+                *libc::__errno_location() = 0;
+                let entry = libc::readdir(dir);
+                if entry.is_null() {
+                    let failed = *libc::__errno_location() != 0;
+                    libc::closedir(dir);
+                    return (!failed).then_some(found);
+                }
+                let name = std::ffi::CStr::from_ptr((*entry).d_name.as_ptr());
+                found.push(OsString::from_vec(name.to_bytes().to_vec()));
+            }
         }
-        false
     }
 
-    fn unlock(fd: &impl AsRawFd) {
-        // SAFETY: the descriptor stays open for the call.
-        unsafe { libc::flock(fd.as_raw_fd(), libc::LOCK_UN) };
-    }
-
-    /// A name for the line of one target that fits a folder entry: the bytes in hex while short,
-    /// else a prefix and a hash of the whole name.
-    fn key(name: &[u8]) -> String {
-        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
-        if name.len() <= 100 {
-            return hex(name);
-        }
-        let hash = name.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-        format!("{}-{hash:016x}", hex(&name[..48]))
-    }
-
-    fn entries(folder: &OwnedFd) -> Vec<(u64, std::ffi::OsString)> {
-        let Ok(listing) = std::fs::read_dir(format!("/proc/self/fd/{}", folder.as_raw_fd())) else {
-            return Vec::new();
-        };
-        listing
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let text = name.to_str()?;
-                let number = text.get(..DIGITS)?.parse().ok()?;
-                Some((number, name))
-            })
-            .collect()
+    /// The tickets in the folder: number and name.
+    fn tickets(folder: &OwnedFd) -> Option<Vec<(u64, OsString)>> {
+        Some(
+            names(folder)?
+                .into_iter()
+                .filter_map(|name| {
+                    let number = name.to_str()?.get(..DIGITS)?.parse().ok()?;
+                    Some((number, name))
+                })
+                .collect(),
+        )
     }
 
     fn unlink(folder: &OwnedFd, name: &OsStr) {
@@ -200,6 +219,12 @@ mod linux {
             // SAFETY: both arguments are valid for the call.
             unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), 0) };
         }
+    }
+
+    fn now_nanos() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(1, |time| time.as_nanos() as u64)
     }
 
     impl Ticket {
@@ -223,23 +248,23 @@ mod linux {
             None
         }
 
+        /// Create the ticket locked under a private name, then give it its place by a link that
+        /// fails when the number is taken: no other waiter ever sees it unlocked.
         fn take(folder: OwnedFd, parent: &OwnedFd, line: &CString) -> io::Result<Self> {
-            if !lock(&folder) {
-                return Err(io::Error::other(
-                    "the line folder is locked by a stalled waiter",
-                ));
-            }
-            let number = entries(&folder)
+            let held = tickets(&folder)
+                .ok_or_else(|| io::Error::other("the line folder cannot be read"))?;
+            let mut number = held
                 .iter()
                 .map(|(number, _)| *number)
                 .max()
-                .map_or(1, |last| last + 1);
-            let name = c(&format!("{number:0DIGITS$}-{}", std::process::id()));
+                .map_or(1, |last| last + 1)
+                .max(now_nanos());
+            let private = c(&format!(".new-{}-{}", std::process::id(), now_nanos()));
             // SAFETY: the name and the descriptor are valid for the call.
             let fd = check(unsafe {
                 libc::openat(
                     folder.as_raw_fd(),
-                    name.as_ptr(),
+                    private.as_ptr(),
                     libc::O_RDWR
                         | libc::O_CREAT
                         | libc::O_EXCL
@@ -251,11 +276,39 @@ mod linux {
             })?;
             // SAFETY: the call returned a descriptor nothing else owns.
             let file = unsafe { File::from_raw_fd(fd) };
-            let locked = lock_nonblocking(&file);
-            unlock(&folder);
-            if !locked {
-                return Err(io::Error::other("a fresh ticket could not be locked"));
-            }
+            // SAFETY: the descriptor is owned by `file` for the call.
+            let locked =
+                unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+            let placed = locked
+                .then(|| {
+                    (0..1000).find_map(|_| {
+                        let name = c(&format!("{number:0DIGITS$}-{}", std::process::id()));
+                        // SAFETY: both names and the descriptor are valid for the call.
+                        let linked = unsafe {
+                            libc::linkat(
+                                folder.as_raw_fd(),
+                                private.as_ptr(),
+                                folder.as_raw_fd(),
+                                name.as_ptr(),
+                                0,
+                            )
+                        };
+                        if linked == 0 {
+                            return Some(name);
+                        }
+                        (io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists)
+                            .then_some(c(""))
+                            .or_else(|| {
+                                number += 1;
+                                None
+                            })
+                    })
+                })
+                .flatten();
+            unlink(&folder, OsStr::from_bytes(private.to_bytes()));
+            let name = placed
+                .filter(|name| !name.as_bytes().is_empty())
+                .ok_or_else(|| io::Error::other("a ticket could not be placed"))?;
             Ok(Self {
                 folder,
                 parent: OwnedFd::try_clone(parent)?,
@@ -266,32 +319,23 @@ mod linux {
             })
         }
 
-        /// True when no earlier ticket belongs to a live waiter; dead ones are removed.
+        /// True when no earlier ticket belongs to a live waiter; dead ones are removed. A folder
+        /// that cannot be read means not yet.
         pub fn first(&self) -> bool {
-            // A folder another waiter holds for a moment: this waiter is not first yet and asks
-            // again on its next try, so the caller's deadline and stop checks keep running.
-            if !lock(&self.folder) {
+            let Some(held) = tickets(&self.folder) else {
                 return false;
-            }
-            let mut first = true;
-            for (number, name) in entries(&self.folder) {
+            };
+            for (number, name) in held {
                 if number >= self.number {
                     continue;
                 }
                 if alive(&self.folder, &name) {
-                    first = false;
-                    break;
+                    return false;
                 }
                 unlink(&self.folder, &name);
             }
-            unlock(&self.folder);
-            first
+            true
         }
-    }
-
-    fn lock_nonblocking(file: &File) -> bool {
-        // SAFETY: the descriptor is owned by `file` for the call.
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
     }
 
     /// A ticket counts as alive while some process holds its lock; one that is no regular file
