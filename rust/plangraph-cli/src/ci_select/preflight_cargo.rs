@@ -279,9 +279,7 @@ impl Admission {
             return failure("admission_failed", error);
         }
         let mut command = self.request.process();
-        command
-            .env("CARGO_TARGET_DIR", target)
-            .env("CARGO_BUILD_BUILD_DIR", target);
+        pg_worker_core::cargo_caller_env::set_target(&mut command, target);
         if !self.request.env.contains_key("RUSTUP_TOOLCHAIN") {
             match pg_worker_core::env_check::pinned_channel(&self.binding.root) {
                 Ok(Some(channel)) => {
@@ -294,9 +292,7 @@ impl Admission {
         let keydir = if matches!(self.step, Step::PolicyBuild) {
             match policy_key::target(&self.binding.root, target) {
                 Ok(path) => {
-                    command
-                        .env("CARGO_TARGET_DIR", &path)
-                        .env("CARGO_BUILD_BUILD_DIR", &path);
+                    pg_worker_core::cargo_caller_env::set_target(&mut command, &path);
                     Some(path)
                 }
                 Err(error) => {

@@ -269,11 +269,15 @@ impl Host {
         if let Some(id) = session {
             command.args(["resume", id]);
         }
-        let settings = pg_worker_core::rust_build::RustBuild::current();
         let running = pg_worker_core::cargo_pool::busy_slots(&pin.primary).unwrap_or(1);
-        let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
         command.current_dir(&self.cwd);
-        settings.apply(&mut command, jobs);
+        pg_worker_core::cargo_caller_env::apply(
+            &mut command,
+            pg_worker_core::cargo_caller_env::Caller::SpawnerRun,
+            &[],
+            cargo_target,
+            running,
+        )?;
         pg_worker_core::cargo_pool::configure_writer_slot(&mut command, cargo_target);
         command
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)

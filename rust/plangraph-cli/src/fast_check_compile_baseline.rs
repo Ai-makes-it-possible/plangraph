@@ -104,9 +104,7 @@ fn replay(
                 None => baseline.env_remove(key),
             };
         }
-        baseline
-            .env("CARGO_TARGET_DIR", cache.path())
-            .env("CARGO_BUILD_BUILD_DIR", cache.path());
+        pg_worker_core::cargo_caller_env::set_target(&mut baseline, cache.path());
         local.scrub(&mut baseline);
         let output = readiness::compile(&baseline, deadline, target);
         owned::verify_checkout(&local, path, &identity, base, &tree)?;

@@ -102,8 +102,9 @@ impl Host {
             return Err("host-run fast checks require full commit IDs".into());
         }
         let previous = previous.unwrap_or("[]").replace('\'', "'\\''");
+        let forward = pg_worker_core::cargo_caller_env::FORWARD_TARGET;
         let remote_command = format!(
-            "test \"$(git rev-parse HEAD)\" = {head} && PG_FAST_CHECK_PREVIOUS_RED='{previous}' PLANGRAPH_CARGO_TARGET_DIR=\"$CARGO_TARGET_DIR\" PLANGRAPH_CARGO_LEASE_WAIT_SECS=0 plangraph fast-checks --owned-worktree --retry-unchanged --retry-base {writer_base} --base {base} && plangraph fast-checks --export-stamp {head}"
+            "test \"$(git rev-parse HEAD)\" = {head} && PG_FAST_CHECK_PREVIOUS_RED='{previous}' {forward} PLANGRAPH_CARGO_LEASE_WAIT_SECS=0 plangraph fast-checks --owned-worktree --retry-unchanged --retry-base {writer_base} --base {base} && plangraph fast-checks --export-stamp {head}"
         );
         let run_key = format!("{}-{}-{}", self.run_id, &head[..12], std::process::id());
         self.command("plangraph")

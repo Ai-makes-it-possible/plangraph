@@ -134,12 +134,10 @@ pub(super) fn launch_env(home: &Path, cwd: &Path) -> Result<(CargoEnv, Option<Pl
         let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
         let target = pin.primary.clone().into_os_string();
         return Ok((
-            vec![
-                ("CARGO_TARGET_DIR", target.clone()),
-                ("CARGO_BUILD_BUILD_DIR", target.clone()),
-                ("PLANGRAPH_CARGO_TARGET_DIR", target),
-                (PIN_ENV, encoded.into()),
-            ],
+            pg_worker_core::cargo_caller_env::target_vars(Path::new(&target))
+                .into_iter()
+                .chain([(PIN_ENV, encoded.into())])
+                .collect(),
             Some(pin),
         ));
     } else {
@@ -168,10 +166,8 @@ pub(super) fn target_env(
     }
     let target = pg_worker_core::cargo_cache::shared_target_from(configured, home, cwd)
         .map_err(|error| format!("shared cargo target: {error}"))?;
-    Ok(vec![
-        ("CARGO_TARGET_DIR", target.clone().into_os_string()),
-        ("PLANGRAPH_CARGO_TARGET_DIR", target.into_os_string()),
-    ])
+    let [main, _, plangraph] = pg_worker_core::cargo_caller_env::target_vars(&target);
+    Ok(vec![main, plangraph])
 }
 
 #[cfg(test)]

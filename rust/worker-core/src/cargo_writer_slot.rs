@@ -250,18 +250,20 @@ impl WriterSlot {
     }
 
     /// Keep the primary placement available to child tools while both Cargo paths use the lease.
-    pub fn configure(&self, command: &mut Command) -> io::Result<()> {
+    pub fn configure(
+        &self,
+        command: &mut Command,
+        caller: crate::cargo_caller_env::Caller,
+        args: &[String],
+    ) -> io::Result<()> {
         self.pin.revalidate()?;
         command.envs(cargo_build_target::pinned_environment(&self.pin)?);
         cargo_pool::configure_writer_slot(command, &self.lease.path);
-        cargo_pool::configure_build_command_at(
-            command,
-            &self.pin.primary,
-            cargo_pool::host_cores(),
-            None,
-            crate::rust_build::BuildMode::Writer,
-            crate::priority::Class::AGENT,
-        )
+        let running = cargo_pool::busy_slots(&self.pin.primary)?;
+        crate::cargo_caller_env::apply(command, caller, args, &self.lease.path, running)
+            .map_err(io::Error::other)?;
+        crate::priority::apply(command, crate::priority::Class::AGENT);
+        Ok(())
     }
 
     /// Transfer the open lease to the supervisor of a detached session.

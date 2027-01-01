@@ -2,6 +2,7 @@
 use pg_spawnd::external_run::Registered;
 use pg_worker_core::{
     cargo_build_target,
+    cargo_caller_env::Caller,
     cargo_run_target::WriterSlot,
     priority::{self, Class},
     writer_publish::{self, WRITER_MODEL, WRITER_RUN_ID},
@@ -16,14 +17,27 @@ use std::{
 
 const USAGE: &str = "Usage: pg-spawnd hand-run [--writer-model MODEL] [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
 
-fn writer_target(cwd: &Path, command: &mut Command) -> Result<WriterSlot, String> {
+fn writer_target(
+    cwd: &Path,
+    command: &mut Command,
+    args: &[String],
+) -> Result<WriterSlot, String> {
     let state = crate::state::resolve_state(None, |key| env::var_os(key))?;
     let lease = WriterSlot::acquire(cwd, &state, env::var_os("CARGO_TARGET_DIR").as_deref())
         .map_err(|error| error.to_string())?;
     lease
-        .configure(command)
+        .configure(command, Caller::HandClone, args)
         .map_err(|error| error.to_string())?;
     Ok(lease)
+}
+
+/// The arguments of a `cargo` command, which the build decision reads; any other program has none.
+fn cargo_args<'a>(program: &str, args: &'a [String]) -> &'a [String] {
+    if Path::new(program).file_name().is_some_and(|name| name == "cargo") {
+        args
+    } else {
+        &[]
+    }
 }
 
 fn status_code(status: ExitStatus) -> i32 {
@@ -57,7 +71,7 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
             verify_writer_launch(&cwd, model)?;
             let mut child = Command::new(program);
             child.args(&command[1..]);
-            let lease = writer_target(&cwd, &mut child)?;
+            let lease = writer_target(&cwd, &mut child, cargo_args(program, &command[1..]))?;
             run_registered(&mut child, "implement", model, Some(&lease))
                 .map(status_code)
                 .map_err(|error| format!("hand-run {program}: {error}"))
@@ -204,7 +218,7 @@ fn run_unit_child(
     let mut launch = || {
         let lease = review
             .is_none()
-            .then(|| writer_target(cwd, &mut child))
+            .then(|| writer_target(cwd, &mut child, cargo_args(&command[0], &command[1..])))
             .transpose()
             .map_err(|error| (2, error))?;
         run_registered(

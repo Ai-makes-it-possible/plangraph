@@ -174,6 +174,59 @@ fn detached_writer_refuses_bad_targets_before_systemd_starts() {
     }
 }
 
+/// A hand clone gets the host's jobs and incremental mode from the one builder, never its own.
+#[test]
+fn hand_clone_gets_the_builders_jobs_and_incremental_mode() {
+    let fixture = detached_fixture();
+    let writer = fixture.executable(
+        "codex",
+        r#"printf '%s %s' "$CARGO_BUILD_JOBS" "$CARGO_INCREMENTAL" > "$HOME/settings""#,
+    );
+    let output = fixture
+        .command(Some(&fixture.target))
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
+        .env("CARGO_INCREMENTAL", "stale")
+        .arg("--")
+        .arg(&writer)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let settings = fs::read_to_string(fixture.root.path().join("settings")).unwrap();
+    let (jobs, incremental) = settings.split_once(' ').unwrap();
+    assert!(jobs.parse::<usize>().is_ok_and(|jobs| jobs >= 1));
+    assert_eq!(
+        incremental,
+        pg_worker_core::rust_build::RustBuild::current().incremental_flag()
+    );
+}
+
+/// `cargo test` of whole packages builds about 290 test programs: a hand clone is refused.
+#[test]
+fn hand_clone_is_refused_a_whole_package_test_build() {
+    let fixture = detached_fixture();
+    let cargo = fixture.executable("cargo", r#": > "$FIXTURE_MARKER""#);
+    let output = fixture
+        .command(Some(&fixture.target))
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
+        .arg("--")
+        .arg(&cargo)
+        .args(["test", "-p", "pg-spawnd"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("whole packages"));
+    assert!(!fixture.root.path().join("spawned").exists());
+    let one = fixture
+        .command(Some(&fixture.target))
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
+        .arg("--")
+        .arg(&cargo)
+        .args(["test", "-p", "pg-spawnd", "--lib"])
+        .output()
+        .unwrap();
+    assert!(one.status.success(), "{one:?}");
+}
+
 fn detached_fixture() -> Fixture {
     let fixture = Fixture::new();
     fixture.executable("git", "exit 0");

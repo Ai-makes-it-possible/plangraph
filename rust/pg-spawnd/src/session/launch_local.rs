@@ -315,7 +315,11 @@ pub(super) fn local(
         .env_remove("FLEET_FORWARDED")
         .env_remove("FLEET_DEFER_RECORD");
     let slot_ready = writer_slot.as_mut().map_or(Ok(()), |slot| {
-        slot.configure(&mut command)?;
+        slot.configure(
+            &mut command,
+            pg_worker_core::cargo_caller_env::Caller::SpawnerRun,
+            &[],
+        )?;
         cargo_env::supervise(slot, lifecycle.id())
     });
     if slot_ready.is_err() {

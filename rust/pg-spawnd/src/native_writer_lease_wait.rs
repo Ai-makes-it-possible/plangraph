@@ -125,9 +125,13 @@ impl Host {
         #[cfg(target_os = "linux")]
         if root.join("rust/pg-policy/Cargo.toml").is_file() {
             let pin = self.cargo_build()?;
-            cargo
-                .env("CARGO_TARGET_DIR", &pin.primary)
-                .env("CARGO_BUILD_BUILD_DIR", &pin.primary);
+            pg_worker_core::cargo_caller_env::apply(
+                cargo,
+                pg_worker_core::cargo_caller_env::Caller::Upload,
+                &[],
+                &pin.primary,
+                1,
+            )?;
             if policy.is_some() {
                 return Ok(policy);
             }

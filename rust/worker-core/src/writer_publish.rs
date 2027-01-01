@@ -152,9 +152,13 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
     if checkout.join(MANIFEST).is_file() {
         use crate::{cargo_build_target, cargo_cache};
         let build = cargo_build_target::resolve_writer().map_err(|error| error.to_string())?;
-        command
-            .env("CARGO_TARGET_DIR", &build.primary)
-            .env("CARGO_BUILD_BUILD_DIR", &build.primary);
+        crate::cargo_caller_env::apply(
+            command,
+            crate::cargo_caller_env::Caller::Upload,
+            &[],
+            &build.primary,
+            1,
+        )?;
         return crate::cargo_lease_wait::wait_for_lease(
             &build.primary,
             crate::cargo_lease_wait::bound(),
@@ -215,6 +219,9 @@ fn policy_lease_uses_the_writer_build_floor() {
     assert!(cargo
         .get_envs()
         .any(|(key, value)| key == "CARGO_TARGET_DIR" && value == Some(target.as_os_str())));
+    // The upload's build takes the host's incremental mode and jobs from the one builder.
+    let setting = |name: &str| cargo.get_envs().any(|(key, _)| key == name);
+    assert!(setting("CARGO_INCREMENTAL") && setting("CARGO_BUILD_JOBS"));
 }
 
 /// Carry configured Cargo inputs from policy staging to every policy consumer.

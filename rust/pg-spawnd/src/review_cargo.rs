@@ -84,8 +84,18 @@ pub(crate) fn prepare(
     let target = scratch.path().join("cargo-target");
     record_io::create_private_dir(&target)?;
     command.env_remove(cargo_build_target::BUILD_MOUNTS).envs(
-        cargo_build_target::pinned_environment(&cargo_build_target::Placement::legacy(target))?,
+        cargo_build_target::pinned_environment(&cargo_build_target::Placement::legacy(
+            target.clone(),
+        ))?,
     );
+    pg_worker_core::cargo_caller_env::apply(
+        command,
+        pg_worker_core::cargo_caller_env::Caller::Reader,
+        &[],
+        &target,
+        1,
+    )
+    .map_err(io::Error::other)?;
     Ok(scratch)
 }
 
@@ -197,6 +207,30 @@ fn private_target(
 mod tests {
     use super::*;
     use std::fs;
+
+    /// A reader's private target and its jobs and incremental mode come from the one builder.
+    #[test]
+    fn a_reader_gets_the_builders_target_and_settings() {
+        let state = tempfile::tempdir().unwrap();
+        let mut command = Command::new("cargo");
+        command.env("CARGO_INCREMENTAL", "stale");
+        let scratch = prepare(state.path(), "run-fixture", &mut command).unwrap();
+        let setting = |name: &str| {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value)
+                .map(std::ffi::OsStr::to_owned)
+        };
+        let target = scratch.path().join("cargo-target");
+        assert_eq!(setting("CARGO_TARGET_DIR").unwrap(), target.as_os_str());
+        assert_eq!(setting("CARGO_BUILD_BUILD_DIR").unwrap(), target.as_os_str());
+        assert_eq!(
+            setting("CARGO_INCREMENTAL").unwrap(),
+            pg_worker_core::rust_build::RustBuild::current().incremental_flag()
+        );
+        assert!(setting("CARGO_BUILD_JOBS").is_some());
+    }
 
     /// A launcher-owned target can be reclaimed without Claude-specific environment keys.
     #[test]

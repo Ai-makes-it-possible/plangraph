@@ -14,6 +14,7 @@ fn facts() -> Facts {
         host_drive_free_gb: Some(100),
         upload_running: false,
         cores: 72,
+        running: 1,
         cap_gb: Some(80),
     }
 }

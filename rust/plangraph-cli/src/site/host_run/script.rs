@@ -140,8 +140,8 @@ pub(super) fn script_with_work_root(
         "PATH=\"{path}$PATH\" plangraph work-root --attach {root} \"$W\" {}\ncreated=1\ncd \"$W\"\nset +e\n",
         sh_quote(plan.git_ref)
     );
-    s += &format!("export CARGO_TARGET_DIR={target} PATH=\"{path}$PATH\"\n");
-    s += "export PLANGRAPH_CARGO_TARGET_DIR=\"$CARGO_TARGET_DIR\"\n";
+    s += &pg_worker_core::cargo_caller_env::shell_exports(&target);
+    s += &format!("export PATH=\"{path}$PATH\"\n");
     s += "echo \"host-run HEAD $(git log --oneline -1)\"\nfails=0\nL=$(mktemp)\n";
     let read_output = if plan.full_output {
         "cat".into()

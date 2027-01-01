@@ -140,9 +140,9 @@ impl Host {
             .env("HOME", &home)
             .env("CODEX_HOME", codex_home)
             .env("TMPDIR", tmp)
-            .env("PLANGRAPH_CARGO_TARGET_DIR", cargo_target)
-            .env("CARGO_TARGET_DIR", cargo_target)
-            .env("CARGO_BUILD_BUILD_DIR", cargo_target)
+            .envs(pg_worker_core::cargo_caller_env::target_vars(Path::new(
+                cargo_target,
+            )))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_AUTHOR_NAME", "plangraph lab writer")
