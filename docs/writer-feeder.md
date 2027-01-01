@@ -62,7 +62,23 @@ The feeder seals the absolute, executable, unredacted paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. A
 missing, relative, redacted or non-executable provider (either command) holds the item with
 `pick_batch_provider_unavailable`. Credential-bearing effective addresses report `touches_secrets`.
-The origin must meet the native batch runner's
+
+The landed-packet check reports `waits_for_owner` for unanswered questions,
+open card approvals, and a write scope that overlaps `.github/workflows`,
+including a parent directory; the write scope is the card write set, which a recheck compares with the admitted files. It reads raw lines with one closed rule. Every
+line that reads as a question heading holds the pick: ATX or setext, any
+number of `#`, behind any indent, quote or list marker. Two cases pass. The
+heading stands in a closed fence that opens at column zero directly after a
+blank line, with no other fence mark before it. Or its section, up to the next
+heading of the same or a higher level, is exactly one line that says `none`.
+Anything unclear holds.
+The existing card risk and sensitive filename checks still apply. Ordinary
+high-tier admission runs its own question scan before proposing work.
+
+Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
+to absolute executable paths for the scheduled process. An unavailable command
+reports `pick_batch_provider_unavailable`. Login data in any effective origin
+address reports `touches_secrets`. The origin must meet the native batch runner's
 repository rules. The store checks the stop file and trial setting at replacement
 and accepts observations in the order their reads began. Ticks using supplied
 facts leave the shared pick store alone.

@@ -183,7 +183,7 @@ pub(super) fn advance(
     groups
 }
 
-fn signal(subject: &str, group: &Group, host: &str) -> Signal {
+fn signal(subject: &str, group: &Group, host: &str, owner: Option<&Option<String>>) -> Signal {
     let mut signal = Signal::new(
         subject,
         Severity::Warn,
@@ -195,6 +195,9 @@ fn signal(subject: &str, group: &Group, host: &str) -> Signal {
     signal.window_count = Some(group.count);
     signal.evidence = json!({"host":host, "unit":group.unit, "cause":group.cause,
         "count":group.count, "since":group.since, "item":group.item});
+    if let Some(owner) = owner {
+        signal.evidence["current_item"] = json!(owner);
+    }
     signal
 }
 
@@ -246,12 +249,21 @@ pub(super) fn evaluate_with(
             .max_by_key(|run| run.at)?;
         latest.failed.is_none().then_some(latest.at)
     };
-    gaps.extend(delivery::deliver(keeper, &mut groups, &runs, ctx.host, &succeeded).err());
+    let owners = match delivery::deliver(keeper, &mut groups, &runs, ctx.host, &succeeded) {
+        Ok(delivered) => {
+            gaps.extend(delivered.failures);
+            delivered.active
+        }
+        Err(error) => {
+            gaps.push(error);
+            BTreeMap::new()
+        }
+    };
     Ok(Observation {
         signals: groups
             .iter()
             .filter(|(_, group)| group.ended.is_none())
-            .map(|(subject, group)| signal(subject, group, ctx.host))
+            .map(|(subject, group)| signal(subject, group, ctx.host, owners.get(subject)))
             .collect(),
         data: serde_json::to_value(&groups).map_err(|e| e.to_string())?,
         // An open group stays in the state until a success, so a missing signal is proven.
@@ -269,3 +281,6 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
 #[cfg(test)]
 #[path = "always_failing_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod runner_tests;

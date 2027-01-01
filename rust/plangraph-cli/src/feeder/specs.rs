@@ -68,7 +68,7 @@ pub(super) fn spec_stem(key: &str) -> Option<String> {
 }
 
 /// Whether a whole answer is `none`, with at most list marks, emphasis and a final period.
-fn says_none(answer: &str) -> bool {
+pub(super) fn says_none(answer: &str) -> bool {
     let answer = answer.trim_matches(|c: char| c.is_whitespace() || "-*_.".contains(c));
     answer.eq_ignore_ascii_case("none")
 }
@@ -97,14 +97,18 @@ pub(super) fn has_open_question(spec: &str) -> bool {
         answer.clear();
         // A deeper heading belongs to the open section, whatever its title says.
         if section.is_none_or(|open| depth <= open) {
-            let title = title.trim_start().to_ascii_lowercase();
-            section = ["open question", "open point", "question"]
-                .iter()
-                .any(|heading| title.starts_with(heading))
-                .then_some(depth);
+            section = is_question_title(title).then_some(depth);
         }
     }
     false
+}
+
+/// Whether a heading title opens an `Open questions`, `Open points` or `Questions` section.
+pub(super) fn is_question_title(title: &str) -> bool {
+    let title = title.trim_start().to_ascii_lowercase();
+    ["open question", "open point", "question"]
+        .iter()
+        .any(|heading| title.starts_with(heading))
 }
 
 /// Whether the typed spec card still lists an approval: `spec_facts.open_approvals` renders as
