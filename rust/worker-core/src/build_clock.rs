@@ -7,11 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A build that neither prints nor uses a processor for this long has stalled. Rustc can compile
-/// one large unit in silence for several minutes, so this stays well above that.
-pub const IDLE: Duration = Duration::from_secs(900);
-/// No build runs longer than this, whatever it still does.
-pub const HARD: Duration = Duration::from_secs(3_600);
+/// A build that neither prints nor uses a processor for this long has stalled. Waiting in the
+/// host's build queue is silent for up to an hour, and rustc can compile one large unit in
+/// silence for several minutes, so this stays above the queue wait.
+pub const IDLE: Duration = Duration::from_secs(3_700);
+/// No build runs longer than this, whatever it still does: the queue wait and the half hour of
+/// building that a gate command is given.
+pub const HARD: Duration = Duration::from_secs(5_400);
 const POLL: Duration = Duration::from_millis(200);
 /// How long a group gets to end after SIGTERM before it is killed.
 const TERM_WAIT: Duration = Duration::from_secs(2);

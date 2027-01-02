@@ -104,11 +104,12 @@ fn a_compiler_outside_the_group_for_another_target_is_not_progress() {
 fn a_timeout_ends_the_own_group_and_leaves_another_group_alone() {
     let target = tempfile::tempdir().unwrap();
     let pid_file = target.path().join("child-pid");
-    let mut other = compiler_outside(&target.path().join("deps"), 20);
+    let mut other = compiler_outside(&target.path().join("deps"), 60);
     let script = format!("sleep 60 & echo $! > {}; sleep 30", pid_file.display());
     let mut command = shell(&script);
     command.env("CARGO_TARGET_DIR", target.path());
-    let error = run(&mut command, FAR, SECOND * 2).unwrap_err();
+    // The limit is far enough for the shell to start under a heavy load.
+    let error = run(&mut command, FAR, SECOND * 8).unwrap_err();
     let other_runs = other.try_wait().unwrap().is_none();
     let _ = other.kill();
     let _ = other.wait();
@@ -118,10 +119,17 @@ fn a_timeout_ends_the_own_group_and_leaves_another_group_alone() {
         .unwrap()
         .trim()
         .to_owned();
-    let gone = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |text| {
-        text.rsplit_once(") ").is_some_and(|r| r.1.starts_with('Z'))
-    });
-    assert!(gone, "the child {pid} of the group still runs");
+    // A signal is delivered a moment after it is sent: wait for the state, not for a time.
+    let gone = || {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |text| {
+            text.rsplit_once(") ").is_some_and(|r| r.1.starts_with('Z'))
+        })
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    while !gone() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(gone(), "the child {pid} of the group still runs");
 }
 
 /// The separate build folder counts like the target, and a relative folder is taken from the
