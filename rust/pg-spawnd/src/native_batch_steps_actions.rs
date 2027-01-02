@@ -269,13 +269,18 @@ impl Actions {
             return Err("native review basis differs from the active batch".into());
         }
         self.record["review_base"] = json!(basis);
+        self.record["review_ready"] = json!({
+            "head": head, "status": "passed", "review_base": self.record["review_base"],
+        });
         self.record["final_head"] = json!(head);
-        Ok(())
+        self.host.save(&self.record)
     }
 
     /// Tests that ran red after the ACCEPT: keep their output as a finding of the writer's
     /// session, so the next step is the repair, then a new review, then the tests again.
     fn red_checks(&mut self, head: &str, failure: &str) -> Result<FastChecks, String> {
+        let failure = pg_worker_core::redact::redacted_tail(failure, 200, 24_000);
+        let failure = failure.as_str();
         let id = format!("check-{}", &head[..head.len().min(12)]);
         let text = format!(
             "The selected tests failed on your accepted head {head}:\n{failure}\nFix the cause, commit and end your turn; keep this session."
@@ -526,7 +531,7 @@ impl StepActions for Actions {
         if !native_writer::record_head_acceptance(&mut self.record, head) {
             return Err("accepted head has no native review seat evidence".into());
         }
-        pg_worker_core::review_order::tests_follow_review(&self.record, head)?;
+        pg_worker_core::review_order::store_from_record(&self.host.cwd, &self.record, head)?;
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
         let services = &self.services;

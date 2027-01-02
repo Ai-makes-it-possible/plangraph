@@ -701,14 +701,15 @@ pub fn run(args: &[String]) -> i32 {
         }
         Ok(Some(parsed)) => match (if then_tests.is_some() {
             pg_worker_core::review_order::check_writer_lines(&parsed.repo, &parsed.head)
+                .and_then(|()| crate::review_order::pin(&parsed.repo, &parsed.head))
         } else {
-            Ok(())
+            Ok(parsed.head.clone())
         })
-        .and_then(|()| timed_review(&parsed))
-        .and_then(|code| {
+        .and_then(|pinned| {
+            let code = timed_review(&parsed)?;
             crate::review_order::finish(
                 &parsed.repo,
-                &parsed.head,
+                &pinned,
                 code,
                 parsed.dry_run,
                 then_tests.as_deref(),

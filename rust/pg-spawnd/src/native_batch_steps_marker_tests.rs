@@ -92,6 +92,23 @@ fn a_failed_first_batch_check_is_recorded_as_ended() {
     );
 }
 
+/// Red output reaches the writer model redacted and capped, the tail kept.
+#[test]
+fn red_test_output_reaches_the_writer_redacted_and_capped_from_the_tail() {
+    let (_root, mut actions, head) = red_batch();
+    let output = format!(
+        "{}API_TOKEN=hunter2hunter2hunter2\nlast failing line",
+        "filler line\n".repeat(5000)
+    );
+    let red = actions.red_checks(&head, &output).unwrap().red.unwrap();
+    let text = actions.record["batch_review_receipts"][&red]["text"]
+        .as_str()
+        .unwrap();
+    assert!(!text.contains("hunter2hunter2"), "{text}");
+    assert!(text.contains("last failing line"));
+    assert!(text.len() < 30_000, "{}", text.len());
+}
+
 /// A step that fails before the check program is launched leaves the batch unbuilt.
 #[test]
 fn a_batch_whose_check_was_never_launched_stays_unbuilt() {

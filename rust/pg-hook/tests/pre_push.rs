@@ -149,12 +149,24 @@ fn writer_provenance_hook_checks_public_and_private_remotes() {
             &[
                 "commit",
                 "-qm",
-                "fixture\n\nGate-Edit: D-7381\nWriter: codex",
+                "fixture\n\nGate-Edit: D-7381\nWriter: codex run-fixture",
             ],
         );
     }
     let pattern_head = git(&root, &["rev-parse", "HEAD"]);
     let word_head = git(&root, &["rev-parse", "HEAD^"]);
+    // The pushes are writer pushes: each head has a verdict and a later green run stored.
+    for head in [&pattern_head, &word_head] {
+        pg_worker_core::review_order::store_review(&root, head, &base, "review-fixture", 10.0)
+            .unwrap();
+        pg_worker_core::review_order::store_tests(&root, head, true, 11.0).unwrap();
+    }
+    // The pushes are writer pushes: each head has a verdict and a later green run stored.
+    for head in [&pattern_head, &word_head] {
+        pg_worker_core::review_order::store_review(&root, head, &base, "review-fixture", 10.0)
+            .unwrap();
+        pg_worker_core::review_order::store_tests(&root, head, true, 11.0).unwrap();
+    }
     git(&root, &["checkout", "--detach", &base]);
     let write = pg_worker_core::executable_test_support::write_ready_executable;
     write(

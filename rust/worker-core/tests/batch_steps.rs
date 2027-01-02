@@ -138,7 +138,79 @@ fn fix_retry_resumes_the_review_and_validates_through_train_join() {
 fn the_tests_cannot_run_before_the_accepting_review() {
     let mut example = sample();
     let rows = example["rows"].as_array_mut().unwrap();
-    rows.swap(5, 6);
+    let (review, tests) = (rows[5]["step"].clone(), rows[6]["step"].clone());
+    rows[5]["step"] = tests;
+    rows[6]["step"] = review;
+    assert_eq!(
+        validate(example).unwrap_err(),
+        "step 5: step out of order or input does not match"
+    );
+}
+
+/// A checkpoint as `batch-steps` wrote it before the review order: the tests first, then a
+/// review that carries their stamp.
+fn version_one(rows_after_review: usize) -> Value {
+    let steps = [
+        json!({"type":"claim","items":["demo:EXAMPLE"],"result":{"status":"completed","output":{"claim":"claim-1"}}}),
+        json!({"type":"worktree","claim":"claim-1","base":HEAD,"result":{"status":"completed","output":{"worktree":"worktree-1"}}}),
+        json!({"type":"write","worktree":"worktree-1","brief":"brief-1","result":{"status":"completed","output":{"head":HEAD,"session":"session-1"}}}),
+        json!({"type":"fast_checks","head":HEAD,"result":{"status":"completed","output":{"stamp":"stamp-1"}}}),
+        json!({"type":"review","head":HEAD,"stamp":"stamp-1","result":{"status":"completed","output":{"verdict":"accept","review":"review-1"}}}),
+        json!({"type":"push","head":HEAD,"stamp":"stamp-1","review":"review-1","result":{"status":"completed","output":{"pr":123}}}),
+        json!({"type":"ci_class","head":HEAD,"pr":123,"result":{"status":"completed","output":{"classification":"green","run":456,"attempt":1}}}),
+        json!({"type":"train_join","head":HEAD,"pr":123,"run":456,"attempt":1,"result":{"status":"completed","output":{"train":"train-1","manifest":"manifest-1"}}}),
+    ];
+    let rows: Vec<_> = steps
+        .into_iter()
+        .take(5 + rows_after_review)
+        .enumerate()
+        .map(|(index, step)| {
+            json!({"step": step, "stage": {"step_index": index, "attempt": 1,
+                "started_at_ms": 1000 + index * 200, "ended_at_ms": 1100 + index * 200}})
+        })
+        .collect();
+    json!({"version":1,"repo":"demo","batch_key":"demo-batch","rows":rows})
+}
+
+#[test]
+fn a_completed_version_one_checkpoint_still_validates() {
+    validate(version_one(3)).unwrap();
+}
+
+#[test]
+fn a_version_one_checkpoint_in_flight_reviews_the_same_head_again_then_runs_the_tests() {
+    // After its accepted review the order is unknown: a push without the new order is the
+    // old completed path, but a resumed run continues with a review of exactly this head.
+    let mut resumed = version_one(0);
+    let rows = resumed["rows"].as_array_mut().unwrap();
+    for (index, step) in [
+        json!({"type":"review","head":HEAD,"result":{"status":"completed","output":{"verdict":"accept","review":"review-2"}}}),
+        json!({"type":"fast_checks","head":HEAD,"review":"review-2","result":{"status":"completed","output":{"stamp":"stamp-2"}}}),
+        json!({"type":"push","head":HEAD,"stamp":"stamp-2","review":"review-2","result":{"status":"completed","output":{"pr":123}}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let index = index + 5;
+        rows.push(json!({"step": step, "stage": {"step_index": index, "attempt": 1,
+            "started_at_ms": 1000 + index * 200, "ended_at_ms": 1100 + index * 200}}));
+    }
+    validate(resumed).unwrap();
+
+    // Only the tests of the old order, then a review: the same head is reviewed again.
+    let mut after_tests = version_one(0);
+    after_tests["rows"].as_array_mut().unwrap().truncate(4);
+    let index = 4;
+    after_tests["rows"].as_array_mut().unwrap().push(json!({
+        "step": json!({"type":"review","head":HEAD,"result":{"status":"completed","output":{"verdict":"accept","review":"review-2"}}}),
+        "stage": {"step_index": index, "attempt": 1, "started_at_ms": 1800, "ended_at_ms": 1900}}));
+    validate(after_tests).unwrap();
+}
+
+#[test]
+fn a_version_one_review_cannot_follow_another_stamp() {
+    let mut example = version_one(3);
+    example["rows"][4]["step"]["stamp"] = json!("stamp-other");
     assert!(validate(example).is_err());
 }
 

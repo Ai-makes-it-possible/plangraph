@@ -107,6 +107,10 @@ pub(crate) trait Driver {
     }
     /// Whether the fast-checks stamp for exactly `head` exists.
     fn stamped(&mut self, head: &str) -> bool;
+    /// Store the order evidence of `head` where the pre-push hook reads it, before the push.
+    fn store_order(&mut self, _record: &Value, _head: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Whether a check program was launched over `head` and ended; a driver that runs its
     /// checks itself has launched them.
     fn check_ended(&mut self, _head: &str) -> bool {

@@ -53,6 +53,17 @@ fn verdict_time(record: &Value, reviewed: &str) -> Option<f64> {
 
 /// Refuse a head whose record lacks an ACCEPT for it, or whose green run did not start after it.
 pub fn tests_follow_review(record: &Value, head: &str) -> Result<(), String> {
+    order(record, head, TEST_COMMAND)
+}
+
+/// A record from before the order: its verdict or its green run has no time. The drivers treat
+/// that order as unknown and review exactly this head again, then run the tests, then push.
+pub fn evidence_unknown(record: &Value, head: &str) -> bool {
+    verdict_time(record, reviewed_head(record, head)).is_none()
+        || seconds(&record["fast_checks"]["started_at"]).is_none()
+}
+
+fn order(record: &Value, head: &str, test_command: &str) -> Result<(), String> {
     let missing = |what: &str, command: &str| {
         Err(format!("review order: {what} for {head}; run `{command}`"))
     };
@@ -80,13 +91,13 @@ pub fn tests_follow_review(record: &Value, head: &str) -> Result<(), String> {
     };
     let tests = &record["fast_checks"];
     if tests["head"] != head || tests["status"] != "passed" {
-        return missing("no green test run", TEST_COMMAND);
+        return missing("no green test run", test_command);
     }
     match seconds(&tests["started_at"]) {
         Some(started) if (started * 1000.0).floor() >= (verdict * 1000.0).floor() => Ok(()),
         Some(_) => missing(
             "the green test run started before the verdict",
-            TEST_COMMAND,
+            test_command,
         ),
         None => missing(
             "the green test run has no start time (a record from before the review order); repeat the review and the test run on this head, the code stays as it is, or resume the spawner run so its push repeats them",
@@ -147,16 +158,94 @@ pub fn check_writer_lines(repo: &std::path::Path, head: &str) -> Result<(), Stri
     Ok(())
 }
 
-/// Refuse a hand-started writer's upload of `head` without the stored order for exactly this head.
-pub fn check_stored(repo: &std::path::Path, head: &str) -> Result<(), String> {
-    check_writer_lines(repo, head)?;
+/// Read the stored order record of `head`: `None` when none was stored.
+pub fn load(repo: &std::path::Path, head: &str) -> Result<Option<Value>, String> {
     let path = record_path(repo, head)?;
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        format!("review order: no verdict and green tests stored for {head}; run `plangraph review --repo . --head {head} --then-tests '<test command>'`")
-    })?;
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
     let record: Value = serde_json::from_str(&text)
         .map_err(|e| format!("review order: {}: {e}", path.display()))?;
-    tests_follow_review(&record, head)
+    if record["version"] != 1 || record["head"] != head {
+        return Err(format!(
+            "review order: {} is not a version 1 record of {head}",
+            path.display()
+        ));
+    }
+    Ok(Some(record))
+}
+
+/// The only writer of the order file: replace it atomically.
+fn write_order(repo: &std::path::Path, head: &str, record: &Value) -> Result<(), String> {
+    let path = record_path(repo, head)?;
+    let directory = path.parent().ok_or("review order: no directory")?;
+    std::fs::create_dir_all(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+    let temp = directory.join(format!("order-{head}.{}.tmp", std::process::id()));
+    std::fs::write(&temp, record.to_string()).map_err(|e| format!("{}: {e}", temp.display()))?;
+    std::fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Store the verdict of a review that accepted `head`; an older verdict and its tests are gone.
+pub fn store_review(
+    repo: &std::path::Path,
+    head: &str,
+    base: &str,
+    run_id: &str,
+    accepted_at: f64,
+) -> Result<(), String> {
+    write_order(
+        repo,
+        head,
+        &serde_json::json!({"version": 1, "head": head, "base": base,
+            "review": {"head": head, "run_id": run_id, "verdict": "ACCEPT", "accepted_at": accepted_at}}),
+    )
+}
+
+/// Store the test run of `head`, which follows the stored verdict.
+pub fn store_tests(
+    repo: &std::path::Path,
+    head: &str,
+    passed: bool,
+    started_at: f64,
+) -> Result<(), String> {
+    let mut record = load(repo, head)?.ok_or_else(|| {
+        format!("review order: no verdict stored for {head}; run `{REVIEW_COMMAND}`")
+    })?;
+    record["fast_checks"] = serde_json::json!({"head": head,
+        "status": if passed { "passed" } else { "failed" }, "started_at": started_at});
+    write_order(repo, head, &record)
+}
+
+/// Remove a stored order: a later review of the head found changes, so the old verdict is void.
+pub fn discard(repo: &std::path::Path, head: &str) {
+    if let Ok(path) = record_path(repo, head) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// A driver's upload: check the run record, then store its order for the hook to read.
+pub fn store_from_record(repo: &std::path::Path, run: &Value, head: &str) -> Result<(), String> {
+    tests_follow_review(run, head)?;
+    let reviewed = reviewed_head(run, head);
+    let accepted_at = verdict_time(run, reviewed).ok_or("review order: verdict has no time")?;
+    let mut record = serde_json::json!({"version": 1, "head": head, "base": run["base_sha"],
+        "review": {"head": reviewed, "run_id": run["review"]["run_id"], "verdict": "ACCEPT",
+            "accepted_at": accepted_at},
+        "fast_checks": {"head": head, "status": "passed",
+            "started_at": run["fast_checks"]["started_at"]}});
+    if reviewed != head {
+        record["accepted_check_fix"] = serde_json::json!({"head": head, "reviewed_head": reviewed});
+    }
+    write_order(repo, head, &record)
+}
+
+/// Refuse an upload of `head` without the stored order for exactly this head.
+pub fn check_stored(repo: &std::path::Path, head: &str) -> Result<(), String> {
+    check_writer_lines(repo, head)?;
+    let Some(record) = load(repo, head)? else {
+        return Err(format!("review order: no verdict and green tests stored for {head}; run `{THEN_TESTS_COMMAND}`"));
+    };
+    order(&record, head, THEN_TESTS_COMMAND)
 }
 
 #[cfg(test)]
@@ -180,6 +269,73 @@ mod tests {
         ));
         assert!(!has_writer_line("subject\n\nClaude-Session: x"));
         assert!(!has_writer_line("subject\n\nWriter: claude-sonnet-5-6"));
+    }
+
+    fn repo() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x\n\nWriter: claude-sonnet-5-6 session_fixture (test)",
+        ]);
+        let head = git(&["rev-parse", "HEAD"]);
+        (dir, head)
+    }
+
+    #[test]
+    fn a_driver_upload_stores_the_order_the_hook_reads() {
+        let (dir, head) = repo();
+        assert!(check_stored(dir.path(), &head)
+            .unwrap_err()
+            .contains("no verdict and green tests stored"));
+        store_from_record(dir.path(), &record(10.0, 11.0), &head).unwrap_err();
+        let mut run = record(10.0, 11.0);
+        run["review"]["head"] = json!(head);
+        run["fast_checks"]["head"] = json!(head);
+        store_from_record(dir.path(), &run, &head).unwrap();
+        assert_eq!(check_stored(dir.path(), &head), Ok(()));
+        assert_eq!(load(dir.path(), &head).unwrap().unwrap()["version"], 1);
+    }
+
+    #[test]
+    fn a_new_verdict_voids_the_stored_tests_and_a_discard_removes_the_order() {
+        let (dir, head) = repo();
+        store_review(dir.path(), &head, "base", "run-1", 10.0).unwrap();
+        store_tests(dir.path(), &head, true, 11.0).unwrap();
+        assert_eq!(check_stored(dir.path(), &head), Ok(()));
+        store_review(dir.path(), &head, "base", "run-2", 12.0).unwrap();
+        let error = check_stored(dir.path(), &head).unwrap_err();
+        assert!(error.contains("no green test run") && error.contains("--then-tests"));
+        discard(dir.path(), &head);
+        assert!(load(dir.path(), &head).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_record_from_before_the_order_is_unknown() {
+        let mut old = record(10.0, 11.0);
+        assert!(!evidence_unknown(&old, HEAD));
+        old["fast_checks"]["started_at"] = Value::Null;
+        assert!(evidence_unknown(&old, HEAD));
+        old["fast_checks"]["started_at"] = json!(11.0);
+        old["review"]["accepted_at"] = Value::Null;
+        assert!(evidence_unknown(&old, HEAD));
     }
 
     #[test]

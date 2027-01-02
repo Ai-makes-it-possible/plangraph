@@ -33,6 +33,7 @@ pub(super) fn accepted(
         ));
     }
     pg_worker_core::review_order::tests_follow_review(record, head)?;
+    driver.store_order(record, head)?;
     let started = stage::now();
     let pushed = driver.push(head);
     if !matches!(pushed, Ok(None)) {

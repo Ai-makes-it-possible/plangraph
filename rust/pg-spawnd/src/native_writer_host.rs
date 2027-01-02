@@ -775,6 +775,9 @@ impl Driver for Host {
         self.stamp(head)
             .is_ok_and(|stamp| stamp.with_extension("ran").is_file())
     }
+    fn store_order(&mut self, record: &serde_json::Value, head: &str) -> Result<(), String> {
+        pg_worker_core::review_order::store_from_record(&self.cwd, record, head)
+    }
     fn stamped(&mut self, head: &str) -> bool {
         let Ok(_guard) = crate::writer_control::mutation_guard(&self.record_path) else {
             return false;

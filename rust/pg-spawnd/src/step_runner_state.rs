@@ -83,11 +83,55 @@ impl State {
                 head: output.head.clone(),
                 session: output.session.clone(),
             },
+            // A checkpoint of the test-first order: its tests and its review carry no order
+            // evidence, so the same head is reviewed again before the tests and the push.
+            (
+                State::Review { head, session },
+                Step::FastChecks {
+                    review: None,
+                    result: Completed { .. },
+                    ..
+                },
+            ) => State::Review {
+                head: head.clone(),
+                session: session.clone(),
+            },
+            (
+                State::Review { session, .. },
+                Step::Review {
+                    head,
+                    stamp: Some(_),
+                    result:
+                        Completed {
+                            output:
+                                pg_worker_core::batch_steps::Review {
+                                    verdict: Verdict::Accept,
+                                    ..
+                                },
+                        },
+                },
+            ) => State::Review {
+                head: head.clone(),
+                session: session.clone(),
+            },
+            // A completed test-first checkpoint keeps its push.
+            (
+                State::Review { head: reviewed, .. },
+                Step::Push {
+                    head,
+                    result: Completed { output },
+                    ..
+                },
+            ) if reviewed == head => State::CiClass {
+                head: head.clone(),
+                pr: output.pr,
+            },
             (
                 State::Review { session, .. },
                 Step::Review {
                     head,
                     result: Completed { output },
+                    ..
                 },
             ) => match output.verdict {
                 Verdict::Accept => State::FastChecks {
@@ -115,7 +159,7 @@ impl State {
                 State::FastChecks { session, .. },
                 Step::FastChecks {
                     head,
-                    review,
+                    review: Some(review),
                     result: Completed { output },
                 },
             ) => match &output.red {

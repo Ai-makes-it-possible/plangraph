@@ -3,9 +3,8 @@
 //! passing reading does the test command run. Both facts are stored for the exact head in
 //! `<git-common-dir>/reviews/order-<head>.json`, in the shape `review_order::tests_follow_review`
 //! reads, so the upload can refuse any other order.
-use pg_worker_core::review_order::record_path;
-use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command};
+use pg_worker_core::review_order::{discard, store_review, store_tests};
+use std::{path::Path, process::Command};
 
 /// Split the `--then-tests` option from the review arguments.
 pub(crate) fn split_then_tests(args: &[String]) -> Result<(Vec<String>, Option<String>), String> {
@@ -44,37 +43,55 @@ fn now() -> f64 {
     pg_worker_core::run::finalize::now()
 }
 
-fn write(path: &Path, record: &Value) -> Result<(), String> {
-    let dir = path.parent().ok_or("order record has no directory")?;
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    crate::atomic::write(path, record.to_string().as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))
+/// The commit the review is about, resolved once before the review starts.
+pub(crate) fn pin(repo: &Path, head: &str) -> Result<String, String> {
+    git(
+        repo,
+        &["rev-parse", "--verify", &format!("{head}^{{commit}}")],
+    )
 }
 
-/// Store the verdict of a finished review and, after a passing one, run the tests.
+/// Store the verdict of a finished review and, after a passing one, run the tests on the
+/// reviewed head. A review that found changes voids the order stored for the head.
 /// Returns the exit code of the call.
 pub(crate) fn finish(
     repo: &Path,
-    head: &str,
+    pinned: &str,
     code: i32,
     dry_run: bool,
     tests: Option<&str>,
 ) -> Result<i32, String> {
-    if dry_run || (code != 0 && tests.is_none()) {
+    if dry_run {
         return Ok(code);
     }
     if code != 0 {
-        println!("ORDER head={head} tests=not-started: repair the findings, commit, call the same command again");
+        discard(repo, pinned);
+        if tests.is_some() {
+            println!("ORDER head={pinned} tests=not-started: repair the findings, commit, call the same command again");
+        }
         return Ok(code);
     }
-    let head = git(repo, &["rev-parse", head])?;
-    let path = record_path(repo, &head)?;
-    let mut record = json!({"review": {"head": head, "verdict": "ACCEPT", "accepted_at": now()}});
-    write(&path, &record)?;
+    let head = git(repo, &["rev-parse", pinned])?;
+    let base =
+        git(repo, &["rev-parse", "--verify", "refs/remotes/origin/main"]).unwrap_or_default();
+    store_review(
+        repo,
+        &head,
+        &base,
+        &format!("review-{}", &head[..12.min(head.len())]),
+        now(),
+    )?;
     let Some(command) = tests else {
         println!("ORDER head={head} review=recorded tests=not-requested");
         return Ok(0);
     };
+    if git(repo, &["rev-parse", "HEAD"])? != head
+        || !git(repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty()
+    {
+        return Err(format!(
+            "this checkout is not the reviewed head {head} (it moved or changed during the review); check out {head} and call the same command again"
+        ));
+    }
     let started = now();
     let status = Command::new("sh")
         .arg("-c")
@@ -83,10 +100,7 @@ pub(crate) fn finish(
         .status()
         .map_err(|e| format!("test command: {e}"))?;
     let passed = status.success();
-    record["fast_checks"] = json!({
-        "head": head, "status": if passed { "passed" } else { "failed" }, "started_at": started,
-    });
-    write(&path, &record)?;
+    store_tests(repo, &head, passed, started)?;
     println!(
         "ORDER head={head} tests={}",
         if passed { "passed" } else { "failed" }
@@ -131,6 +145,42 @@ mod tests {
         assert!(check_push(dir.path(), &head)
             .unwrap_err()
             .contains("review order"));
+    }
+
+    #[test]
+    fn a_checkout_that_moved_during_the_review_gets_no_test_run() {
+        let (dir, head) = repo();
+        git(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "later\n\nWriter: claude-sonnet-5-6 session_fixture (test)",
+            ],
+        )
+        .unwrap();
+        let marker = dir.path().join("ran");
+        let command = format!("touch {}", marker.display());
+        let error = finish(dir.path(), &head, 0, false, Some(&command)).unwrap_err();
+        assert!(error.contains("not the reviewed head"), "{error}");
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_later_review_with_findings_voids_the_stored_order() {
+        let (dir, head) = repo();
+        assert_eq!(finish(dir.path(), &head, 0, false, Some("true")), Ok(0));
+        assert_eq!(check_push(dir.path(), &head), Ok(()));
+        assert_eq!(finish(dir.path(), &head, 1, false, Some("true")), Ok(1));
+        assert!(check_push(dir.path(), &head)
+            .unwrap_err()
+            .contains("no verdict and green tests stored"));
     }
 
     #[test]

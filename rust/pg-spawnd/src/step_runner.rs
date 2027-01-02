@@ -272,11 +272,12 @@ impl Runner {
             },
             State::Review { head, .. } => Step::Review {
                 head: head.clone(),
+                stamp: None,
                 result: attempt!("review", actions.review(head)),
             },
             State::FastChecks { head, review, .. } => Step::FastChecks {
                 head: head.clone(),
-                review: review.clone(),
+                review: Some(review.clone()),
                 result: attempt!("fast_checks", actions.fast_checks(head, review)),
             },
             State::Fix {

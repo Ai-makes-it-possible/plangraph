@@ -171,7 +171,10 @@ printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch
     assert!(matches!(accepted.verdict, Verdict::Accept));
     assert_progress(&run, "reviewed", &head);
     let checks = actions.fast_checks(&head, &accepted.review).unwrap();
+    // The milestone keeps its furthest value; the check progress is persisted on its own and
+    // must have started after the verdict of the review.
     assert_progress(&run, "reviewed", &head);
+    assert_checks_persisted_after_the_review(&run, &head);
     if refuse || lose_claim.is_some() {
         match lose_claim {
             Some(ClaimLoss::LeaseBeforePush | ClaimLoss::RunBeforePush) => {
@@ -285,6 +288,14 @@ esac
 }
 
 /// Check the evidence available to a reader before the next batch step can run.
+fn assert_checks_persisted_after_the_review(run: &Path, head: &str) {
+    let record: Value =
+        serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+    assert_eq!(record["fast_checks"]["head"], head);
+    assert_eq!(record["fast_checks"]["status"], "passed");
+    pg_worker_core::review_order::tests_follow_review(&record, head).unwrap();
+}
+
 fn assert_progress(run: &Path, stage: &str, head: &str) {
     let record: Value =
         serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();

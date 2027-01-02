@@ -121,6 +121,31 @@ fn accepted_head_retries_host_cargo_preflight_without_a_writer_or_review() {
     assert_eq!(driver.reviews.len(), 1);
 }
 
+/// A push queued by a record written before the review order has no times on its ACCEPT and its
+/// green run: the same head is reviewed again, then tested, then pushed.
+#[test]
+fn a_push_queued_before_the_review_order_reviews_the_same_head_again() {
+    let mut driver = Fake {
+        push_failures: 1,
+        push_error: Some("cargo push preflight: cache lease held"),
+        ..fake()
+    };
+    let mut old = run(&mut driver, json!({}), "brief");
+    assert_eq!(old["push_pending"], "final-head", "{old}");
+    assert_eq!(driver.reviews.len(), 1);
+    for (row, field) in [("review", "accepted_at"), ("fast_checks", "started_at")] {
+        old[row].as_object_mut().unwrap().remove(field);
+    }
+    for seat in old["review"]["seats"].as_array_mut().into_iter().flatten() {
+        seat.as_object_mut().unwrap().remove("accepted_at");
+    }
+    let done = run_resume(&mut driver, old, "same-session", "retry");
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(driver.reviews.len(), 2, "the same head is reviewed again");
+    assert_eq!(driver.pushed, ["final-head", "final-head"]);
+    assert!(done["push_pending"].is_null());
+}
+
 /// Reopening an accepted request preserves it through a missing stamp and another cap refusal.
 #[test]
 fn saved_push_retry_requires_the_stamp_and_preserves_the_accepted_head() {

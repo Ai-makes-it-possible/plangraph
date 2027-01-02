@@ -24,6 +24,11 @@ for that type. A failed result is `{"status":"failed","reason":"..."}` and
 leaves the next step pending. A negative verdict, red tests after an accept (`red` on `fast_checks`, which leads to `fix`, a new `review`, then `fast_checks` again) or red CI is a completed
 classification with evidence.
 
+A version 1 checkpoint written before the review order (`fast_checks` without `review`, then a
+`review` that carries the `stamp`) still loads. A completed one keeps its push; a resumed one
+treats its order as unknown and continues with a `review` of the same head without `stamp`,
+then `fast_checks`, then `push`.
+
 The `stage` object contains `step_index` (zero-based position in the batch),
 `attempt` (one-based within that position), `started_at_ms`, and
 `ended_at_ms` (Unix milliseconds). The row's identity is

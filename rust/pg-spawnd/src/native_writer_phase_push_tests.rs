@@ -172,7 +172,11 @@ fn protected_tree(root: &Path) {
     git_in(root, &["add", "--all"]);
     git_in(
         root,
-        &["commit", "-qm", "fixture policy base\n\nWriter: fixture"],
+        &[
+            "commit",
+            "-qm",
+            "fixture policy base\n\nWriter: codex run-fixture",
+        ],
     );
     git_in(root, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
 }
@@ -366,9 +370,19 @@ fn commit_fixture(checkout: &Path, source: &str) -> String {
     git_in(checkout, &["add", SOURCE]);
     git_in(
         checkout,
-        &["commit", "-qm", "fixture change\n\nWriter: fixture"],
+        &[
+            "commit",
+            "-qm",
+            "fixture change\n\nWriter: codex run-fixture",
+        ],
     );
-    git_in(checkout, &["rev-parse", "HEAD"])
+    let head = git_in(checkout, &["rev-parse", "HEAD"]);
+    // The hook holds every writer push to the stored order: review first, then tests.
+    let base = git_in(checkout, &["rev-parse", "HEAD~1"]);
+    pg_worker_core::review_order::store_review(checkout, &head, &base, "review-fixture", 10.0)
+        .unwrap();
+    pg_worker_core::review_order::store_tests(checkout, &head, true, 11.0).unwrap();
+    head
 }
 
 /// Publish a changed Rust file through the real native phase writer and pinned primary target.

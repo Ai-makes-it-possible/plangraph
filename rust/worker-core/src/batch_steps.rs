@@ -63,11 +63,17 @@ pub enum Step {
     },
     Review {
         head: String,
+        /// Only a checkpoint written before the review order carries the stamp that its
+        /// review followed; that order is unknown evidence (see `Next::Legacy`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stamp: Option<String>,
         result: ResultOf<Review>,
     },
     FastChecks {
         head: String,
-        review: String,
+        /// Absent in a checkpoint written before the review order: its tests ran first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<String>,
         result: ResultOf<FastChecks>,
     },
     Fix {
@@ -243,6 +249,11 @@ enum Next<'a> {
     FastChecks(&'a str, &'a str, &'a str),
     Fix(&'a str, &'a str, &'a str),
     Push(&'a str, &'a str, &'a str),
+    /// A version 1 checkpoint of the test-first order after its tests: head, session, stamp.
+    Legacy(&'a str, &'a str, &'a str),
+    /// The same after its review accepted: head, session, stamp, review. A completed
+    /// checkpoint keeps its push; a resumed one reviews the head again, then runs the tests.
+    LegacyAccepted(&'a str, &'a str, &'a str, &'a str),
     CiClass(&'a str, u64),
     TrainJoin(&'a str, u64, u64, u32),
     Joined,
@@ -289,19 +300,49 @@ impl<'a> Next<'a> {
                 (git_id(&out.head) && present(&out.session))
                     .then_some(Review(&out.head, &out.session))
             }),
-            (Review(expected, session), Step::Review { head, result }) if *expected == head => {
-                result.output()?.and_then(|out| {
-                    present(&out.review).then_some(match out.verdict {
-                        Verdict::Accept => FastChecks(expected, &out.review, session),
-                        Verdict::RequestChanges => Fix(expected, session, &out.review),
-                    })
+            (
+                Review(expected, session)
+                | Legacy(expected, session, _)
+                | LegacyAccepted(expected, session, _, _),
+                Step::Review {
+                    head,
+                    stamp: None,
+                    result,
+                },
+            ) if *expected == head => result.output()?.and_then(|out| {
+                present(&out.review).then_some(match out.verdict {
+                    Verdict::Accept => FastChecks(expected, &out.review, session),
+                    Verdict::RequestChanges => Fix(expected, session, &out.review),
                 })
-            }
+            }),
+            (
+                Review(expected, session),
+                Step::FastChecks {
+                    head,
+                    review: None,
+                    result,
+                },
+            ) if *expected == head => result.output()?.and_then(|out| {
+                present(&out.stamp).then_some(Legacy(expected, session, &out.stamp))
+            }),
+            (
+                Legacy(expected, session, checked),
+                Step::Review {
+                    head,
+                    stamp: Some(stamp),
+                    result,
+                },
+            ) if *expected == head && *checked == stamp => result.output()?.and_then(|out| {
+                present(&out.review).then_some(match out.verdict {
+                    Verdict::Accept => LegacyAccepted(expected, session, checked, &out.review),
+                    Verdict::RequestChanges => Fix(expected, session, &out.review),
+                })
+            }),
             (
                 FastChecks(expected, accepted, writer),
                 Step::FastChecks {
                     head,
-                    review,
+                    review: Some(review),
                     result,
                 },
             ) if *expected == head && *accepted == review => {
@@ -325,7 +366,7 @@ impl<'a> Next<'a> {
                 })
             }
             (
-                Push(expected, checked, accepted),
+                Push(expected, checked, accepted) | LegacyAccepted(expected, _, checked, accepted),
                 Step::Push {
                     head,
                     stamp,

@@ -101,8 +101,9 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
   into the repository.
 - Never start another agent except through REVIEW_CMD.
 - Never sleep, poll or wait for a quota or a person. If blocked, write `BLOCKED <reason>` to STATUS_FILE and end.
-- At the fix-round handoff, commit the repair and return to step 8. Run the fix checks and step 11 only after the clean reading.
-  A native run skips this: its driver reviews, then runs the stamp after you return.
+- At the fix-round handoff, commit the repair and return to step 8, then step 7 once on the last commit of the round:
+  its review comes first and its fix checks and step 11 only after the clean reading.
+  A native run skips this: its driver runs the stamp after you return, after its own review.
 
 ## Learn as you go
 

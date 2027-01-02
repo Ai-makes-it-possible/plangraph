@@ -8,8 +8,21 @@ use super::{
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// A push queued by a record from before the review order: its ACCEPT or its green run has no
+/// time. The order is unknown, so the same head is reviewed again, then tested, then pushed.
+fn old_pending_push(record: &Value) -> bool {
+    record["push_pending"].as_str().is_some_and(|head| {
+        record["review"]["head"] == head
+            && record["review"]["verdict"] == "ACCEPT"
+            && pg_worker_core::review_order::evidence_unknown(record, head)
+    })
+}
+
 /// Admit a native writer and drive its run to a terminal record.
 pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> Value {
+    if old_pending_push(&record) {
+        return run_recheck(driver, record);
+    }
     if let Some(result) = push::retry(driver, &mut record) {
         return finish(driver, record, result);
     }
@@ -30,6 +43,9 @@ pub(crate) fn run_resume(
     session: &str,
     prompt: &str,
 ) -> Value {
+    if old_pending_push(&record) {
+        return run_recheck(driver, record);
+    }
     let result = push::retry(driver, &mut record).unwrap_or_else(|| {
         writer_attempt(driver, &mut record, prompt, Some(session), false)
             .or_else(|failure| quota_stop(driver, &mut record, failure))

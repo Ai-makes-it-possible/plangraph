@@ -188,11 +188,12 @@ fn check(
         })
         .transpose()?;
     let writer = launch.is_some() || writer_branch(branch);
-    // A spawner writer is held to the order by its driver before it pushes; a hand-started
-    // writer needs the stored verdict and the later green run of exactly this head.
+    // Every writer push, spawner or hand-started, needs the stored order of exactly this head:
+    // a verdict of the review and a green test run that started after it. The drivers store it
+    // through `review_order::store_from_record`, the hand-started writer with `--then-tests`.
     if writer
-        && std::env::var_os(writer_publish::WRITER_RUN_ID).is_none()
-        && std::env::var_os(writer_publish::NATIVE_PUSH_HANDOFF).is_none()
+        || std::env::var_os(writer_publish::WRITER_RUN_ID).is_some()
+        || std::env::var_os(writer_publish::WRITER_MODEL).is_some()
     {
         pg_worker_core::review_order::check_stored(&repo, head)?;
     }
