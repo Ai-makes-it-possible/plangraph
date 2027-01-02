@@ -273,6 +273,34 @@ impl Actions {
         Ok(())
     }
 
+    /// Tests that ran red after the ACCEPT: keep their output as a finding of the writer's
+    /// session, so the next step is the repair, then a new review, then the tests again.
+    fn red_checks(&mut self, head: &str, failure: &str) -> Result<FastChecks, String> {
+        let id = format!("check-{}", &head[..head.len().min(12)]);
+        let text = format!(
+            "The selected tests failed on your accepted head {head}:\n{failure}\nFix the cause, commit and end your turn; keep this session."
+        );
+        self.record["batch_review_receipts"][&id] =
+            json!({"run_id":id,"head":head,"verdict":"REQUEST_CHANGES","text":text});
+        if let Some(reason) = native_writer::rounds::observe(
+            &mut self.host,
+            &mut self.record,
+            head,
+            "fast_check",
+            1,
+            failure,
+        )? {
+            self.host.save(&self.record)?;
+            return Err(format!("round_stop: {reason}"));
+        }
+        self.counts.push(1);
+        self.host.save(&self.record)?;
+        Ok(FastChecks {
+            stamp: String::new(),
+            red: Some(id),
+        })
+    }
+
     /// One review run. `base_stale` means `origin/main` (or the review basis) moved after the
     /// basis was taken; take a new basis, then retry, as `native_writer::writer_attempt`'s
     /// base retry does. The first run plus these retries stay within `REVIEW_TRIES` reviews
@@ -391,9 +419,13 @@ impl StepActions for Actions {
         let started = chrono::Utc::now().timestamp_millis();
         let checked = self.host.fast_checks(head);
         // A check program that ran and failed has ended too: the writer is no longer unbuilt.
-        if self.host.check_ended(head) {
+        let ran = self.host.check_ended(head);
+        if ran {
             self.record["first_check_ended"] = json!(true);
             self.host.save(&self.record)?;
+        }
+        if let (Err(failure), true) = (&checked, ran) {
+            return self.red_checks(head, failure);
         }
         checked?;
         let stamp = self.stamp(head, None)?;
@@ -401,7 +433,7 @@ impl StepActions for Actions {
             "review_base":self.record["review_base"],"started_at":started as f64 / 1000.0});
         stage::reached(&mut self.record, stage::Reached::GatesPassed, head);
         self.host.save(&self.record)?;
-        Ok(FastChecks { stamp })
+        Ok(FastChecks { stamp, red: None })
     }
 
     /// Save the exact-head verdict and its milestone together. The review comes first: the

@@ -336,6 +336,7 @@ impl StepActions for Actions {
         self.step("fast_checks");
         Ok(FastChecks {
             stamp: format!("stamp-{head}"),
+            red: None,
         })
     }
     fn fix(&mut self, commit: &str, session: &str, review: &str) -> Result<Fix, String> {

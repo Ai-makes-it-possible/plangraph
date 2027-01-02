@@ -274,7 +274,7 @@ impl Runner {
                 head: head.clone(),
                 result: attempt!("review", actions.review(head)),
             },
-            State::FastChecks { head, review } => Step::FastChecks {
+            State::FastChecks { head, review, .. } => Step::FastChecks {
                 head: head.clone(),
                 review: review.clone(),
                 result: attempt!("fast_checks", actions.fast_checks(head, review)),

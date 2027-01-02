@@ -143,6 +143,37 @@ fn the_tests_cannot_run_before_the_accepting_review() {
 }
 
 #[test]
+fn red_tests_after_the_accept_lead_back_to_the_repair_then_a_new_review_then_the_tests() {
+    const THIRD: &str = "3333333333333333333333333333333333333333";
+    let steps = [
+        json!({"type":"fast_checks","head":FIXED,"review":"review-2","result":{"status":"completed","output":{"stamp":"","red":"check-1"}}}),
+        json!({"type":"fix","head":FIXED,"session":"session-1","review":"check-1","result":{"status":"completed","output":{"head":THIRD}}}),
+        json!({"type":"review","head":THIRD,"result":{"status":"completed","output":{"verdict":"accept","review":"review-3"}}}),
+        json!({"type":"fast_checks","head":THIRD,"review":"review-3","result":{"status":"completed","output":{"stamp":"stamp-3"}}}),
+        json!({"type":"push","head":THIRD,"stamp":"stamp-3","review":"review-3","result":{"status":"completed","output":{"pr":123}}}),
+        json!({"type":"ci_class","head":THIRD,"pr":123,"result":{"status":"completed","output":{"classification":"green","run":456,"attempt":1}}}),
+        json!({"type":"train_join","head":THIRD,"pr":123,"run":456,"attempt":1,"result":{"status":"completed","output":{"train":"train-1","manifest":"manifest-1"}}}),
+    ];
+    let mut example = sample();
+    let rows = example["rows"].as_array_mut().unwrap();
+    rows.truncate(6);
+    for (offset, step) in steps.into_iter().enumerate() {
+        let index = 6 + offset;
+        rows.push(json!({"step":step,"stage":{"step_index":index,"attempt":1,
+            "started_at_ms":1000 + index * 200,"ended_at_ms":1100 + index * 200}}));
+    }
+    validate(example.clone()).unwrap();
+    // The red run cannot be pushed as it stands.
+    let mut pushed = example;
+    pushed["rows"][6]["step"]["result"]["output"]["stamp"] = json!("stamp-2");
+    pushed["rows"].as_array_mut().unwrap().truncate(7);
+    pushed["rows"].as_array_mut().unwrap().push(json!({"step":
+        {"type":"push","head":FIXED,"stamp":"stamp-2","review":"review-2","result":{"status":"completed","output":{"pr":1}}},
+        "stage":{"step_index":7,"attempt":1,"started_at_ms":3000,"ended_at_ms":3100}}));
+    assert!(validate(pushed).is_err());
+}
+
+#[test]
 fn failed_attempt_requires_a_nonblank_reason() {
     let mut example = sample();
     add_failed_attempt(&mut example, 0, " \t");

@@ -56,6 +56,7 @@ impl StepActions for Agent {
         assert_eq!((head, review), (FIXED, "review-fixed"));
         Ok(FastChecks {
             stamp: format!("stamp-{head}"),
+            red: None,
         })
     }
 

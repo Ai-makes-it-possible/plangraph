@@ -119,6 +119,10 @@ pub struct Write {
 #[serde(deny_unknown_fields)]
 pub struct FastChecks {
     pub stamp: String,
+    /// The receipt id of the failing test output when the tests ran red after the ACCEPT: the
+    /// run goes back to the repair, then to a new review, then to the tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -236,7 +240,7 @@ enum Next<'a> {
     Worktree(&'a str),
     Write(&'a str),
     Review(&'a str, &'a str),
-    FastChecks(&'a str, &'a str),
+    FastChecks(&'a str, &'a str, &'a str),
     Fix(&'a str, &'a str, &'a str),
     Push(&'a str, &'a str, &'a str),
     CiClass(&'a str, u64),
@@ -288,21 +292,24 @@ impl<'a> Next<'a> {
             (Review(expected, session), Step::Review { head, result }) if *expected == head => {
                 result.output()?.and_then(|out| {
                     present(&out.review).then_some(match out.verdict {
-                        Verdict::Accept => FastChecks(expected, &out.review),
+                        Verdict::Accept => FastChecks(expected, &out.review, session),
                         Verdict::RequestChanges => Fix(expected, session, &out.review),
                     })
                 })
             }
             (
-                FastChecks(expected, accepted),
+                FastChecks(expected, accepted, writer),
                 Step::FastChecks {
                     head,
                     review,
                     result,
                 },
-            ) if *expected == head && *accepted == review => result.output()?.and_then(|out| {
-                present(&out.stamp).then_some(Push(expected, &out.stamp, accepted))
-            }),
+            ) if *expected == head && *accepted == review => {
+                result.output()?.and_then(|out| match &out.red {
+                    Some(finding) => present(finding).then_some(Fix(expected, writer, finding)),
+                    None => present(&out.stamp).then_some(Push(expected, &out.stamp, accepted)),
+                })
+            }
             (
                 Fix(expected, writer, finding),
                 Step::Fix {

@@ -83,6 +83,7 @@ impl StepActions for Script {
         self.enter("fast_checks")?;
         Ok(FastChecks {
             stamp: format!("{}-{}", self.stamp, &head[..2]),
+            red: None,
         })
     }
     fn fix(&mut self, _: &str, _: &str, _: &str) -> Result<Fix, String> {
@@ -279,7 +280,10 @@ fn output_the_contract_refuses_is_not_recorded() {
             self.0.review(h)
         }
         fn fast_checks(&mut self, _: &str, _: &str) -> Result<FastChecks, String> {
-            Ok(FastChecks { stamp: " ".into() })
+            Ok(FastChecks {
+                stamp: " ".into(),
+                red: None,
+            })
         }
         fn fix(&mut self, h: &str, s: &str, r: &str) -> Result<Fix, String> {
             self.0.fix(h, s, r)

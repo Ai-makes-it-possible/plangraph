@@ -13,7 +13,7 @@ one attempt as `{ "step": ..., "stage": ... }`. See the
 | `write` | Agent | `worktree`, `brief` reference | committed `head`, resumable writer `session` |
 | `review` | Agent | `head` | `verdict` (`accept` or `request_changes`), `review` evidence reference |
 | `fix` | Agent | reviewed `head`, original writer `session`, `review` with findings | updated committed `head` |
-| `fast_checks` | Deterministic | accepted `head`, accepting `review` | `stamp`, the passing checks receipt for that head |
+| `fast_checks` | Deterministic | accepted `head`, accepting `review` | `stamp`, the passing checks receipt for that head; or `red`, the finding id of the failing test output |
 | `push` | Deterministic | accepted `head`, `stamp`, accepting `review` | `pr`, the pull request number |
 | `ci_class` | Deterministic | pushed `head`, `pr` | `classification` (`green` or `red`), CI `run` ID and `attempt` number |
 | `train_join` | Deterministic | green `head`, `pr`, `run`, `attempt` | `train` identifier and `manifest` reference containing the admitted part |
@@ -21,7 +21,7 @@ one attempt as `{ "step": ..., "stage": ... }`. See the
 A `step` object contains its `type`, the named input fields, and a `result`.
 A completed result is `{"status":"completed","output":{...}}` with the output
 for that type. A failed result is `{"status":"failed","reason":"..."}` and
-leaves the next step pending. A negative verdict or red CI is a completed
+leaves the next step pending. A negative verdict, red tests after an accept (`red` on `fast_checks`, which leads to `fix`, a new `review`, then `fast_checks` again) or red CI is a completed
 classification with evidence.
 
 The `stage` object contains `step_index` (zero-based position in the batch),

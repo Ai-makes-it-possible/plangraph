@@ -141,6 +141,7 @@ impl<R: CommandRunner> ShellSteps<R> {
         let stamp = pg_worker_core::fast_check_stamp::publish(Path::new(&dir), head, &ran)?;
         Ok(FastChecks {
             stamp: stamp.to_string_lossy().into_owned(),
+            red: None,
         })
     }
 

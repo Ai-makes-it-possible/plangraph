@@ -18,6 +18,7 @@ pub(super) enum State {
     FastChecks {
         head: String,
         review: String,
+        session: String,
     },
     Fix {
         head: String,
@@ -92,6 +93,7 @@ impl State {
                 Verdict::Accept => State::FastChecks {
                     head: head.clone(),
                     review: output.review.clone(),
+                    session: session.clone(),
                 },
                 Verdict::RequestChanges => State::Fix {
                     head: head.clone(),
@@ -110,16 +112,23 @@ impl State {
                 session: session.clone(),
             },
             (
-                State::FastChecks { .. },
+                State::FastChecks { session, .. },
                 Step::FastChecks {
                     head,
                     review,
                     result: Completed { output },
                 },
-            ) => State::Push {
-                head: head.clone(),
-                stamp: output.stamp.clone(),
-                review: review.clone(),
+            ) => match &output.red {
+                Some(finding) => State::Fix {
+                    head: head.clone(),
+                    session: session.clone(),
+                    review: finding.clone(),
+                },
+                None => State::Push {
+                    head: head.clone(),
+                    stamp: output.stamp.clone(),
+                    review: review.clone(),
+                },
             },
             (
                 State::Push { .. },

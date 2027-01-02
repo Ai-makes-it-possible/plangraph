@@ -73,11 +73,23 @@ fn red_batch() -> (tempfile::TempDir, Actions, String) {
 #[test]
 fn a_failed_first_batch_check_is_recorded_as_ended() {
     let (_root, mut actions, head) = red_batch();
-    let failure = actions.fast_checks(&head, "run-accept").unwrap_err();
+    // Red tests after the ACCEPT lead back to the repair with their output as the finding.
+    let red = actions
+        .fast_checks(&head, "run-accept")
+        .unwrap()
+        .red
+        .expect("red tests name their finding");
+    let receipt = &actions.record["batch_review_receipts"][&red];
+    assert_eq!(receipt["verdict"], "REQUEST_CHANGES");
+    let failure = receipt["text"].as_str().unwrap();
     for row in ["fixture::test_red", "fixture panic on stdout"] {
         assert!(failure.contains(row), "missing {row} in {failure}");
     }
     assert_eq!(actions.record["first_check_ended"], true, "{failure}");
+    assert!(
+        actions.record["fast_checks"].is_null(),
+        "no green record for red tests"
+    );
 }
 
 /// A step that fails before the check program is launched leaves the batch unbuilt.
