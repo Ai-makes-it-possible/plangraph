@@ -233,3 +233,12 @@ The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and
 after the last survivor exits. The Keeper cases cover configured responses
 separately, including when Keeper returns the current checkout's own lane.
+
+A run that stops at the repair limit owes one replan, kept in its record as `replan_state`:
+`wanted`, `filed`, `failed` (reason, attempts) or `impossible`. One pure function, `replan_state::next`,
+decides the state, whether to try the enqueue and what the claim does; `settle_round_stop` is the one
+function that applies it. It re-reads `record.json` under the record lock and writes back only the
+replan fields, never the status, end time or exit code. The claim is held while the replan is
+wanted or failing below 5 attempts and one hour from the first wish, goes over to the replan job
+once it is filed, and is released with an incident on the items when the replan is impossible or
+the limit is reached. A failed enqueue ends the review with "review ended, replan not filed yet".
