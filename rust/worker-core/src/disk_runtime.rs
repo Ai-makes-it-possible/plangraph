@@ -15,6 +15,11 @@ pub fn lease_holder(target: &std::path::Path) -> String {
     cargo_lock_holders::preflight_refusal(target)
 }
 
+/// The holder of a busy Cargo target and the age of its process, read once, for a waiting run.
+pub fn lease_holder_line(target: &std::path::Path) -> String {
+    cargo_lock_holders::holder_line(target)
+}
+
 /// Atomically persist `disk-hygiene.json` and append a row to `disk-hygiene.ndjson`.
 pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Result<Vec<u8>> {
     let mut report = report.clone();

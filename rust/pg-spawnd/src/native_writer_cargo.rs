@@ -77,9 +77,11 @@ impl Host {
             })
             .unwrap_or(0);
         let lease = self
-            .wait_for_cargo_lease(&target, || {
-                cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget)
-            })
+            .wait_for_cargo_lease(
+                &target,
+                pg_worker_core::cargo_lease_wait::Order::Line,
+                || cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget),
+            )
             .map_err(|error| error.to_string())?;
         eprintln!(
             "native writer {} took its Cargo target {}",

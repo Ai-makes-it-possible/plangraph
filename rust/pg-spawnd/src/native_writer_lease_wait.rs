@@ -2,7 +2,11 @@
 //! a worktree step needs before `writer-control.lock`, so `writer-stop` is never refused while a
 //! lease wait runs.
 use super::Host;
-use pg_worker_core::{cargo_lease_wait, lockfile::LockGuard, run::lifecycle};
+use pg_worker_core::{
+    cargo_lease_wait::{self, Order},
+    lockfile::LockGuard,
+    run::lifecycle,
+};
 use serde_json::{json, Value};
 use std::{any::Any, io, path::Path, process::Command, time::Duration};
 
@@ -76,7 +80,7 @@ impl Host {
     pub(super) fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
         let pin = self.cargo_build()?;
         let lease = self
-            .wait_for_cargo_lease(&pin.primary, || {
+            .wait_for_cargo_lease(&pin.primary, Order::Open, || {
                 pg_worker_core::cargo_cache::build_writer_lease(&pin, &pin.primary)
             })
             .map_err(|error| error.to_string())?;
@@ -145,13 +149,24 @@ impl Host {
     pub(super) fn wait_for_cargo_lease<T>(
         &self,
         target: &Path,
+        order: Order,
         acquire: impl FnMut() -> io::Result<T>,
     ) -> io::Result<T> {
         let mut waited: Option<Value> = None;
         let bound = bound();
-        let outcome = cargo_lease_wait::wait_for_lease(target, bound, acquire, |holder| {
+        let outcome = cargo_lease_wait::wait_for_lease(target, order, bound, acquire, |holder| {
             crate::writer_control::stop_requested(&self.record_path).map_err(io::Error::other)?;
-            if waited.as_ref().is_none_or(|row| row["holder"] != holder) {
+            // The age in the line grows at every poll; only a change of holder starts a new record.
+            let who = |line: &str| {
+                line.split(", process running for")
+                    .next()
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            if waited
+                .as_ref()
+                .is_none_or(|row| row["holder"].as_str().map(who).as_deref() != Some(&who(holder)))
+            {
                 eprintln!(
                     "native writer {} waits for a Cargo lease: {holder}",
                     self.run_id
@@ -239,9 +254,17 @@ mod tests {
 
         let holder = release.join().unwrap();
         turn.unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(
-            holder,
-            format!("cache lease held (holder pid {})", std::process::id())
+        let holder = holder.as_str().unwrap().to_owned();
+        let pid = format!("cache lease held (holder pid {}", std::process::id());
+        assert!(holder.starts_with(&pid), "{holder}");
+        let rest = &holder[pid.len()..];
+        assert!(
+            rest == ")"
+                || rest
+                    .strip_prefix(", process running for ")
+                    .and_then(|age| age.strip_suffix(" s)"))
+                    .is_some_and(|age| age.parse::<u64>().is_ok()),
+            "{holder}"
         );
         assert_eq!(host.lease_wait().unwrap()["status"], "acquired");
     }
