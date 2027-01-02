@@ -55,6 +55,8 @@ fn main() -> std::process::ExitCode {
         (keeper_batch_graph::POSTGRES_TESTS, postgres, false),
         (keeper_batch_graph::OPTIMIZED_TESTS, postgres, true),
         (keeper_snapshot_cache::TESTS, postgres, false),
+        (keeper_snapshot_cache::LOCAL_TESTS, true, false),
+        keeper_snapshot_cache::send_timeout_tests(postgres),
     ])
 }
 

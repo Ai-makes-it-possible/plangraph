@@ -26,6 +26,34 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     lifecycle::keeper_snapshot_cache_keeps_file_lifecycle,
 ];
 
+#[cfg(target_os = "linux")]
+mod pg_send_timeout;
+
+#[cfg(target_os = "linux")]
+pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!["";
+    pg_send_timeout::keeper_send_timeout_selection_respects_ci_fixture,
+];
+
+#[cfg(not(target_os = "linux"))]
+pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = &[];
+
+/// Keep the Linux kernel proof eligible only on the disposable CI service.
+#[cfg(target_os = "linux")]
+pub(super) fn send_timeout_tests(postgres: bool) -> (&'static [crate::harness::Trial], bool, bool) {
+    const TRIALS: &[crate::harness::Trial] = &[(
+        pg_send_timeout::NAME,
+        pg_send_timeout::connected_keeper_sockets_have_the_kernel_send_timeout,
+    )];
+    (TRIALS, postgres && pg_send_timeout::in_fixture_job(), false)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn send_timeout_tests(
+    _postgres: bool,
+) -> (&'static [crate::harness::Trial], bool, bool) {
+    (&[], false, false)
+}
+
 /// Register exact selectors through the shared database-aware daemon runner.
 macro_rules! case {
     ($(#[$description:meta])* $name:ident, |$fixture:ident| $body:block) => {

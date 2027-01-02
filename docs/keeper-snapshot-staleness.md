@@ -38,6 +38,12 @@ The embedded snapshot and batch fixtures load PostgreSQL client dependencies
 from the same test interpreter. The storage-schema runner marks both sets of
 acceptance cases ignored when the authorized test DSN is absent.
 
+On Linux, the `postgres-fixtures` job uses its disposable service to check
+the [send timeout](keeper-operations.md#postgresql-send-timeout) on the
+live snapshot reader and the other Keeper connections. The recovery case
+interrupts a write in the test's own schema, then checks that the restarted
+daemon can commit a new write. The ordinary Rust suite runs offline checks.
+
 The daemon captures fleet, delivery observations, decision text, activity and
 `generated` once per cache generation: a new committed head starts one, and so does
 a changed deployment row. Those values may age indefinitely on an idle

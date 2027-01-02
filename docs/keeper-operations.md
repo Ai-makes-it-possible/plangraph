@@ -985,6 +985,18 @@ The exit status is 1 when a source or a whole renewal call failed.
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
 runs on. The separate [renewed-claim watchdog](keeper/crit-path-stall.md#renewed-claims) follows bounded scan pages and reports idle epochs in shadow mode by default. No heartbeat instance is enabled by host sync.
 
+## PostgreSQL send timeout
+
+The embedded Keeper daemon defaults `tcp_user_timeout` to 60000 ms on its
+PostgreSQL writer, advisory lock, reader, snapshot and message listener
+connections. This limits how long TCP can leave sent data unacknowledged. Set
+`tcp_user_timeout` in the Keeper DSN to override the default. An explicit `0`
+selects the operating system's default.
+
+Keeper logs the timeout setting without the DSN. A lost writer connection
+still records `keeper: fatal: postgres connection lost` and exits for the
+service manager to restart it and reacquire the advisory lock.
+
 ## A stopped Keeper
 
 `plangraph-keeper.service` has `Restart=always`, so the Keeper starts again after

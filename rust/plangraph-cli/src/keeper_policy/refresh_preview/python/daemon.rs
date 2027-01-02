@@ -45,7 +45,7 @@ pub fn run_keeper_daemon(
     super::spawner_claims::install_lease_fences(&py, &store)?;
     super::spawner_claims::install(&py, &store, spawner_claims)?;
     let ready = py.daemon_ready(&settings)?;
-    py.call_daemon(&config, &ready)
+    super::pg_send_timeout::with_default(&py, || py.call_daemon(&config, &ready))
 }
 
 impl Python {

@@ -47,7 +47,7 @@ Add exact source mappings using `rust/worker-core/src/writer_docs_map_snapshot.r
 ## Tests
 
 - X1. E1, changed. cargo target plangraph-cli::keeper_pg_send_timeout::every_keeper_postgres_connector_preserves_dsn_override. Asserts B1's default and explicit keyword and URI overrides on all actual connection roles, with DSNs absent from diagnostics.
-- X2. E1, changed. cargo target plangraph-cli::keeper_pg_send_timeout::connected_keeper_sockets_have_the_kernel_send_timeout. Asserts B1's kernel `getsockopt(IPPROTO_TCP, TCP_USER_TIMEOUT)` value on the actual libpq socket for each connector in the isolated daemon, including default, explicit nondefault and zero. Read the descriptor exposed by psycopg while the connection is alive in the Rust test binding. Separately kill the fixture backend during a write and exercise existing lost-connection reporting and restart. The socket assertion verifies the timer configuration; closing a test backend verifies only recovery.
+- X2. E1, changed. cargo target plangraph-cli::keeper_storage_schema::connected_keeper_sockets_have_the_kernel_send_timeout in the Linux `postgres-fixtures` job. Asserts B1's kernel `getsockopt(IPPROTO_TCP, TCP_USER_TIMEOUT)` value on the actual libpq socket for each connector in the isolated daemon, including default, explicit nondefault and zero. Read the descriptor exposed by psycopg while the connection is alive in the Rust test binding. Separately kill the fixture backend during a write and exercise existing lost-connection reporting and restart. Use the job's disposable PostgreSQL service and a socketless HTTP server. The socket assertion verifies the timer configuration; closing a test backend verifies only recovery.
 
 ## Non-goals
 
@@ -59,7 +59,7 @@ Keep the existing read retry, advisory lock ownership and systemd restart policy
 | --- | --- | --- | --- |
 | B1 | E1 | Bound a dead Keeper PostgreSQL connection with unacknowledged data to a one-minute send timeout by default. | X1 X2 |
 
-Run the card check command and collect the evidence after deploy on the landed revision. Require green CI and review outside every writer family.
+Run the card check command and the PostgreSQL fixture job. Collect the evidence after deploy on the landed revision. Require green CI and review outside every writer family.
 
 ## Open questions
 

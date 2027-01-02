@@ -285,6 +285,11 @@ The PostgreSQL storage test target also runs the snapshot cache daemon
 acceptance tests. Those tests use a private schema and print a named skip
 when the PostgreSQL fixture DSN is absent.
 
+With an authorized local test DSN, the snapshot tests run and the kernel
+send-timeout trial stays ignored. Only the Linux `postgres-fixtures` job
+enables that trial against its disposable database. An offline test checks
+which trials the runner selects without connecting to PostgreSQL.
+
 The PostgreSQL storage contract checks that the retired administrative
 scaffolding table is absent.
 
