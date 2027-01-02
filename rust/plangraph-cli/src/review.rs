@@ -699,7 +699,13 @@ pub fn run(args: &[String]) -> i32 {
             println!("{}", usage());
             0
         }
-        Ok(Some(parsed)) => match timed_review(&parsed).and_then(|code| {
+        Ok(Some(parsed)) => match (if then_tests.is_some() {
+            pg_worker_core::review_order::check_writer_lines(&parsed.repo, &parsed.head)
+        } else {
+            Ok(())
+        })
+        .and_then(|()| timed_review(&parsed))
+        .and_then(|code| {
             crate::review_order::finish(
                 &parsed.repo,
                 &parsed.head,

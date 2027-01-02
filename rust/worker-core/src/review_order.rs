@@ -9,6 +9,10 @@ pub const REVIEW_COMMAND: &str = "plangraph review --repo . --head HEAD";
 /// The command that supplies a missing or older green test run after the verdict.
 pub const TEST_COMMAND: &str = "plangraph fast-checks --owned-worktree";
 
+/// The one command that repeats the review and then the tests on the same head.
+pub const THEN_TESTS_COMMAND: &str =
+    "plangraph review --repo . --head HEAD --then-tests 'plangraph fast-checks --owned-worktree'";
+
 /// Seconds since the epoch from a number or an RFC 3339 string.
 fn seconds(value: &Value) -> Option<f64> {
     value.as_f64().filter(|n| n.is_finite()).or_else(|| {
@@ -69,7 +73,10 @@ pub fn tests_follow_review(record: &Value, head: &str) -> Result<(), String> {
         );
     }
     let Some(verdict) = verdict_time(record, reviewed) else {
-        return missing("the verdict has no time", REVIEW_COMMAND);
+        return missing(
+            "the verdict has no time (a record from before the review order); repeat the review of this head, then the test run",
+            REVIEW_COMMAND,
+        );
     };
     let tests = &record["fast_checks"];
     if tests["head"] != head || tests["status"] != "passed" {
@@ -81,7 +88,10 @@ pub fn tests_follow_review(record: &Value, head: &str) -> Result<(), String> {
             "the green test run started before the verdict",
             TEST_COMMAND,
         ),
-        None => missing("the green test run has no start time", TEST_COMMAND),
+        None => missing(
+            "the green test run has no start time (a record from before the review order); repeat the review and the test run on this head, the code stays as it is, or resume the spawner run so its push repeats them",
+            THEN_TESTS_COMMAND,
+        ),
     }
 }
 
@@ -102,8 +112,44 @@ pub fn record_path(repo: &std::path::Path, head: &str) -> Result<std::path::Path
         .join(format!("order-{head}.json")))
 }
 
+/// Whether a commit message names its writer: a `Writer: <model> <id>` line.
+pub fn has_writer_line(message: &str) -> bool {
+    message.lines().any(|line| {
+        line.strip_prefix("Writer: ")
+            .is_some_and(|rest| rest.split_whitespace().count() >= 2)
+    })
+}
+
+/// Refuse a head whose own commits (not those of `origin/main`) lack a Writer line. Without it
+/// no reader of another family can be chosen, and the refusal must say so.
+pub fn check_writer_lines(repo: &std::path::Path, head: &str) -> Result<(), String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let commits = git(&["rev-list", "--no-merges", head, "^refs/remotes/origin/main"])
+        .or_else(|| git(&["rev-list", "--no-merges", "-1", head]))
+        .unwrap_or_default();
+    for commit in commits.split_whitespace() {
+        let message = git(&["log", "-1", "--format=%B", commit]).unwrap_or_default();
+        if !has_writer_line(&message) {
+            return Err(format!(
+                "no Writer line, no reader can be chosen: commit {commit} names no writer; put `Writer: claude-<model> <run or session id> (<note>)` into the last paragraph of its message"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Refuse a hand-started writer's upload of `head` without the stored order for exactly this head.
 pub fn check_stored(repo: &std::path::Path, head: &str) -> Result<(), String> {
+    check_writer_lines(repo, head)?;
     let path = record_path(repo, head)?;
     let text = std::fs::read_to_string(&path).map_err(|_| {
         format!("review order: no verdict and green tests stored for {head}; run `plangraph review --repo . --head {head} --then-tests '<test command>'`")
@@ -125,6 +171,15 @@ mod tests {
             "review": {"head": HEAD, "verdict": "ACCEPT", "accepted_at": verdict},
             "fast_checks": {"head": HEAD, "status": "passed", "started_at": started},
         })
+    }
+
+    #[test]
+    fn a_writer_line_needs_a_model_and_an_id() {
+        assert!(has_writer_line(
+            "subject\n\nWriter: claude-sonnet-5-6 session_1 (lane)\nClaude-Session: x"
+        ));
+        assert!(!has_writer_line("subject\n\nClaude-Session: x"));
+        assert!(!has_writer_line("subject\n\nWriter: claude-sonnet-5-6"));
     }
 
     #[test]
@@ -173,6 +228,11 @@ mod tests {
         assert!(tests_follow_review(&untimed, HEAD)
             .unwrap_err()
             .contains("no start time"));
+        let error = tests_follow_review(&untimed, HEAD).unwrap_err();
+        assert!(
+            error.contains("repeat") && error.contains("--then-tests"),
+            "{error}"
+        );
         let mut other = record(10.0, 11.0);
         other["fast_checks"]["head"] = json!("c".repeat(40));
         assert!(tests_follow_review(&other, HEAD).is_err());

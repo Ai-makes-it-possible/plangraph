@@ -112,7 +112,7 @@ mod tests {
                 "-q",
                 "--allow-empty",
                 "-m",
-                "x",
+                "x\n\nWriter: claude-sonnet-5-6 session_fixture (test)",
             ],
         ] {
             git(dir.path(), &args).unwrap();
@@ -131,6 +131,33 @@ mod tests {
         assert!(check_push(dir.path(), &head)
             .unwrap_err()
             .contains("review order"));
+    }
+
+    #[test]
+    fn a_head_without_a_writer_line_is_refused_with_that_cause() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]).unwrap();
+        git(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        )
+        .unwrap();
+        let head = git(dir.path(), &["rev-parse", "HEAD"]).unwrap();
+        let error = check_push(dir.path(), &head).unwrap_err();
+        assert!(
+            error.contains("no Writer line, no reader can be chosen"),
+            "{error}"
+        );
     }
 
     #[test]
