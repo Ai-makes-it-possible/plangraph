@@ -23,6 +23,7 @@ impl Transport for MockTransport {
             return Err(Error::Outage);
         }
         Ok(Snapshot {
+            held: vec![],
             graph_commit: self.revision.to_string(),
             facts: self.facts.clone(),
             unfinished: vec![],

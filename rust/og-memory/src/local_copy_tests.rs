@@ -252,3 +252,50 @@ fn killed_pull_worker() {
     );
     panic!("snapshot pull exited before the fixture killed it");
 }
+
+/// The central copy leaves out a held row the same way the live read does.
+#[test]
+fn local_copy_uses_the_same_key_only_quarantine() {
+    let secret = format!("{}{}", "sk-", "privatevalue123");
+    let row = |kind: &str, slug: &str, content: &str| {
+        serde_json::json!({"type":"MemoryRecord","data":{"project":"plangraph","kind":kind,
+            "slug":slug,"content":content,"version":1,"sourceType":"file",
+            "sourcePath":"notes.md","sourceHash":"h1","actor":"builder","relationsJson":"[]"}})
+    };
+    let state = |kind: &str, slug: &str| {
+        let receipt = serde_json::json!({"graph_commit_id":"released","created_at":1,
+            "graph_manifest_version":1});
+        serde_json::json!({"type":"MemorySavedState","data":{"project":"plangraph","kind":kind,
+            "slug":slug,"receiptJson":receipt.to_string(),"superseded":false}})
+    };
+    let text = String::from_utf8(baseline("copy-held")).unwrap();
+    let (project, marker) = text.split_once('\n').unwrap();
+    let mut bytes = format!("{project}\n");
+    for line in [
+        row("Rule", "leaked", &secret),
+        state("Rule", "leaked"),
+        row("Rule", "good", "Good."),
+        state("Rule", "good"),
+    ] {
+        bytes += &format!("{line}\n");
+    }
+    bytes += marker;
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("state");
+    pull(
+        &directory,
+        || 1,
+        |_, _| Ok(MAX_BYTES),
+        || Ok(Cursor::new(bytes.clone().into_bytes())),
+    )
+    .unwrap();
+    let (snapshot, _) = load(&directory, "plangraph", 2).unwrap();
+    let slugs: Vec<_> = snapshot
+        .facts
+        .iter()
+        .map(|f| f.envelope.slug.as_str())
+        .collect();
+    assert_eq!(slugs, ["good"]);
+    let held: Vec<_> = snapshot.held.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(held, ["Rule/leaked"]);
+}

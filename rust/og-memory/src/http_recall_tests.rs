@@ -192,6 +192,7 @@ fn unavailable_publication_is_terminal_without_readback_or_retry() {
         fn read(&mut self, _: &str) -> Result<crate::io::Snapshot, Error> {
             self.reads += 1;
             Ok(crate::io::Snapshot {
+                held: vec![],
                 graph_commit: "before".into(),
                 facts: vec![],
                 unfinished: vec![],

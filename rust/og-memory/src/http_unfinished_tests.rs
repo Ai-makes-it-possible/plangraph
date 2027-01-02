@@ -275,11 +275,23 @@ fn an_unreadable_state_or_row_is_named_and_left_as_it_is() {
         record("Rule", "bad-state", "Good.", NOTES, "builder"),
         old,
         record("Rule", "good", "Good.", NOTES, "builder"),
+        record("Rule", "leaked", &secret(), NOTES, "builder"),
     ];
-    let graph = graph(records, vec![broken, state("Rule", "good", false)]);
+    let states = vec![
+        broken,
+        state("Rule", "good", false),
+        state("Rule", "leaked", false),
+    ];
+    let graph = graph(records, states);
     let mut memory = session(&graph);
     let unfinished = json!(["Rule/bad-state", "Rule/old-row"]);
     assert_eq!(listed(&mut memory), (vec!["good".into()], unfinished));
+    // The row that reads as a secret is left out and named by its key only.
+    let out = recall(&mut memory, "false");
+    assert!(out.contains("left out: 1 (Rule/leaked)"));
+    assert!(!out.contains(&secret()));
+    let refused = remember(&mut memory, "Rule", "leaked", "Fine.", "builder");
+    assert_eq!(refused, Err("held record Rule/leaked".into()));
     for slug in ["bad-state", "old-row"] {
         let refused = remember(&mut memory, "Rule", slug, "Good.", "builder");
         assert_eq!(refused, Err(format!("unfinished record {slug}")));
@@ -358,6 +370,56 @@ fn a_failed_state_write_blocks_only_its_file_and_heals_on_the_next_run() {
         second.iter().map(|e| e.status).collect::<Vec<_>>(),
         [Status::Verified, Status::Duplicate]
     );
+}
+
+fn secret() -> String {
+    format!("{}{}", "sk-", "privatevalue123")
+}
+
+#[test]
+fn a_held_row_and_the_rows_that_carry_its_value_are_left_out_whole() {
+    let value = secret();
+    let copy = format!("Copy of {value} kept here.");
+    let graph = graph(
+        vec![
+            record("Decision", &value, "Plain.", NOTES, "builder"),
+            record("Rule", "copy", &copy, NOTES, "builder"),
+            record("Rule", "good", "Good.", NOTES, "builder"),
+            record("Rule", "leaked", &format!("key {value}"), NOTES, "builder"),
+        ],
+        vec![
+            state("Decision", &value, false),
+            state("Rule", "copy", false),
+            state("Rule", "good", false),
+            state("Rule", "leaked", false),
+        ],
+    );
+    let mut memory = session(&graph);
+    let out: Value = serde_json::from_str(&recall(&mut memory, "false")).unwrap();
+    let saved: Vec<_> = out["saved"].as_array().unwrap().iter().collect();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["content"], "Good.");
+    // A key that shows a found value is named by its hash, the others by the key.
+    let left = out["left_out"].as_str().unwrap();
+    let hash = left.split("sha256:").nth(1).unwrap();
+    assert!(left.starts_with("left out: 3 ("), "{left}");
+    assert!(left.contains("Rule/copy, Rule/leaked") || left.contains("Rule/leaked, Rule/copy"));
+    assert_eq!(
+        hash.trim_end_matches(')').split(',').next().unwrap().len(),
+        12
+    );
+    assert!(!out.to_string().contains(&value));
+    // Writing stays as strict as before: a secret key is refused outright, and a
+    // held key by its safe name.
+    let refused = remember(&mut memory, "Decision", &value, "Fine.", "builder").unwrap_err();
+    assert!(!refused.contains(&value));
+    let refused = remember(&mut memory, "Rule", "copy", "Fine.", "builder");
+    assert_eq!(refused, Err("held record Rule/copy".into()));
+    // A held neighbour blocks neither a write nor an import.
+    remember(&mut memory, "Rule", "other", "Other.", "builder").unwrap();
+    let entries = import(&mut memory, &[file("fresh.md", "Fresh rule.")], false);
+    assert_eq!(reasons(&entries), [None]);
+    assert_eq!(listed(&mut memory).0, ["good", "other", "fresh"]);
 }
 
 #[path = "http_failure_tests.rs"]

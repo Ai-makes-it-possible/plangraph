@@ -1,0 +1,9 @@
+item = "plangraph:LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL"
+[[point]]
+text = "By test: a project with one refused record returns the others and names only the key of the refused one; its text appears in no output; writing such a record is still refused."
+state = "proved"
+proof = "rust/og-memory/src/http_unfinished_tests.rs :: an_unreadable_state_or_row_is_named_and_left_as_it_is; rust/og-memory/src/http_unfinished_tests.rs :: a_held_row_and_the_rows_that_carry_its_value_are_left_out_whole; rust/og-memory/src/local_copy_tests.rs :: local_copy_uses_the_same_key_only_quarantine"
+[[point]]
+text = "Live: the next og-memory-sync on coding-vm reports verified over 0 and the lag falls."
+state = "live"
+proof = "after the rollout, in one og-memory-sync run on coding-vm: journalctl --user -u og-memory-sync.service -n 3 --no-pager shows verified above 0 and the lag falling"

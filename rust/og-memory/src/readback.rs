@@ -1,6 +1,19 @@
 //! Equality checks used to reconcile committed facts without replaying writes.
 use super::{Envelope, Error, Receipt, Snapshot, Unfinished};
 
+/// A write to a key that is left out of reads is refused by its safe name. Only
+/// this key is looked at; other held records do not matter.
+pub(crate) fn not_held(snapshot: &Snapshot, e: &Envelope) -> Result<(), Error> {
+    match snapshot
+        .held
+        .iter()
+        .find(|h| h.kind == e.kind && h.slug == e.slug)
+    {
+        Some(h) => Err(Error::Held(h.name.clone())),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn matching(snapshot: &Snapshot, e: &Envelope) -> Option<Receipt> {
     snapshot
         .facts

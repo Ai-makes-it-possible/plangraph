@@ -19,6 +19,15 @@ cards:
       - "capabilities.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.toml"
       - "changelog.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.md"
       - "rust/og-memory/src/local_copy_tests.rs"
+      - "rust/og-memory/src/io.rs"
+      - "rust/og-memory/src/readback.rs"
+      - "rust/og-memory/src/adapters.rs"
+      - "rust/og-memory/src/ledger.rs"
+      - "rust/og-memory/src/mock_transport.rs"
+      - "rust/og-memory/src/io_tests.rs"
+      - "rust/og-memory/src/http_recall_tests.rs"
+      - "rust/og-memory/src/http_publish_tests.rs"
+      - "done.d/plangraph/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.toml"
     exports: []
     forbid_paths:
       - ".github/"

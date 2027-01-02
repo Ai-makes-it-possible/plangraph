@@ -175,6 +175,7 @@ struct AppendTransport {
 impl Transport for AppendTransport {
     fn read(&mut self, _: &str) -> Result<Snapshot, Error> {
         Ok(Snapshot {
+            held: vec![],
             graph_commit: self.facts.len().to_string(),
             facts: self.facts.clone(),
             unfinished: vec![],

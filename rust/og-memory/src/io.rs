@@ -1,5 +1,6 @@
 //! Shared memory safety boundary. Publication uses the central transport.
 use crate::{validate, Capabilities, Envelope, Refusal, Validated};
+use sha2::Digest;
 #[path = "ledger.rs"]
 mod ledger;
 #[cfg(any(test, feature = "mock"))]
@@ -14,6 +15,7 @@ use ledger::{BLOCKED_LIMIT, INVALID_SCOPE};
 #[cfg(any(test, feature = "mock"))]
 pub use mock_transport::MockTransport;
 use readback::matching;
+use readback::not_held;
 pub(crate) use readback::state_only;
 pub use supersede::revision_slug;
 #[derive(Debug, PartialEq, Eq)]
@@ -35,12 +37,15 @@ pub enum Error {
     InvalidScope,
     /// A record at this key has no finished state; the slug.
     UnfinishedRecord(String),
+    /// The record at this key is left out of reads; its name never shows its text.
+    Held(String),
 }
 impl Error {
     /// The payload-free text a caller reads.
     pub fn label(&self) -> String {
         match self {
             Self::UnfinishedRecord(slug) => format!("unfinished record {slug}"),
+            Self::Held(name) => format!("held record {name}"),
             other => format!("{other:?}"),
         }
     }
@@ -70,10 +75,38 @@ impl Unfinished {
         }
     }
 }
+/// A saved record that reads as a secret, or carries a value found in one. It is
+/// left out whole; the others are read as they are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub kind: String,
+    pub slug: String,
+    /// `held_name`: the key, or a hash of it when the key shows a found value.
+    pub name: String,
+}
+impl Held {
+    /// The only name any output uses for a held record.
+    pub fn new(kind: &str, slug: &str, found: &[String]) -> Self {
+        let key = format!("{kind}/{slug}");
+        let plain = !crate::secret::contains(&key) && !found.iter().any(|v| key.contains(v));
+        let name = if plain {
+            key
+        } else {
+            let hash = format!("{:x}", sha2::Sha256::digest(key.as_bytes()));
+            format!("sha256:{}", &hash[..12])
+        };
+        Self {
+            kind: kind.into(),
+            slug: slug.into(),
+            name,
+        }
+    }
+}
 pub struct Snapshot {
     pub graph_commit: String,
     pub facts: Vec<Saved>,
     pub unfinished: Vec<Unfinished>,
+    pub held: Vec<Held>,
 }
 /// Implementations must atomically upsert nodes AND edges, preserving provenance,
 /// scoped by (project, kind, slug). A 412 is Conflict and has no effect.
@@ -110,6 +143,8 @@ pub struct Recall<'a> {
     pub saved: Vec<Envelope>,
     pub superseded: Vec<Envelope>,
     pub unfinished: Vec<Unfinished>,
+    /// Names of the records left out of this read.
+    pub held: Vec<String>,
     pub graph_commit: String,
     pub retained_blocked: Vec<&'a Blocked>,
     pub stale: bool,
@@ -185,6 +220,7 @@ impl<T: Transport> Memory<T> {
             saved: saved.into_iter().map(|f| f.envelope).collect(),
             superseded: superseded.into_iter().map(|f| f.envelope).collect(),
             unfinished: snapshot.unfinished,
+            held: snapshot.held.into_iter().map(|h| h.name).collect(),
             graph_commit: snapshot.graph_commit,
             retained_blocked: self
                 .blocked
@@ -246,6 +282,7 @@ impl<T: Transport> Memory<T> {
         let mut attempts = 0;
         while attempts < 3 {
             let before = self.transport.read(&e.project)?;
+            not_held(&before, e)?;
             // Enforce idempotence here, not in the transport: an equal fact (including
             // its edges) skips the entire commit, including after unknown outcomes.
             if let Some(r) = matching(&before, e) {
@@ -274,6 +311,7 @@ impl<T: Transport> Memory<T> {
                 Err(e) => return Err(e),
             };
             let after = self.transport.read(&e.project)?;
+            not_held(&after, e)?;
             let Some(verified) = matching(&after, e) else {
                 self.read_back = Some("read-back: fact absent");
                 return Err(Error::Unverified);

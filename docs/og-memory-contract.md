@@ -350,6 +350,15 @@ tokens. Credential assignments with literal values are refused even when the fie
 ends in a configuration-like suffix. Operational paths, keeper keys, slugs and configuration
 prose can be stored. The scanner rechecks old secret refusals under the current policy
 with a fresh retry budget. It continues to advance checkpoints only after verification.
+A saved row of sound structure whose text the reader reads as a secret is left out of a read,
+and so is every other row that carries, literally in any text field, a value the check found in
+such a row. Nothing is masked or changed: a row is shown whole or not at all. The recall, the
+outage copy, a write and an import read the others as usual. The recall adds
+`left out: N (names)`. A name is the key `kind/slug`, or `sha256:` and the first 12 hex digits
+of the key's hash when the key alone reads as a secret or carries a found value. A write at a left
+out key is refused as `held record <name>`; writing stays as strict as before. A row with a fault
+of structure (a relations text that is not canonical, a duplicate, a state without a record)
+still fails the whole read.
 An imported memory file may start with a UTF-8 byte-order mark before its
 frontmatter. The scanner preserves the original content and hashes its bytes.
 

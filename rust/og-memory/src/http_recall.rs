@@ -1,7 +1,7 @@
 //! Approved companion mapping; never falls back to legacy projections.
 use super::{Http, Request};
 use crate::{
-    io::{Error, Receipt, Saved, Snapshot, Transport, Unfinished},
+    io::{Error, Held, Receipt, Saved, Snapshot, Transport, Unfinished},
     Envelope, Source, Validated,
 };
 use serde_json::{json, Value};
@@ -173,7 +173,7 @@ pub(crate) fn decode(
         }
     }
     let mut seen = BTreeSet::new();
-    let (mut facts, mut unfinished) = (Vec::new(), Vec::new());
+    let (mut facts, mut unfinished, mut secret_rows) = (Vec::new(), Vec::new(), Vec::new());
     for row in records {
         let identity = key(row)?;
         if identity.0 != project {
@@ -192,6 +192,16 @@ pub(crate) fn decode(
             (project, "", "")
         };
         match (envelope, state.map(saved_state)) {
+            // Sound in structure and key, but its text reads as a secret.
+            (Err(why), Some(Ok(_)))
+                if why == SECRET
+                    && matches!(
+                        key_refusal(identity, caps),
+                        None | Some(crate::Refusal::Secret)
+                    ) =>
+            {
+                secret_rows.push(row_fields(row, identity));
+            }
             (envelope, Some(Ok((receipt, superseded)))) => facts.push(Saved {
                 envelope: envelope?,
                 receipt,
@@ -208,11 +218,92 @@ pub(crate) fn decode(
     if !by_identity.is_empty() {
         return Err("state without record".into());
     }
+    let (facts, unfinished, held) = split(facts, unfinished, &secret_rows);
     Ok(Snapshot {
         graph_commit: commit.into(),
         facts,
         unfinished,
+        held,
     })
+}
+
+const SECRET: &str = "record Secret";
+
+/// The text fields of a stored row: kind, slug, content, source, actor, relations.
+fn row_fields(row: &Value, identity: (&str, &str, &str)) -> Vec<String> {
+    let mut fields = vec![identity.1.to_string(), identity.2.to_string()];
+    for name in [
+        "content",
+        "sourceType",
+        "sourcePath",
+        "sourceHash",
+        "actor",
+        "relationsJson",
+    ] {
+        fields.push(row[name].as_str().unwrap_or_default().to_string());
+    }
+    fields
+}
+
+/// The values the secret check found in one text: a token whose removal makes
+/// the text pass. Names of settings and plain words are not values.
+fn found_values(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text.to_string();
+    while crate::secret::contains(&rest) {
+        let value = rest
+            .split(|c: char| {
+                !(c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '-' | '/' | '.'))
+            })
+            .filter(|t| t.bytes().any(|b| b.is_ascii_digit()) || t.len() >= 16)
+            .find(|t| !crate::secret::contains(&rest.replace(t, " ")))
+            .map(str::to_string);
+        let Some(value) = value else { break };
+        rest = rest.replace(&value, " ");
+        found.push(value);
+    }
+    found
+}
+
+/// Split the rows into those kept and those held. The held ones are the rows
+/// read as secrets (`rows`) and every kept row that carries one of the values
+/// found in them, literally in any text field. No row is ever changed.
+fn split(
+    facts: Vec<Saved>,
+    unfinished: Vec<Unfinished>,
+    rows: &[Vec<String>],
+) -> (Vec<Saved>, Vec<Unfinished>, Vec<Held>) {
+    let found: Vec<String> = rows
+        .iter()
+        .flatten()
+        .flat_map(|t| found_values(t))
+        .collect();
+    let mut held: Vec<Held> = rows
+        .iter()
+        .map(|f| Held::new(&f[0], &f[1], &found))
+        .collect();
+    let carries = |e: &Envelope| {
+        let relations = e.relations.iter().flat_map(|r| [&r.edge, &r.target_slug]);
+        [
+            &e.kind,
+            &e.slug,
+            &e.content,
+            &e.source.r#type,
+            &e.source.path,
+        ]
+        .into_iter()
+        .chain([&e.source.hash, &e.actor])
+        .chain(relations)
+        .any(|t| found.iter().any(|v| t.contains(v.as_str())))
+    };
+    let (out, kept): (Vec<_>, Vec<_>) = facts.into_iter().partition(|f| carries(&f.envelope));
+    let (gone, open): (Vec<_>, Vec<_>) = unfinished.into_iter().partition(|u| carries(&u.envelope));
+    let named = out
+        .iter()
+        .map(|f| &f.envelope)
+        .chain(gone.iter().map(|u| &u.envelope));
+    held.extend(named.map(|e| Held::new(&e.kind, &e.slug, &found)));
+    (kept, open, held)
 }
 
 /// The stored record of one key, verified. A row without its state may also
@@ -245,12 +336,13 @@ fn envelope(
         },
         relations: serde_json::from_str(relations_text).map_err(|_| "invalid relations")?,
     };
-    crate::validate(&envelope, caps).map_err(|refusal| format!("record {refusal:?}"))?;
+    // Structure first: a row that reads as a secret is held only when it is sound.
     if serde_json::to_string(&envelope.relations).map_err(|_| "invalid relations")?
         != relations_text
     {
         return Err("invalid relations".into());
     }
+    crate::validate(&envelope, caps).map_err(|refusal| format!("record {refusal:?}"))?;
     Ok(envelope)
 }
 
@@ -269,10 +361,15 @@ fn saved_state(state: &Value) -> Result<(Receipt, bool), String> {
 
 /// Whether kind and slug pass what a normal record with them would have to pass.
 fn shows(identity: (&str, &str, &str), caps: &crate::Capabilities) -> bool {
+    key_refusal(identity, caps).is_none()
+}
+
+/// Why a key alone is refused, if it is.
+fn key_refusal(identity: (&str, &str, &str), caps: &crate::Capabilities) -> Option<crate::Refusal> {
     let mut probe = key_only(identity);
     probe.version = 1;
     probe.source.hash = "probe".into();
-    crate::validate(&probe, caps).is_ok()
+    crate::validate(&probe, caps).err()
 }
 
 fn key_only((project, kind, slug): (&str, &str, &str)) -> Envelope {

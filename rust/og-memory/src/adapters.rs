@@ -70,6 +70,13 @@ pub fn dispatch<T: Transport>(
                 let names: Vec<_> = r.unfinished.iter().map(|u| u.name()).collect();
                 out["unfinished"] = json!(names);
             }
+            if !r.held.is_empty() {
+                out["left_out"] = json!(format!(
+                    "left out: {} ({})",
+                    r.held.len(),
+                    r.held.join(", ")
+                ));
+            }
             if input.history == Some(true) {
                 out["superseded"] = json!(r.superseded);
             }

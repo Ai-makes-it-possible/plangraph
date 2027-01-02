@@ -314,6 +314,7 @@ fn memory_surfaces_partial_publication_without_retry_or_readback() {
             assert_eq!(self.0, 0, "no readback after partial publication");
             self.0 += 1;
             Ok(crate::io::Snapshot {
+                held: vec![],
                 graph_commit: project.into(),
                 facts: vec![],
                 unfinished: vec![],
