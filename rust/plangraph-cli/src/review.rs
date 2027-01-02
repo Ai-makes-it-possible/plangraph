@@ -687,12 +687,27 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
     }
-    match parse_args(args) {
+    let (args, then_tests) = match crate::review_order::split_then_tests(args) {
+        Ok(split) => split,
+        Err(err) => {
+            eprintln!("plangraph review: {err}");
+            return 2;
+        }
+    };
+    match parse_args(&args) {
         Ok(None) => {
             println!("{}", usage());
             0
         }
-        Ok(Some(parsed)) => match timed_review(&parsed) {
+        Ok(Some(parsed)) => match timed_review(&parsed).and_then(|code| {
+            crate::review_order::finish(
+                &parsed.repo,
+                &parsed.head,
+                code,
+                parsed.dry_run,
+                then_tests.as_deref(),
+            )
+        }) {
             Ok(code) => code,
             Err(err) => {
                 eprintln!("plangraph review: {err}");

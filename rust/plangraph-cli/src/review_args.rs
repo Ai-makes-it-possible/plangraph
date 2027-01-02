@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Show review routing and attended handoff options.
 pub fn usage() -> &'static str {
-    "usage: plangraph review (--repo <path> --head <sha> [--base origin/main] | --run <writer-run>) [--previous-head <sha>] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
+    "usage: plangraph review (--repo <path> --head <sha> [--base origin/main] | --run <writer-run>) [--previous-head <sha>] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats] [--then-tests <command>]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
 }
 
 /// Parse review options. Item-bound reviews must produce the required GO seats.

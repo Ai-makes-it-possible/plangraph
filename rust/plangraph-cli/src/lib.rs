@@ -65,6 +65,7 @@ pub mod review;
 mod review_git;
 mod review_handoff;
 mod review_join;
+pub mod review_order;
 pub mod review_pack;
 pub mod route_shadow;
 pub mod router_batch;
