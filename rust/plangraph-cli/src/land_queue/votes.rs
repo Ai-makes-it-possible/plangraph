@@ -36,6 +36,17 @@ pub(crate) struct Records {
     pub damaged: BTreeSet<String>,
 }
 
+impl Records {
+    /// The heads some completed review seat rates HIGH, whatever its family.
+    pub fn high_heads(&self) -> BTreeSet<String> {
+        self.reviews
+            .iter()
+            .filter(|(_, seats)| seats.iter().any(|seat| seat.high))
+            .map(|(head, _)| head.clone())
+            .collect()
+    }
+}
+
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
 /// another host's run and a run without a witnessed family: the declared leg never stands in.
 fn review(record: &Value) -> Option<Review> {
@@ -66,7 +77,11 @@ fn review(record: &Value) -> Option<Review> {
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
 pub(crate) fn read(home: &Path) -> Result<Records, String> {
-    let root = home.join(".local/state/plangraph/runs");
+    read_runs(&home.join(".local/state/plangraph/runs"))
+}
+
+/// Read every run record below one run folder root, local or mirrored.
+pub(crate) fn read_runs(root: &Path) -> Result<Records, String> {
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
     for run in runs {

@@ -103,11 +103,11 @@ impl Facts {
         !self.parts.is_empty() && self.parts.iter().all(test)
     }
 
-    fn counting(&self) -> bool {
+    pub(super) fn counting(&self) -> bool {
         self.head.votes.counting || self.each_part(|part| part.votes.counting)
     }
 
-    fn high(&self) -> bool {
+    pub(super) fn high(&self) -> bool {
         self.head.votes.high || self.parts.iter().any(|part| part.votes.high)
     }
 

@@ -266,6 +266,7 @@ impl Fixture {
             slug: SLUG,
             act,
             now: self.now,
+            mirror: Ok(None),
             python: &python,
             unread: Vec::new(),
         };
