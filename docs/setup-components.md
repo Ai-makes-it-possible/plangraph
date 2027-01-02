@@ -68,6 +68,20 @@ credentials and dump paths stay local. Report rows use component IDs, logical
 requirement names and static statuses. A component outside the host's scope
 reports `out-of-scope`.
 
+## Owner answer notices
+
+Run `plangraph setup check --component pg-owner-web` as the service user with
+the service unit's environment, including `XDG_CONFIG_HOME` and
+`PLANGRAPH_ENV_FILE`. A different environment can select a different file.
+The check prints the resolved path of `owner-web.toml`.
+
+Exit 0 reports `ready` when the service can use the configured pass folder,
+notice files and locks, read any existing delivery ledger, and see an active
+wait holding the overseer role's lock. Exit 1 reports `unknown` with the
+reason. A valid seen mark without an active wait supplies the last wait's
+end time. Exit 2 reports `unknown` with a settings error. The check leaves the pass folder
+untouched and omits the contents of the settings file.
+
 ## Work places
 
 Run `plangraph setup check --component work-places` to check [the site's work

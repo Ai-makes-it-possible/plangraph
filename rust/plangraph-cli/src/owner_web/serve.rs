@@ -2,6 +2,7 @@
 //! checks the caller again.
 use super::deliver::{Delivery, TICK};
 use super::history::History;
+use super::notice;
 use super::requests::Memory;
 use super::rights::Who;
 use super::store::{self, Action, Reply};
@@ -17,6 +18,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -85,11 +87,35 @@ pub fn bind(config: &Config) -> Result<UnixListener, String> {
     Ok(listener)
 }
 
+/// Start the installed service, admitting only its configured proxy user.
+pub(super) fn start(home: &Path, file: &Path) -> Result<(), String> {
+    let config = Config::load(file, home)?;
+    config.check_proxy_uid()?;
+    let proxy = config.proxy_uid;
+    let listener = bind(&config)?;
+    serve_with_fallback(
+        listener,
+        config,
+        move |uid| uid == proxy,
+        || Some(crate::pass::default_folder(home)),
+    )
+}
+
 /// Serve until the process ends. `allow_peer` decides by user id who may send a byte.
 pub fn serve(
     listener: UnixListener,
     config: Config,
     allow_peer: impl Fn(u32) -> bool,
+) -> Result<(), String> {
+    serve_with_fallback(listener, config, allow_peer, || None)
+}
+
+/// Probe the explicit setting while continuing delivery with its existing CLI fallback.
+fn serve_with_fallback(
+    listener: UnixListener,
+    mut config: Config,
+    allow_peer: impl Fn(u32) -> bool,
+    fallback: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<(), String> {
     let keeper = Keeper::direct(&config.keeper_url, &config.token);
     let memory = Memory::new(History::new(Keeper::direct(
@@ -97,13 +123,30 @@ pub fn serve(
         &config.token,
     )));
     let writes = Arc::default();
+    let pass_dir = config.pass_dir.clone();
+    if config.pass_dir.is_none() {
+        config.pass_dir = fallback();
+    }
     let delivery = Delivery::new(&config).map(Arc::new);
+    let mut previous = None;
     if let Some(delivery) = delivery.clone() {
         // A thread of its own: a round waits for the Keeper and the files, and no request does.
-        std::thread::spawn(move || loop {
-            delivery.tick(chrono::Utc::now());
-            std::thread::sleep(TICK);
+        let overseer = config.overseer_role.clone();
+        std::thread::spawn(move || {
+            let status = || notice::status(pass_dir.as_deref(), &overseer);
+            first_delivery_tick(
+                chrono::Utc::now,
+                || status().note(&mut previous),
+                |now| delivery.tick(now),
+            );
+            loop {
+                status().note(&mut previous);
+                std::thread::sleep(TICK);
+                delivery.tick(chrono::Utc::now());
+            }
         });
+    } else {
+        notice::status(pass_dir.as_deref(), &config.overseer_role).note(&mut previous);
     }
     let service = Arc::new(Service {
         config,
@@ -134,6 +177,17 @@ pub fn serve(
             tokio::spawn(connection(service.clone(), stream));
         }
     })
+}
+
+/// Anchor a new ledger before the probe, so answers that mature during it remain eligible.
+fn first_delivery_tick(
+    now: impl FnOnce() -> chrono::DateTime<chrono::Utc>,
+    probe: impl FnOnce(),
+    tick: impl FnOnce(chrono::DateTime<chrono::Utc>),
+) {
+    let started = now();
+    probe();
+    tick(started);
 }
 
 /// One request per connection, so the time limits count from here.

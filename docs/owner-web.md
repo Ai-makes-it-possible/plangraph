@@ -217,6 +217,17 @@ delivered are not sent. A delivery that fails never fails a save: the journal na
 tries again. Requests for more information, reminders and the order are not delivered; `plangraph owner
 answers` lists the open requests, and `--take <seq>` takes an answer or a request.
 
+### Notice readiness
+
+Set `pass_dir` to the folder this host's sessions use and `overseer_role` to the role
+that waits there. Readiness requires an active wait holding `ROLE.lock` and access to
+the files used for delivery. When no wait is active, a valid `ROLE.seen` mark provides
+the previous wait's end time.
+The service logs readiness at startup and when it changes after a delivery round. An unset
+`pass_dir` is reported even when delivery uses the default folder. Readiness is advisory, so
+the service continues saving answers and attempting delivery.
+See [the setup check](setup-components.md#owner-answer-notices).
+
 The page says at an answer `Saved`, `Delivered to <role> at <time>`, `Taken at <time>` or `Nobody has taken it
 yet, the overseer was told`. A take that the named session has recorded (`--take`) is said instead, until
 the asker has taken the line. For an answer of which the service says nothing, the page says whether the

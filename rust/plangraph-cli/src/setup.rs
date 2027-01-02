@@ -62,7 +62,7 @@ pub fn run(home: &Path, manifest: &str, mode: Mode) -> (i32, Vec<String>) {
     run_files(home, manifest, mode, None)
 }
 
-/// Dispatch fleet setup after validating identity, or run an explicit bootstrap or tool installer.
+/// Dispatch explicit checks and installers, or run fleet setup after validating identity.
 pub fn run_selected(
     home: &Path,
     manifest: &str,
@@ -82,14 +82,15 @@ pub fn run_selected(
     if component == Some(render::COMPONENT) && cfg!(target_os = "linux") {
         return render::run(home, mode);
     }
-    if component == Some(opencode::COMPONENT) {
-        return opencode::run(home, mode);
-    }
-    if component == Some("ci-dependencies") {
-        return ci_dependencies(mode);
-    }
-    if component == Some("bootstrap-files") {
-        return run(home, manifest, mode);
+    match component {
+        #[cfg(unix)]
+        Some(crate::owner_web::NOTICE_COMPONENT) if mode == Mode::Check => {
+            return crate::owner_web::check_notices(home);
+        }
+        Some(opencode::COMPONENT) => return opencode::run(home, mode),
+        Some("ci-dependencies") => return ci_dependencies(mode),
+        Some("bootstrap-files") => return run(home, manifest, mode),
+        _ => {}
     }
     if matches!(component, Some("rust-build" | "sccache" | "sccache-client")) {
         return run_files(home, manifest, mode, component);

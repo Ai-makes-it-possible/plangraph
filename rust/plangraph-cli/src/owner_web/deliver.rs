@@ -12,6 +12,8 @@ use pg_worker_core::turn_budget::{role, safe_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -30,6 +32,30 @@ struct Record {
     since: DateTime<Utc>,
     /// By item key, for the latest save that was sent.
     sent: BTreeMap<String, Sent>,
+}
+
+/// Check the delivery ledger and its lock without creating either.
+pub(super) fn check_record(folder: &Folder) -> Result<(), &'static str> {
+    let path = folder.0.join(RECORD);
+    atomic::check_lock_file(&path)
+        .map_err(|_| "owner-web.sent.json.plangraph-lock is not usable")?;
+    read_record(&path, folder::read)
+        .map(drop)
+        .map_err(|_| "owner-web.sent.json cannot be read")
+}
+
+/// Read the ledger, using the same format and missing-file handling for delivery and setup.
+fn read_record(
+    path: &Path,
+    read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
+) -> Result<Option<Record>, String> {
+    match read(path) {
+        Ok(text) => serde_json::from_slice(&text)
+            .map(Some)
+            .map_err(|error| format!("{RECORD} cannot be read: {error}")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{RECORD} cannot be read: {error}")),
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -122,14 +148,9 @@ impl Delivery {
         Ok(())
     }
 
+    /// Read what was sent through the delivery path.
     fn record(&self) -> Result<Option<Record>, String> {
-        match std::fs::read(self.folder.0.join(RECORD)) {
-            Ok(text) => serde_json::from_slice(&text)
-                .map(Some)
-                .map_err(|error| format!("{RECORD} cannot be read: {error}")),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("{RECORD} cannot be read: {error}")),
-        }
+        read_record(&self.folder.0.join(RECORD), |path| std::fs::read(path))
     }
 
     /// Send an answer whose time has come, or follow what was sent of it; true where the

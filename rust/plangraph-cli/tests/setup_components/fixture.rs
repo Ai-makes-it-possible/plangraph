@@ -112,7 +112,7 @@ printf 'mount\n' >> "$FIXTURE/calls"
     }
 
     /// Configure the shipped setup command with fixture-owned paths and identity.
-    fn command(&self, args: &[&str], identity: Option<&str>) -> Command {
+    pub(super) fn command(&self, args: &[&str], identity: Option<&str>) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         command
             .env_clear()

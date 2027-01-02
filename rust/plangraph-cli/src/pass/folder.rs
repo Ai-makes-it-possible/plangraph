@@ -2,13 +2,14 @@
 
 use crate::atomic;
 use pg_worker_core::run::record_io::ensure_private_dir;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const LOCK_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const SEEN: &str = "seen";
 
 /// A folder that holds `ROLE.events`, `ROLE.seen`, `ROLE.urgent` and `ROLE.lock`.
 #[derive(Clone, Debug)]
@@ -22,7 +23,7 @@ impl Folder {
 
     /// Whether a session of the role has waited or run something on this computer.
     pub fn knows(&self, role: &str) -> bool {
-        ["events", "seen", "lock"]
+        ["events", SEEN, "lock"]
             .iter()
             .any(|kind| self.file(role, kind).is_file())
     }
@@ -34,10 +35,46 @@ impl Folder {
 
     /// How many lines of the role's events it has seen.
     pub fn seen(&self, role: &str) -> usize {
-        read(&self.file(role, "seen"))
+        read(&self.file(role, SEEN))
             .ok()
-            .and_then(|bytes| String::from_utf8_lossy(&bytes).trim().parse().ok())
+            .and_then(|bytes| seen_count(&bytes))
             .unwrap_or(0)
+    }
+
+    /// The modification time of a valid seen mark, using the same file for both reads.
+    pub(crate) fn last_wait(&self, role: &str) -> io::Result<Option<SystemTime>> {
+        let path = self.file(role, SEEN);
+        let mut file = match open(OpenOptions::new().read(true), &path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        seen_count(&read_all(&mut file)?).ok_or(io::ErrorKind::InvalidData)?;
+        file.metadata()?.modified().map(Some)
+    }
+
+    /// Open the role's wait lock with the access used by the waiter.
+    pub(crate) fn open_wait_lock(&self, role: &str, create: bool) -> io::Result<File> {
+        open(
+            OpenOptions::new()
+                .write(true)
+                .create(create)
+                .truncate(false),
+            &self.file(role, "lock"),
+        )
+    }
+
+    /// A competing exclusive lock means a wait is active. An absent lock is idle.
+    pub(crate) fn wait_running(&self, role: &str) -> io::Result<bool> {
+        match self.open_wait_lock(role, false) {
+            Ok(lock) => match lock.try_lock() {
+                Ok(()) => Ok(false),
+                Err(TryLockError::WouldBlock) => Ok(true),
+                Err(TryLockError::Error(error)) => Err(error),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Whether the role has seen line `number`; a mark past the end is one of an older file.
@@ -61,6 +98,11 @@ impl Folder {
         }
         write_line(&path, &format!("{at} {rest}"))
     }
+}
+
+/// An empty or malformed mark does not record an event count.
+fn seen_count(bytes: &[u8]) -> Option<usize> {
+    String::from_utf8_lossy(bytes).trim().parse().ok()
 }
 
 /// The time of day that begins a line, in UTC.
@@ -89,8 +131,13 @@ pub fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
 
 /// The bytes of a file of a pass folder.
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    read_all(&mut open(OpenOptions::new().read(true), path)?)
+}
+
+/// Read all bytes from a file opened through the pass folder's rules.
+fn read_all(file: &mut File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    open(OpenOptions::new().read(true), path)?.read_to_end(&mut bytes)?;
+    file.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -131,12 +178,26 @@ fn find(path: &Path, rest: &str) -> io::Result<Option<usize>> {
     Ok(lines(path)?.iter().rposition(said).map(|place| place + 1))
 }
 
+/// Check an existing append destination with the writer's open flags, without creating it.
+pub(crate) fn check_append(path: &Path) -> io::Result<()> {
+    match open_append(path, false) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Open a line file for read and append, creating it only for an actual append.
+fn open_append(path: &Path, create: bool) -> io::Result<File> {
+    open(
+        OpenOptions::new().read(true).append(true).create(create),
+        path,
+    )
+}
+
 /// One write of one line, under the lock of the file.
 fn write_line(path: &Path, line: &str) -> io::Result<()> {
-    let mut file = open(
-        OpenOptions::new().read(true).append(true).create(true),
-        path,
-    )?;
+    let mut file = open_append(path, true)?;
     let mut whole = one_line(line);
     if file.seek(SeekFrom::End(0))? > 0 {
         file.seek(SeekFrom::End(-1))?;

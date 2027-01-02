@@ -1,0 +1,1 @@
+The owner write service reports notice readiness changes. `plangraph setup check --component pg-owner-web` names the selected settings file and reports whether the overseer's wait is active and the notice files can be used.

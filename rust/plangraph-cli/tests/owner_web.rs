@@ -23,6 +23,8 @@ mod lists;
 mod login_header;
 #[path = "owner_web/notes.rs"]
 mod notes;
+#[path = "owner_web/notice.rs"]
+mod notice;
 #[path = "owner_web/probe.rs"]
 mod probe;
 #[path = "owner_web/profiles.rs"]

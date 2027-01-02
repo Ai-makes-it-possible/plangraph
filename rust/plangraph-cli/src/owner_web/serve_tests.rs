@@ -3,6 +3,25 @@ use super::*;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// A save that becomes due during the startup probe stays eligible on the next tick.
+#[test]
+fn first_delivery_tick_keeps_answers_due_during_the_probe_eligible() {
+    use chrono::{DateTime, TimeDelta, Utc};
+    use std::cell::Cell;
+
+    let before = DateTime::<Utc>::UNIX_EPOCH;
+    let due = before + TimeDelta::seconds(1);
+    let clock = Cell::new(before);
+    first_delivery_tick(
+        || clock.get(),
+        || clock.set(due),
+        |since| {
+            assert_eq!(clock.get(), due);
+            assert!(since < due, "the first ledger would skip this answer");
+        },
+    );
+}
+
 /// Exercise admission even on a runner that cannot bind the service socket.
 #[test]
 fn missing_login_header_keeps_only_the_main_owner_writes() {
