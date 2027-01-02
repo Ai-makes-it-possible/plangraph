@@ -2,6 +2,8 @@
 use super::{build_bin, build_policy, policy_lease, CheckRunner, Checks, Lease, Policy, MANIFEST};
 use crate::{host_command, run::record_io};
 use serde::{Deserialize, Serialize};
+#[path = "writer_publish_cache.rs"]
+mod cache;
 #[path = "writer_publish_environment.rs"]
 mod environment;
 pub use environment::{default_scrub_words, private_remote, python_interpreter};
@@ -41,6 +43,8 @@ const STATUS_LIMIT: Duration = Duration::from_secs(20);
 const UNCHECKED: &str =
     "protected policy could not be checked in time (timed out); retry with the managed pre-push hook";
 const CI_MANIFEST: &str = "rust/plangraph-cli/Cargo.toml";
+const POLICY: &str = "pg-policy";
+const CI_CLI: &str = "plangraph";
 
 /// Run Git against its real objects and outside any Git environment inherited by a hook.
 pub fn publication_git(repository: &Path) -> Command {
@@ -424,20 +428,63 @@ fn prepare_in(
         .env_remove("PG_POLICY_BIN")
         .env("GIT_NO_REPLACE_OBJECTS", "1");
     let stage = home.map(|_| root.join(".git"));
+    let wants_ci = with_ci_cli && root.join(CI_MANIFEST).is_file();
+    // A program built from this very commit under these very settings is reused. The target the
+    // caller leased only names the drive: nothing is built in it.
+    let cache = setting(&cargo, "CARGO_TARGET_DIR").and_then(|target| {
+        let mut probe = duplicate(&cargo);
+        crate::rust_build::configure_policy_probe(&mut probe);
+        cache::Cache::beside(
+            Path::new(&target),
+            base,
+            cache::key_of(&probe, root).as_deref(),
+        )
+    });
+    let kept_policy = cache
+        .as_ref()
+        .and_then(|cache| cache.take(POLICY, stage.as_deref()));
+    let kept_ci = cache
+        .as_ref()
+        .filter(|_| wants_ci)
+        .and_then(|cache| cache.take(CI_CLI, stage.as_deref()));
+    // What is missing is built in a private folder beside the cache, never in the configured or
+    // leased target of a run, so no other Cargo run can replace what this build produces.
+    let private = (kept_policy.is_none() || (wants_ci && kept_ci.is_none()))
+        .then(|| private_build_dir(cache.as_ref(), root))
+        .transpose()?;
+    if let Some(folder) = &private {
+        cargo
+            .env("CARGO_TARGET_DIR", folder.path())
+            .env("CARGO_BUILD_BUILD_DIR", folder.path());
+    }
     // The legacy hook's preflight builds the CI CLI in its own temporary tree when
     // none is named; build it here, where the build lease is held and no clock runs.
-    let mut ci_builder =
-        (with_ci_cli && root.join(CI_MANIFEST).is_file()).then(|| duplicate(&cargo));
-    let executable = build_policy(&mut cargo, root, stage.as_deref())
-        .map_err(|error| format!("writer publication: {}", crate::redact::redact(&error)))?;
-    let ci_cli = match ci_builder.as_mut() {
-        Some(builder) => Some(
-            build_bin(builder, root, CI_MANIFEST, "plangraph", stage.as_deref()).map_err(
-                |error| format!("writer publication: {}", crate::redact::redact(&error)),
-            )?,
-        ),
-        None => None,
+    let mut ci_builder = (wants_ci && kept_ci.is_none()).then(|| duplicate(&cargo));
+    let executable = match kept_policy {
+        Some(program) => program,
+        None => {
+            let built = build_policy(&mut cargo, root, stage.as_deref()).map_err(|error| {
+                format!("writer publication: {}", crate::redact::redact(&error))
+            })?;
+            if let Some(cache) = &cache {
+                cache.keep(POLICY, &built);
+            }
+            built
+        }
     };
+    let ci_cli = match ci_builder.as_mut() {
+        Some(builder) => {
+            let built = build_bin(builder, root, CI_MANIFEST, CI_CLI, stage.as_deref()).map_err(
+                |error| format!("writer publication: {}", crate::redact::redact(&error)),
+            )?;
+            if let Some(cache) = &cache {
+                cache.keep(CI_CLI, &built);
+            }
+            Some(built)
+        }
+        None => kept_ci,
+    };
+    drop(private);
     let digest = digest(&executable)?;
     let ci_cli_path = ci_cli.as_ref().map(|path| path.to_path_buf());
     // Both staged programs are private copies and nothing after them reads the target: the
@@ -647,6 +694,31 @@ fn checkout_unchanged(checkout: &Path, limit: Duration) -> Result<bool, String> 
         Ok(output) => Ok(output.status.success() && output.stdout.is_empty()),
         Err(error) if error.kind() == io::ErrorKind::TimedOut => Err(UNCHECKED.into()),
         Err(_) => Ok(false),
+    }
+}
+
+/// A folder for one build, private to this user: inside the cache folder when there is one, else
+/// inside the private checkout.
+fn private_build_dir(
+    cache: Option<&cache::Cache>,
+    root: &Path,
+) -> Result<tempfile::TempDir, String> {
+    cache
+        .and_then(cache::Cache::build_dir)
+        .or_else(|| {
+            tempfile::Builder::new()
+                .prefix(".pg-build-")
+                .tempdir_in(root.join(".git"))
+                .ok()
+        })
+        .ok_or_else(|| "writer publication: cannot make a private build folder".to_owned())
+}
+
+/// A setting of the build: the command's own, else this process's.
+fn setting(cargo: &Command, name: &str) -> Option<std::ffi::OsString> {
+    match cargo.get_envs().find(|(key, _)| *key == name) {
+        Some((_, value)) => value.map(ToOwned::to_owned),
+        None => std::env::var_os(name),
     }
 }
 

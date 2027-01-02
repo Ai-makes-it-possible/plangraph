@@ -1,0 +1,413 @@
+//! Programs built from one protected commit, kept for the next publication of the same commit,
+//! and the private folders they are built in.
+//!
+//! One entry is one folder: the program, its digest and the key it was built under, made under a
+//! temporary name and published by one rename. A second writer of the same entry finds the name
+//! taken and drops its own folder. An entry is used only when every check holds on this reuse:
+//! the folders and files are the user's own, private, not links, the key is the present one and
+//! the program hashes to the digest stored beside it. Anything else is no entry, and the program
+//! is built anew.
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::{
+    fs,
+    fs::Metadata,
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    process::Command,
+    time::{Duration, SystemTime},
+};
+
+/// The folder beside the writer build target that holds every entry and every build folder.
+const FOLDER: &str = "writer-publication-programs";
+/// Entries kept, the most recently used first.
+#[cfg(unix)]
+pub(super) const KEEP: usize = 8;
+/// An entry unused for this long is removed, whatever the number.
+#[cfg(unix)]
+const MAX_AGE: Duration = Duration::from_secs(14 * 86_400);
+/// A folder of an unfinished build or entry older than this is a leftover.
+#[cfg(unix)]
+const LEFTOVER: Duration = Duration::from_secs(86_400);
+#[cfg(unix)]
+const VERSION_LIMIT: Duration = Duration::from_secs(20);
+
+pub(super) struct Cache {
+    root: PathBuf,
+    commit: String,
+    key: Option<String>,
+}
+
+impl Cache {
+    /// The cache beside the build target `target` for one protected commit. `key` names
+    /// everything that decides what the build produces, or is `None` when that cannot be known:
+    /// nothing is then reused or kept.
+    pub(super) fn beside(target: &Path, commit: &str, key: Option<&[u8]>) -> Option<Self> {
+        let parent = target.parent().filter(|parent| parent.is_dir())?;
+        Some(Self {
+            root: parent.join(FOLDER),
+            commit: commit.to_owned(),
+            key: key.map(|key| format!("{:x}", Sha256::digest(key))),
+        })
+    }
+
+    /// A folder for one build, private to this user, made inside the cache folder (on the
+    /// drive the leased target uses) and removed when dropped.
+    #[cfg(unix)]
+    pub(super) fn build_dir(&self) -> Option<tempfile::TempDir> {
+        self.ensure_root()?;
+        tempfile::Builder::new()
+            .prefix(".build-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&self.root)
+            .ok()
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn build_dir(&self) -> Option<tempfile::TempDir> {
+        None
+    }
+
+    /// The cache folder, made when it is missing and checked when it is there: nothing is made
+    /// through a link or in a folder of another user.
+    #[cfg(unix)]
+    fn ensure_root(&self) -> Option<()> {
+        match fs::symlink_metadata(&self.root) {
+            Ok(meta) => own_folder(&meta).then_some(()),
+            Err(_) => fs::DirBuilder::new().mode(0o700).create(&self.root).ok(),
+        }
+    }
+
+    fn entry(&self, name: &str) -> Option<PathBuf> {
+        let key = self.key.as_deref()?;
+        Some(
+            self.root
+                .join(format!("{}-{}-{name}", self.commit, &key[..16])),
+        )
+    }
+
+    /// A private copy of the program kept for this commit and key, or `None` when there is none
+    /// that passes every check.
+    #[cfg(unix)]
+    pub(super) fn take(&self, name: &str, stage: Option<&Path>) -> Option<tempfile::TempPath> {
+        let mut builder = tempfile::Builder::new();
+        builder
+            .prefix("pg-executable-")
+            .suffix(std::env::consts::EXE_SUFFIX);
+        let mut staged = stage
+            .map_or_else(|| builder.tempfile(), |dir| builder.tempfile_in(dir))
+            .ok()?;
+        self.copy_checked(name, &mut staged)?;
+        staged.flush().ok()?;
+        fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o700)).ok()?;
+        if let Ok(folder) = fs::File::open(self.entry(name)?) {
+            let _ = folder.set_modified(SystemTime::now());
+        }
+        // A warm key is reused again and again: the limits hold on a reuse as on a build.
+        self.prune();
+        Some(staged.into_temp_path())
+    }
+
+    /// Stream the program of an entry into `out` after every check of the entry, the digest last.
+    #[cfg(unix)]
+    fn copy_checked(&self, name: &str, out: &mut dyn Write) -> Option<()> {
+        fs::symlink_metadata(&self.root).ok().filter(own_folder)?;
+        let entry = self.entry(name)?;
+        let folder = fs::symlink_metadata(&entry).ok().filter(own_folder)?;
+        if SystemTime::now()
+            .duration_since(folder.modified().ok()?)
+            .is_ok_and(|age| age > MAX_AGE)
+        {
+            return None;
+        }
+        let private = |file: &str| {
+            fs::symlink_metadata(entry.join(file))
+                .ok()
+                .filter(own_file)
+                .map(|_| entry.join(file))
+        };
+        let listed = fs::symlink_metadata(private(name)?).ok()?;
+        let key = fs::read_to_string(private("key")?).ok()?;
+        if key.trim() != self.key.as_deref()? {
+            return None;
+        }
+        let expected = fs::read_to_string(private("digest")?)
+            .ok()?
+            .trim()
+            .to_owned();
+        let mut input = fs::File::open(entry.join(name)).ok()?;
+        let opened = input.metadata().ok()?;
+        if (opened.dev(), opened.ino()) != (listed.dev(), listed.ino()) {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        let mut bytes = [0; 64 * 1024];
+        loop {
+            let count = input.read(&mut bytes).ok()?;
+            if count == 0 {
+                break;
+            }
+            hash.update(&bytes[..count]);
+            out.write_all(&bytes[..count]).ok()?;
+        }
+        (format!("{:x}", hash.finalize()) == expected).then_some(())
+    }
+
+    /// Keep a copy of a program just built from this commit, and remove the entries past the
+    /// number and the age. A copy that cannot be kept safely is not kept.
+    #[cfg(unix)]
+    pub(super) fn keep(&self, name: &str, program: &Path) {
+        let _ = self.store(name, program);
+        self.prune();
+    }
+
+    /// Publish a whole entry by one rename. An entry already there that passes every check is
+    /// the other writer's and stays; one that does not is removed and replaced once.
+    #[cfg(unix)]
+    fn store(&self, name: &str, program: &Path) -> Option<()> {
+        let entry = self.entry(name)?;
+        self.ensure_root()?;
+        let folder = tempfile::Builder::new()
+            .prefix(".entry-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&self.root)
+            .ok()?;
+        let mut input = fs::File::open(program).ok()?;
+        let mut output = fs::OpenOptions::new();
+        output.write(true).create_new(true).mode(0o700);
+        let mut output = output.open(folder.path().join(name)).ok()?;
+        let mut hash = Sha256::new();
+        let mut bytes = [0; 64 * 1024];
+        loop {
+            let count = input.read(&mut bytes).ok()?;
+            if count == 0 {
+                break;
+            }
+            hash.update(&bytes[..count]);
+            output.write_all(&bytes[..count]).ok()?;
+        }
+        drop(output);
+        for (file, text) in [
+            ("digest", format!("{:x}\n", hash.finalize())),
+            ("key", format!("{}\n", self.key.as_deref()?)),
+        ] {
+            fs::write(folder.path().join(file), text).ok()?;
+            fs::set_permissions(folder.path().join(file), fs::Permissions::from_mode(0o600))
+                .ok()?;
+        }
+        for attempt in 0..2 {
+            if fs::rename(folder.path(), &entry).is_ok() {
+                return Some(());
+            }
+            if attempt == 0 && self.copy_checked(name, &mut std::io::sink()).is_some() {
+                return Some(());
+            }
+            if attempt == 0 {
+                let _ = fs::remove_dir_all(&entry);
+            }
+        }
+        None
+    }
+
+    /// Remove every entry beyond the `KEEP` most recently used, every one not used within
+    /// `MAX_AGE`, and the leftovers of builds and entries that never finished.
+    #[cfg(unix)]
+    fn prune(&self) {
+        // Nothing is listed or removed below a root that is a link, another user's or open.
+        if fs::symlink_metadata(&self.root)
+            .ok()
+            .filter(own_folder)
+            .is_none()
+        {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return;
+        };
+        let now = SystemTime::now();
+        let mut kept: Vec<(SystemTime, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(meta) = fs::symlink_metadata(entry.path()).ok().filter(own_folder) else {
+                continue;
+            };
+            let Ok(used) = meta.modified() else { continue };
+            let age = now.duration_since(used).unwrap_or_default();
+            if is_entry_name(&name) {
+                kept.push((used, entry.path()));
+            } else if (name.starts_with(".build-") || name.starts_with(".entry-")) && age > LEFTOVER
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        kept.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+        for (index, (used, path)) in kept.into_iter().enumerate() {
+            let old = now.duration_since(used).is_ok_and(|age| age > MAX_AGE);
+            if old || index >= KEEP {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn take(&self, _name: &str, _stage: Option<&Path>) -> Option<tempfile::TempPath> {
+        None
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn keep(&self, _name: &str, _program: &Path) {}
+}
+
+/// Everything that decides what a build of the checkout at `root` under `cargo` produces: the
+/// effective settings of the command, `cargo -vV` and `rustc -vV` of the compiler it really
+/// uses, and every Cargo configuration file that applies. `None` when any of it cannot be read.
+#[cfg(unix)]
+pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+    let mut settings: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+    for (name, value) in cargo.get_envs() {
+        match value {
+            Some(value) => settings.insert(name.to_owned(), value.to_owned()),
+            None => settings.remove(name),
+        };
+    }
+    let mut key = Vec::new();
+    let mut add = |label: &str, bytes: &[u8]| {
+        key.extend_from_slice(format!("{label}:{}:", bytes.len()).as_bytes());
+        key.extend_from_slice(bytes);
+        key.push(b'\n');
+    };
+    // The target folders differ on every build; everything else that names Cargo or the
+    // compiler (wrappers, target, flags, profiles, toolchain) counts.
+    for (name, value) in &settings {
+        let text = name.to_string_lossy();
+        let counts = (text.starts_with("CARGO") || text.starts_with("RUST"))
+            && !matches!(
+                &*text,
+                "CARGO_TARGET_DIR"
+                    | "CARGO_BUILD_BUILD_DIR"
+                    | "RUST_BACKTRACE"
+                    | "RUST_LIB_BACKTRACE"
+                    | "RUST_LOG"
+            );
+        if counts {
+            add(&text, value.as_encoded_bytes());
+        }
+    }
+    let version = |program: &std::ffi::OsStr| -> Option<Vec<u8>> {
+        let mut command = Command::new(program);
+        command.arg("-vV").current_dir(root);
+        for (name, value) in cargo.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        let output =
+            crate::host_command::capture_with_environment(&mut command, VERSION_LIMIT).ok()?;
+        let mut text = output.stdout;
+        text.extend_from_slice(&output.stderr);
+        (output.status.success() && !text.is_empty()).then_some(text)
+    };
+    add("cargo", &version(cargo.get_program())?);
+    let rustc = settings
+        .get(std::ffi::OsStr::new("RUSTC"))
+        .cloned()
+        .unwrap_or_else(|| "rustc".into());
+    add("rustc", &version(&rustc)?);
+    let home = settings
+        .get(std::ffi::OsStr::new("CARGO_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| {
+            settings
+                .get(std::ffi::OsStr::new("HOME"))
+                .map(|home| Path::new(home).join(".cargo"))
+        });
+    let mut files: Vec<PathBuf> = root
+        .ancestors()
+        .map(|folder| folder.join(".cargo"))
+        .chain(home)
+        .flat_map(|folder| [folder.join("config.toml"), folder.join("config")])
+        .collect();
+    let mut seen = 0;
+    while seen < files.len() {
+        let file = files[seen].clone();
+        seen += 1;
+        let bytes = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        add(&file.to_string_lossy(), &Sha256::digest(&bytes));
+        // A configuration file can include others, relative to its own folder.
+        if let Ok(value) = std::str::from_utf8(&bytes).ok()?.parse::<toml::Table>() {
+            let folder = file.parent()?;
+            let listed = match value.get("include") {
+                Some(toml::Value::Array(items)) => items.clone(),
+                Some(other) => vec![other.clone()],
+                None => Vec::new(),
+            };
+            for item in listed {
+                let path = match &item {
+                    toml::Value::String(path) => path.as_str(),
+                    toml::Value::Table(table) => table.get("path")?.as_str()?,
+                    _ => return None,
+                };
+                if files.len() > 64 {
+                    return None;
+                }
+                files.push(folder.join(path));
+            }
+        } else {
+            return None;
+        }
+    }
+    Some(key)
+}
+
+#[cfg(not(unix))]
+pub(super) fn key_of(_: &std::process::Command, _: &Path) -> Option<Vec<u8>> {
+    None
+}
+
+/// The name of an entry this cache made: a commit, 16 hexadecimal digits of the key and the
+/// program. Anything else in the folder is not ours to remove.
+#[cfg(unix)]
+fn is_entry_name(name: &str) -> bool {
+    let hex = |text: &str| text.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut parts = name.splitn(3, '-');
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(commit), Some(key), Some(program))
+            if matches!(commit.len(), 40 | 64)
+                && hex(commit)
+                && key.len() == 16
+                && hex(key)
+                && !program.is_empty()
+    )
+}
+
+/// A real folder (no link) of this user that nobody else can enter or change.
+#[cfg(unix)]
+fn own_folder(meta: &Metadata) -> bool {
+    // SAFETY: `geteuid` only reads the process's credentials.
+    meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o777 == 0o700
+}
+
+/// A plain file (no link, no second name) of this user that nobody else can read or change.
+#[cfg(unix)]
+fn own_file(meta: &Metadata) -> bool {
+    // SAFETY: `geteuid` only reads the process's credentials.
+    meta.is_file()
+        && meta.nlink() == 1
+        && meta.uid() == unsafe { libc::geteuid() }
+        && meta.mode() & 0o077 == 0
+}
+
+#[cfg(all(test, unix))]
+#[path = "writer_publish_cache_tests.rs"]
+mod tests;

@@ -295,8 +295,8 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
         tools.join("cargo"),
         br#"#!/bin/sh
 set -eu
-[ "$CARGO_TARGET_DIR" = "$PG_FIXTURE_TARGET" ]
-[ "$CARGO_BUILD_BUILD_DIR" = "$PG_FIXTURE_TARGET" ]
+[ "$CARGO_BUILD_BUILD_DIR" = "$CARGO_TARGET_DIR" ]
+[ "$CARGO_TARGET_DIR" != "$PG_FIXTURE_TARGET" ]
 [ "$PWD" != "$PG_FIXTURE_REPO" ]
 PG_FIXTURE_BUILD_TARGET="$PG_FIXTURE_TARGET" \
     "$PG_FIXTURE_TEST" --exact writer_provenance_managed_hook_prepares_policy_before_delegation --nocapture >&2

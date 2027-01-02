@@ -1,0 +1,1 @@
+Build the protected publication programs in a private folder beside a cache, under a clock that counts a stalled build and not the compiling, and reuse a program built from the same commit under the same compiler, flags and Cargo configuration.

@@ -305,8 +305,13 @@ fn writer_provenance_prepares_origin_relative_to_source() {
                 "-c",
                 concat!(
                     "alias.build=!f() { ",
-                    "test \"$CARGO_TARGET_DIR\" = \"$FIXTURE_EXPECTED\" && ",
-                    "test \"$CARGO_BUILD_BUILD_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                    // Both folders are one private folder of this build, never the leased target.
+                    "test \"$CARGO_BUILD_BUILD_DIR\" = \"$CARGO_TARGET_DIR\" && ",
+                    "test \"$CARGO_TARGET_DIR\" != \"$FIXTURE_EXPECTED\" && ",
+                    "test \"$CARGO_TARGET_DIR\" != caller-target && ",
+                    "{ test -z \"$FIXTURE_ROOT\" || case \"$CARGO_TARGET_DIR\" in ",
+                    "\"$FIXTURE_ROOT\"/.build-*) true;; *) false;; esac; } && ",
+                    "test -d \"$CARGO_TARGET_DIR\" && ",
                     // The build runs under the target's lease: the exclusive one is refused.
                     "{ test -z \"$FIXTURE_LOCK\" || ! flock -n -x \"$FIXTURE_LOCK\" true; } && ",
                     "pwd -P >> \"$FIXTURE_BUILD_DIRS\" && ",
@@ -331,6 +336,14 @@ fn writer_provenance_prepares_origin_relative_to_source() {
                     "".into()
                 },
             )
+            .env(
+                "FIXTURE_ROOT",
+                if cfg!(target_os = "linux") {
+                    fixture.join("writer-publication-programs").into_os_string()
+                } else {
+                    "".into()
+                },
+            )
             .env("FIXTURE_ARTIFACT", &cargo_json)
             .env("FIXTURE_BUILD_DIRS", fixture.join("build-dirs"));
         command
@@ -346,6 +359,13 @@ fn writer_provenance_prepares_origin_relative_to_source() {
             .is_some(),
         "the policy build lease is still held by the preparation: {}",
         crate::disk_runtime::lease_holder(&target)
+    );
+    // The private build folder ends with the preparation.
+    #[cfg(target_os = "linux")]
+    assert!(
+        fs::read_dir(fixture.join("writer-publication-programs"))
+            .map_or(true, |mut left| left.next().is_none()),
+        "a build folder is left"
     );
     fs::remove_file(&artifact).unwrap();
     assert_eq!(
@@ -420,6 +440,40 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     assert!(python_interpreter(&root, None)
         .unwrap_err()
         .contains("named user has no home directory"));
+    // A program built from this commit under the same settings is built once and then reused.
+    #[cfg(target_os = "linux")]
+    {
+        let counts = fixture.join("builds");
+        let policy = fixture.join("cached-policy");
+        fs::write(&policy, b"cached policy").unwrap();
+        let ci_cli = fixture.join("cached-ci-cli");
+        fs::write(&ci_cli, b"cached ci cli").unwrap();
+        let script = crate::executable_test_support::write_script(
+            fixture,
+            "cargo-stub",
+            &format!(
+                "#!/bin/sh\ncase \"$1\" in -vV) echo stub;; build) echo b >> '{}'; case \"$*\" in *pg-policy*) printf '%s\\n' '{}';; *) printf '%s\\n' '{}';; esac;; esac\n",
+                counts.display(),
+                artifact_row("pg-policy", &policy),
+                artifact_row("plangraph", &ci_cli)
+            ),
+        );
+        let stub = || {
+            let mut command = Command::new(&script);
+            command.env("RUSTC", &script);
+            command
+        };
+        let first = prepare_publication(&root, &base, stub()).unwrap();
+        let second = prepare_publication(&root, &base, stub()).unwrap();
+        assert_eq!(fs::read_to_string(&counts).unwrap().lines().count(), 2);
+        assert_eq!(
+            fs::read(second.ci_cli().unwrap()).unwrap(),
+            b"cached ci cli"
+        );
+        let again: Record = serde_json::from_slice(&fs::read(second.record()).unwrap()).unwrap();
+        assert_eq!(fs::read(again.executable).unwrap(), b"cached policy");
+        drop((first, second));
+    }
     drop(staged);
     assert!(!record.executable.exists());
     assert!(!record.checkout.exists());

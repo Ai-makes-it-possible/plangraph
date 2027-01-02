@@ -83,6 +83,14 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
             line.trim() == ".set_permissions(fs::Permissions::from_mode(0o755))?;"
         }
         "pg-spawnd/src/session/storage.rs" => line.trim() == ".mode(0o700)",
+        // The publication cache makes private folders and files (owner only) for the programs it
+        // keeps; its tests make the folders a reuse must find. No fixture executable is written.
+        "worker-core/src/writer_publish_cache.rs"
+        | "worker-core/src/writer_publish_cache_tests.rs" => {
+            line.contains("mode(0o700)")
+                || line.contains("from_mode(0o700)")
+                || line.contains("from_mode(0o600)")
+        }
         // The oversight inbox creates private directories, not executables.
         "plangraph-cli/src/oversight/inbox.rs" => line.trim() == "builder.mode(0o700);",
         // OpenHands repairs directory permissions and exercises that repair on an exposed directory.
