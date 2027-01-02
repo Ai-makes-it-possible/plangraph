@@ -295,7 +295,7 @@ pub(super) fn settle_at(
         if let Some(candidate) = candidate {
             let (mut checks, budget) = read_checks(results)?;
             record_failed_exit(&mut checks, status);
-            record_order(root, head, results, status);
+            record_order(root, head, &checks, status);
             return super::lane_gate::settle_candidate(
                 root, head, candidate, tree, &checks, budget, status,
             );
@@ -303,7 +303,7 @@ pub(super) fn settle_at(
         if let Some(base) = lane_base {
             let (mut checks, budget) = read_checks(results)?;
             record_failed_exit(&mut checks, status);
-            record_order(root, head, results, status);
+            // The lane gate runs no tests: its result is not a test run of the order.
             return super::lane_gate::settle_lane(root, head, base, tree, &checks, budget, status);
         }
     }
@@ -311,13 +311,11 @@ pub(super) fn settle_at(
 }
 
 /// The green or red result of this run is part of the order of the head (review, then tests).
-fn record_order(root: &Path, head: &str, results: &Path, status: ExitStatus) {
+fn record_order(root: &Path, head: &str, checks: &[receipt::Check], status: ExitStatus) {
     if status.code() == Some(receipt::BUSY_EXIT) {
         return;
     }
-    let labels: Vec<String> = read_checks(results)
-        .map(|(checks, _)| checks.into_iter().map(|check| check.label).collect())
-        .unwrap_or_default();
+    let labels: Vec<String> = checks.iter().map(|check| check.label.clone()).collect();
     pg_worker_core::review_order::record_run(root, head, status.success(), &labels);
 }
 
@@ -335,8 +333,8 @@ pub(super) fn settle(
             "{POOL_BUSY}: nothing checked; no receipt for {head}"
         ));
     }
-    record_order(root, head, results, status);
     record_failed_exit(&mut checks, status);
+    record_order(root, head, &checks, status);
     // Publish the outcome of completed or failed checks so push and review can read it.
     match tree {
         Some(tree) => receipt::publish_owned(root, head, tree, &checks, budget)?,
