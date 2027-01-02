@@ -94,7 +94,8 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         ),
         "worker-core/src/writer_publish_cache_tests.rs" => matches!(
             line.trim(),
-            ".mode(0o700)" | "fs::DirBuilder::new().mode(0o700).create(folder).unwrap();"
+            "fs::DirBuilder::new().mode(0o700).create(root).unwrap();"
+                | "fs::DirBuilder::new().mode(0o700).create(folder).unwrap();"
         ),
         // The oversight inbox creates private directories, not executables.
         "plangraph-cli/src/oversight/inbox.rs" => line.trim() == "builder.mode(0o700);",
@@ -356,6 +357,7 @@ fn the_cache_exemptions_cover_only_their_own_lines() {
             "fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();",
             "OpenOptions::new().write(true).create_new(true).mode(0o700).open(&script)",
             ".permissions(fs::Permissions::from_mode(0o700)); // .mode(0o700)",
+            ".mode(0o700)",
         ] {
             assert!(!mode_is_not_a_fixture_write(file, fixture), "{file}: {fixture}");
         }

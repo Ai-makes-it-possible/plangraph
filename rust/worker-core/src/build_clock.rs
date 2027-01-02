@@ -268,8 +268,10 @@ fn stop_outside(target: &[PathBuf]) {
                 .then_some(pid)
         })
         .collect();
+    let pids = with_descendants(pids);
     for pid in &pids {
-        // SAFETY: `compiles_into` found this process as one of this user's compilers.
+        // SAFETY: `compiles_into` found the first of these as one of this user's compilers; the
+        // others are its descendants (a linker it started).
         unsafe {
             libc::kill(*pid as i32, libc::SIGKILL);
         }
@@ -285,6 +287,33 @@ fn stop_outside(target: &[PathBuf]) {
     while pids.iter().any(running) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// `pids` and every process below them, by parent.
+#[cfg(target_os = "linux")]
+fn with_descendants(mut pids: Vec<u32>) -> Vec<u32> {
+    let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
+            let text = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            let parent = text.rsplit_once(')')?.1.split_whitespace().nth(1)?;
+            Some((pid, parent.parse().ok()?))
+        })
+        .collect();
+    let mut seen = 0;
+    while seen < pids.len() {
+        let parent = pids[seen];
+        seen += 1;
+        for (pid, _) in parents.iter().filter(|(_, up)| *up == parent) {
+            if !pids.contains(pid) {
+                pids.push(*pid);
+            }
+        }
+    }
+    pids
 }
 
 #[cfg(not(target_os = "linux"))]

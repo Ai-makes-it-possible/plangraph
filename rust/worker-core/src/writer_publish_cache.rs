@@ -243,6 +243,9 @@ impl Cache {
         {
             return;
         }
+        // Selection and removal happen under the lock that orders replacements: an entry
+        // chosen as expired is not replaced by a writer before it is removed.
+        let Some(_lock) = self.lock() else { return };
         let Ok(entries) = fs::read_dir(&self.root) else {
             return;
         };

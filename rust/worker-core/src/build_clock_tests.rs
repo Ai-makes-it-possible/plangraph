@@ -113,6 +113,43 @@ fn a_timeout_stops_the_compiler_outside_the_group_for_this_target() {
     assert!(ended.is_some(), "the compiler still runs");
 }
 
+/// A linker the outside compiler started does not outlive the stopped build.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_timeout_stops_what_the_outside_compiler_started() {
+    use std::os::unix::process::CommandExt;
+    let target = tempfile::tempdir().unwrap();
+    let pid_file = target.path().join("linker-pid");
+    let script = format!(
+        "sleep 60 & echo $! > {}; end=$(( $(date +%s) + 60 )); while [ $(date +%s) -lt $end ]; do :; done",
+        pid_file.display()
+    );
+    let mut outside = Command::new("sh");
+    outside
+        .args(["-c", &script, "rustc", "--out-dir"])
+        .arg(target.path().join("deps"))
+        .process_group(0);
+    let mut outside = outside.spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while !pid_file.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let linker = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let mut command = shell("sleep 30");
+    command.env("CARGO_TARGET_DIR", target.path());
+    let error = run(&mut command, FAR, SECOND * 2).unwrap_err();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+    let gone = std::fs::read_to_string(format!("/proc/{linker}/stat")).map_or(true, |text| {
+        text.rsplit_once(") ").is_some_and(|r| r.1.starts_with('Z'))
+    });
+    assert!(gone, "the linker {linker} still runs");
+}
+
 /// The separate build folder counts like the target, and a relative folder is taken from the
 /// command's own working folder even when that is relative itself.
 #[cfg(target_os = "linux")]

@@ -52,7 +52,10 @@ fn an_entry_is_one_folder_of_three_files_and_no_temporary_folder_stays() {
     let cache = cache_in(parent.path(), b"one");
     cache.keep("tool", &built(parent.path(), b"program"));
     let root = parent.path().join(FOLDER);
-    let entries = names(&root);
+    let entries: Vec<String> = names(&root)
+        .into_iter()
+        .filter(|name| name != ".lock")
+        .collect();
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert!(is_entry_name(&entries[0]), "{entries:?}");
     assert_eq!(names(&root.join(&entries[0])), ["digest", "key", "tool"]);
@@ -65,7 +68,30 @@ fn the_loser_of_two_writers_keeps_the_first_entry_and_drops_its_own() {
     cache.keep("tool", &built(parent.path(), b"first"));
     cache.keep("tool", &built(parent.path(), b"second"));
     assert_eq!(bytes(&cache).as_deref(), Some(&b"first"[..]));
-    assert_eq!(names(&parent.path().join(FOLDER)).len(), 1);
+    let left: Vec<String> = names(&parent.path().join(FOLDER))
+        .into_iter()
+        .filter(|name| name != ".lock")
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[test]
+fn pruning_waits_for_the_lock_of_replacements() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = cache_in(parent.path(), b"one");
+    cache.keep("tool", &built(parent.path(), b"program"));
+    let lock = cache.lock().unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            cache.prune();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!done.load(std::sync::atomic::Ordering::SeqCst));
+        drop(lock);
+    });
+    assert!(done.load(std::sync::atomic::Ordering::SeqCst));
 }
 
 #[test]
@@ -112,10 +138,8 @@ fn a_build_folder_is_private_inside_the_cache_folder_and_ends_with_the_build() {
 fn the_number_the_age_and_the_leftovers_are_limited() {
     let parent = tempfile::tempdir().unwrap();
     let cache = cache_in(parent.path(), b"one");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&cache.root)
-        .unwrap();
+    let root = &cache.root;
+    fs::DirBuilder::new().mode(0o700).create(root).unwrap();
     let mut made = Vec::new();
     for index in 0..KEEP + 2 {
         let name = format!("{index:040x}-0123456789abcdef-tool");

@@ -363,8 +363,9 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     // The private build folder ends with the preparation.
     #[cfg(target_os = "linux")]
     assert!(
-        fs::read_dir(fixture.join("writer-publication-programs"))
-            .map_or(true, |mut left| left.next().is_none()),
+        fs::read_dir(fixture.join("writer-publication-programs")).map_or(true, |left| left
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with(".build-"))),
         "a build folder is left"
     );
     fs::remove_file(&artifact).unwrap();
