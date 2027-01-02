@@ -134,15 +134,19 @@ fn serve_with_fallback(
         let overseer = config.overseer_role.clone();
         std::thread::spawn(move || {
             let status = || notice::status(pass_dir.as_deref(), &overseer);
-            status().note(&mut previous);
+            first_delivery_tick(
+                chrono::Utc::now,
+                || status().note(&mut previous),
+                |now| delivery.tick(now),
+            );
             loop {
-                delivery.tick(chrono::Utc::now());
                 status().note(&mut previous);
                 std::thread::sleep(TICK);
+                delivery.tick(chrono::Utc::now());
             }
         });
     } else {
-        notice::Status::Unset.note(&mut previous);
+        notice::status(pass_dir.as_deref(), &config.overseer_role).note(&mut previous);
     }
     let service = Arc::new(Service {
         config,
@@ -173,6 +177,17 @@ fn serve_with_fallback(
             tokio::spawn(connection(service.clone(), stream));
         }
     })
+}
+
+/// Anchor a new ledger before the probe, so answers that mature during it remain eligible.
+fn first_delivery_tick(
+    now: impl FnOnce() -> chrono::DateTime<chrono::Utc>,
+    probe: impl FnOnce(),
+    tick: impl FnOnce(chrono::DateTime<chrono::Utc>),
+) {
+    let started = now();
+    probe();
+    tick(started);
 }
 
 /// One request per connection, so the time limits count from here.

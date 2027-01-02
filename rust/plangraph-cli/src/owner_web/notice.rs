@@ -1,6 +1,8 @@
 //! Read-only readiness for owner answer notices.
-use super::Config;
-use crate::pass::folder::{self, Folder};
+use super::{deliver, Config};
+use crate::atomic;
+use crate::pass::folder::{self, Folder, SEEN};
+use chrono::{DateTime, SecondsFormat, Utc};
 use pg_worker_core::turn_budget::safe_name;
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
@@ -9,40 +11,36 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 pub(crate) const NOTICE_COMPONENT: &str = "pg-owner-web";
-// Only a completed wait writes this mark. Delivery itself appends to events.
-const SEEN: &str = "seen";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
-    Unset,
-    Unreadable,
-    Unwritable,
-    NoRole,
-    UnknownOverseer,
+    Unknown(&'static str),
+    Ended(DateTime<Utc>),
     Ready,
 }
 
 impl Status {
-    /// Report only the affected setting and what is wrong with it.
-    fn message(self) -> &'static str {
+    /// Report the affected setting or the time of the last completed wait.
+    fn message(self) -> String {
         match self {
-            Self::Unset => "pass_dir is not set",
-            Self::Unreadable => "pass_dir does not exist or cannot be read",
-            Self::Unwritable => "pass_dir cannot be written",
-            Self::NoRole => "pass_dir has no known role",
-            Self::UnknownOverseer => "overseer_role is not known",
-            Self::Ready => "ready",
+            Self::Unknown(reason) => format!("unknown: {reason}"),
+            Self::Ended(at) => format!(
+                "unknown: last wait ended at {}, none runs now",
+                at.to_rfc3339_opts(SecondsFormat::Secs, true)
+            ),
+            Self::Ready => "ready".into(),
         }
+    }
+
+    /// Record a transition and render just the transitions for the service journal.
+    fn transition(self, previous: &mut Option<Self>) -> Option<String> {
+        (previous.replace(self) != Some(self)).then(|| self.message())
     }
 
     /// Log the initial result and transitions, including recovery.
     pub(super) fn note(self, previous: &mut Option<Self>) {
-        if previous.replace(self) != Some(self) {
-            let _ = writeln!(
-                io::stderr().lock(),
-                "owner-web: notice delivery: {}",
-                self.message()
-            );
+        if let Some(message) = self.transition(previous) {
+            let _ = writeln!(io::stderr().lock(), "owner-web: notice delivery: {message}");
         }
     }
 }
@@ -56,73 +54,110 @@ fn allows(path: &Path, mode: libc::c_int) -> bool {
     unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), mode, libc::AT_EACCESS) == 0 }
 }
 
-/// Check the access append needs for an existing events file, without creating or writing it.
-fn events_writable(folder: &Folder, role: &str) -> bool {
+/// Check notification I/O using the same file and lock access as the append and wait paths.
+fn check_io(folder: &Folder, role: &str) -> Result<(), &'static str> {
     let events = folder.file(role, "events");
-    match folder::open(OpenOptions::new().read(true).append(true), &events) {
-        Ok(_) => true,
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    atomic::check_lock_file(&events).map_err(|_| "ROLE.events.plangraph-lock is not usable")?;
+    folder::check_append(&events).map_err(|_| "ROLE.events cannot be appended to")?;
+    let urgent = folder.file(role, "urgent");
+    atomic::check_lock_file(&urgent).map_err(|_| "ROLE.urgent.plangraph-lock is not usable")?;
+    folder::check_append(&urgent).map_err(|_| "ROLE.urgent cannot be appended to")?;
+    match folder::open(
+        OpenOptions::new().read(true),
+        &folder.file(role, "urgent.taken"),
+    ) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err("ROLE.urgent.taken cannot be read"),
     }
+    atomic::regular(&folder.file(role, SEEN)).map_err(|_| "ROLE.seen cannot be replaced")?;
+    deliver::check_record(folder)
 }
 
-/// Inspect the configured pass folder for a session's completed wait and append access.
+/// Inspect the explicit pass folder for usable notice files and a live wait.
 pub(super) fn status(pass_dir: Option<&Path>, overseer_role: &str) -> Status {
-    let Some(path) = pass_dir else {
-        return Status::Unset;
-    };
-    if !allows(path, libc::R_OK | libc::X_OK) {
-        return Status::Unreadable;
-    }
-    let Ok(entries) = fs::read_dir(path) else {
-        return Status::Unreadable;
-    };
-    if !allows(path, libc::W_OK) {
-        return Status::Unwritable;
-    }
-    let folder = Folder(path.to_path_buf());
-    let overseer_mark = folder.file(overseer_role, SEEN);
-    let mut status = Status::NoRole;
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return Status::Unreadable;
-        };
-        let name = entry.file_name();
-        if !name
-            .to_str()
-            .and_then(|name| name.rsplit_once('.'))
-            .is_some_and(|(role, kind)| kind == SEEN && safe_name(role))
-        {
-            continue;
-        };
-        match entry.file_type() {
-            Ok(kind) if kind.is_file() => {}
-            Ok(_) => continue,
-            Err(_) => return Status::Unreadable,
-        }
-        if Some(name.as_os_str()) == overseer_mark.file_name() {
-            return if events_writable(&folder, overseer_role) {
-                Status::Ready
-            } else {
-                Status::Unwritable
-            };
-        }
-        status = Status::UnknownOverseer;
-    }
-    status
+    inspect(pass_dir, overseer_role).unwrap_or_else(Status::Unknown)
 }
 
-/// Setup checks the installed settings and reports a single readiness result.
+/// Inspect prerequisites before treating a held lock as evidence of readiness.
+fn inspect(pass_dir: Option<&Path>, overseer_role: &str) -> Result<Status, &'static str> {
+    const UNREADABLE: &str = "pass_dir does not exist or cannot be read";
+    let path = pass_dir.ok_or("pass_dir is not set")?;
+    if !allows(path, libc::R_OK | libc::X_OK) {
+        return Err(UNREADABLE);
+    }
+    let entries = fs::read_dir(path).map_err(|_| UNREADABLE)?;
+    if !allows(path, libc::W_OK) {
+        return Err("pass_dir cannot be written");
+    }
+
+    let folder = Folder(path.to_path_buf());
+    check_io(&folder, overseer_role)?;
+    if folder
+        .wait_running(overseer_role)
+        .map_err(|_| "ROLE.lock is not usable")?
+    {
+        return Ok(Status::Ready);
+    }
+    let last_wait = folder
+        .last_wait(overseer_role)
+        .map_err(|_| "ROLE.seen is empty, malformed or unreadable")?;
+    if let Some(at) = last_wait {
+        return Ok(Status::Ended(at.into()));
+    }
+    for entry in entries {
+        let name = entry.map_err(|_| UNREADABLE)?.file_name();
+        if let Some((role, SEEN)) = name.to_str().and_then(|name| name.rsplit_once('.')) {
+            if role != overseer_role
+                && safe_name(role)
+                && folder.last_wait(role).is_ok_and(|at| at.is_some())
+            {
+                return Err("overseer_role is not known");
+            }
+        }
+    }
+    Err("pass_dir has no known role")
+}
+
+/// Setup reports the resolved settings file and its readiness result.
 pub(crate) fn check_notices(home: &Path) -> (i32, Vec<String>) {
-    let row = |message: &str| vec![format!("{NOTICE_COMPONENT} {message}")];
-    let config = Config::load_for_setup(home).and_then(|config| {
+    let env = match crate::env::configured_process() {
+        Ok(env) => env,
+        Err(error) => return (2, vec![format!("{NOTICE_COMPONENT} unknown: {error}")]),
+    };
+    let file = Config::settings_path(home, &env);
+    let config = Config::load_for_setup(&file, home).and_then(|config| {
         config.check_proxy_uid()?;
         Ok(config)
     });
-    match config {
+    let (code, message) = match config {
         Ok(config) => {
             let status = status(config.pass_dir.as_deref(), &config.overseer_role);
-            (i32::from(status != Status::Ready), row(status.message()))
+            (i32::from(status != Status::Ready), status.message())
         }
-        Err(error) => (2, row(&error)),
+        Err(error) => (2, format!("unknown: {error}")),
+    };
+    (
+        code,
+        vec![format!("{NOTICE_COMPONENT} {message} (config {file:?})")],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Status;
+
+    /// A completed probe of the same restored state adds no duplicate journal entry.
+    #[test]
+    fn repeated_ready_probe_does_not_log_another_transition() {
+        let mut previous = None;
+        assert!(Status::Unknown("fixture folder")
+            .transition(&mut previous)
+            .is_some());
+        assert_eq!(
+            Status::Ready.transition(&mut previous).as_deref(),
+            Some("ready")
+        );
+        assert_eq!(Status::Ready.transition(&mut previous), None);
     }
 }

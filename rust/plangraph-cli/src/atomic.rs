@@ -1,16 +1,16 @@
 //! Same-directory atomic replacement. The caller holds a per-target lock.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Create a new file with private permissions on Unix.
 pub fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    options.mode(0o600);
     options
 }
 
@@ -71,6 +71,7 @@ fn lock_with(path: &Path, after_check: impl FnOnce(&Path)) -> io::Result<File> {
     lock_within(path, after_check, LOCK_WAIT)
 }
 
+/// Acquire a lock within the budget and confirm the name still identifies the held file.
 fn lock_within(
     path: &Path,
     after_check: impl FnOnce(&Path),
@@ -79,41 +80,9 @@ fn lock_within(
     let lock_path = lock_path(path)?;
     regular(&lock_path)?;
     after_check(&lock_path);
-    let mut options = private_options();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        };
-        options
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
-    }
-    let file = match options.open(&lock_path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            options.create_new(false).open(&lock_path)?
-        }
-        Err(e) => return Err(e),
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return Err(io::Error::other("invalid lock file"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SAFETY: geteuid is a read-only identity query.
-        if metadata.nlink() != 1 || metadata.uid() != unsafe { libc::geteuid() } {
-            return Err(io::Error::other("invalid lock ownership or links"));
-        }
-    }
+    let (file, metadata) = open_lock_file(&lock_path, true)?;
+    #[cfg(not(unix))]
+    let _ = metadata;
     let deadline = std::time::Instant::now() + wait;
     loop {
         match file.try_lock() {
@@ -127,7 +96,6 @@ fn lock_within(
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let current = fs::symlink_metadata(&lock_path)?;
         if current.file_type().is_symlink()
             || current.dev() != metadata.dev()
@@ -139,6 +107,52 @@ fn lock_within(
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     Ok(file)
+}
+
+/// Check the lock file using the writer's access and ownership rules without creating it.
+#[cfg(unix)]
+pub(crate) fn check_lock_file(path: &Path) -> io::Result<()> {
+    let path = lock_path(path)?;
+    match open_lock_file(&path, false) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Open and validate the lock file, creating it only for acquisition.
+fn open_lock_file(path: &Path, create: bool) -> io::Result<(File, fs::Metadata)> {
+    let mut options = private_options();
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        options
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let file = match options.create_new(create).open(path) {
+        Err(e) if create && e.kind() == io::ErrorKind::AlreadyExists => {
+            options.create_new(false).open(path)?
+        }
+        result => result?,
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(io::Error::other("invalid lock file"));
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid is a read-only identity query.
+        if metadata.nlink() != 1 || metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::other("invalid lock ownership or links"));
+        }
+    }
+    Ok((file, metadata))
 }
 
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -196,7 +210,6 @@ pub(crate) fn publish_executable_with(
 /// Set the executable mode on a staged file before publication.
 #[cfg(unix)]
 fn set_executable(file: &File) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     file.set_permissions(fs::Permissions::from_mode(0o755))
 }
 

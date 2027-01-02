@@ -22,7 +22,7 @@ user only.
 | File | Holds |
 | --- | --- |
 | `ROLE.events` | One line per event, `HH:MM` in UTC first. |
-| `ROLE.seen` | How many of these lines the role has read. |
+| `ROLE.seen` | How many of these lines the role has read. Its modification time records the end of the wait. |
 | `ROLE.urgent` | Lines that end a wait at once. |
 | `ROLE.urgent.taken` | Urgent lines that a wait is printing. |
 | `ROLE.lock` | Held by the one wait of the role. |

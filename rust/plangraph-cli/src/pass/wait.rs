@@ -1,9 +1,9 @@
 //! `pass wait`: one wait per role, to the next full step of the clock or until it is urgent.
 
-use super::folder::{self, Folder};
+use super::folder::{self, Folder, SEEN};
 use crate::atomic;
 use chrono::Utc;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
@@ -43,11 +43,9 @@ fn own_file(path: &Path) -> bool {
 pub fn wait(folder: &Folder, role: &str, minutes: u64) -> Result<(), String> {
     let failed = |what: &str, error: std::io::Error| format!("{what}: {error}");
     folder.create().map_err(|e| failed("the pass folder", e))?;
-    let lock = folder::open(
-        File::options().create(true).write(true).truncate(false),
-        &folder.file(role, "lock"),
-    )
-    .map_err(|e| failed("the lock of the role", e))?;
+    let lock = folder
+        .open_wait_lock(role, true)
+        .map_err(|e| failed("the lock of the role", e))?;
     lock.try_lock()
         .map_err(|_| format!("a wait for {role} runs already"))?;
     let now = || Utc::now().timestamp().max(0) as u64;
@@ -84,7 +82,7 @@ pub fn wait(folder: &Folder, role: &str, minutes: u64) -> Result<(), String> {
     }
     out.flush().map_err(said)?;
     atomic::write(
-        &folder.file(role, "seen"),
+        &folder.file(role, SEEN),
         format!("{}\n", events.len()).as_bytes(),
     )
     .map_err(|e| failed("the seen mark", e))?;

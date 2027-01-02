@@ -70,14 +70,17 @@ reports `out-of-scope`.
 
 ## Owner answer notices
 
-Run `plangraph setup check --component pg-owner-web` as the service user. The
-check reads the installed `owner-web.toml` resolved by `plangraph owner serve`.
-Exit 0 means the service can list, search and write the configured pass folder,
-the overseer role has a completed wait's `ROLE.seen` mark there, and any
-existing events file for that role can be appended to.
-Exit 1 names the notice setting that needs attention. Exit 2 names a settings
-file or validation problem. The check leaves the pass folder untouched and
-omits setting values from its output.
+Run `plangraph setup check --component pg-owner-web` as the service user with
+the service unit's environment, including `XDG_CONFIG_HOME` and
+`PLANGRAPH_ENV_FILE`. A different environment can select a different file.
+The check prints the resolved path of `owner-web.toml`.
+
+Exit 0 reports `ready` when the service can use the configured pass folder,
+notice files and locks, read any existing delivery ledger, and see an active
+wait holding the overseer role's lock. Exit 1 reports `unknown` with the
+reason. A valid seen mark without an active wait supplies the last wait's
+end time. Exit 2 reports `unknown` with a settings error. The check leaves the pass folder
+untouched and omits the contents of the settings file.
 
 ## Work places
 

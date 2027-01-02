@@ -1,10 +1,12 @@
 use super::support::{answer, call, config_text, own_uid, Web};
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use plangraph_cli::owner_web::{Config, Delivery};
 use serde_json::json;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Save through the service in all three states and confirm the stored Keeper message.
@@ -68,7 +70,7 @@ fn wait_for_role(home: &Path, pass: &Path, role: &str) {
     }
 }
 
-/// Fallback delivery appends events, while a completed wait establishes readiness.
+/// Fallback delivery appends events, while a completed wait records only its end time.
 #[test]
 fn owner_web_fallback_delivery_does_not_make_the_overseer_known() {
     let web = Web::new();
@@ -86,20 +88,34 @@ fn owner_web_fallback_delivery_does_not_make_the_overseer_known() {
         assert!(output.stderr.is_empty(), "{output:?}");
         assert_eq!(
             output.stdout,
-            format!("pg-owner-web {expected}\n").as_bytes()
+            format!(
+                "pg-owner-web {expected} (config {:?})\n",
+                home.join(".config/plangraph/owner-web.toml")
+            )
+            .as_bytes()
         );
     };
     let start = Utc::now();
     delivery.tick(start);
-    check(1, "overseer_role is not known");
+    check(1, "unknown: overseer_role is not known");
     let (status, reply) = web.answer(1, "demo:ASK", &["a"], "Fixture answer", 0);
     assert_eq!(status, 200, "{reply}");
     delivery.tick(Utc::now() + TimeDelta::minutes(6));
     let events = fs::read_to_string(pass.join("overseer.events")).unwrap();
     assert!(events.contains("owner answer demo:ASK"));
-    check(1, "overseer_role is not known");
+    check(1, "unknown: overseer_role is not known");
     wait_for_role(home, &pass, "overseer");
-    check(0, "ready");
+    check(1, &last_wait(&pass));
+}
+
+/// Read the timestamp recorded by a real completed wait for the expected report.
+fn last_wait(pass: &Path) -> String {
+    let modified = fs::metadata(pass.join("overseer.seen"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let at = DateTime::<Utc>::from(modified).to_rfc3339_opts(SecondsFormat::Secs, true);
+    format!("unknown: last wait ended at {at}, none runs now")
 }
 
 struct Service(Child);
@@ -146,11 +162,11 @@ fn owner_web_service_reports_unset_with_a_usable_default_pass_folder() {
     });
     assert_eq!(
         fs::read_to_string(log).unwrap(),
-        "owner-web: notice delivery: pass_dir is not set\n"
+        "owner-web: notice delivery: unknown: pass_dir is not set\n"
     );
 }
 
-/// The running service logs the transition to ready only once across delivery rounds.
+/// The running service sees the first live wait and completes another probe after recovery.
 #[test]
 fn owner_web_service_reports_readiness_recovery_once() {
     let web = Web::new();
@@ -158,18 +174,49 @@ fn owner_web_service_reports_readiness_recovery_once() {
     let pass = home.join("fixture-pass");
     wait_for_role(home, &pass, "writer");
     settings(&web, &format!("pass_dir = {pass:?}\n"));
-    let log = home.join("recovery.log");
-    let read = || fs::read_to_string(&log).unwrap();
-    let unknown = "owner-web: notice delivery: overseer_role is not known\n";
-    let ready = "owner-web: notice delivery: ready\n";
-    let mut service = service(home, &log);
-    until(Duration::from_secs(10), || read().contains(unknown));
-    wait_for_role(home, &pass, "overseer");
-    until(Duration::from_secs(40), || read().contains(ready));
-    let requests = web.keeper().asked.len();
-    // Observe another 30-second delivery round with the same settings and pass files.
-    std::thread::sleep(Duration::from_secs(35));
+    let mut service = Service(
+        command(home, &["owner", "serve"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stderr = service.0.stderr.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    let _reader = std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            if send.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let expect = |limit, status: &str| {
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(limit)).unwrap(),
+            format!("owner-web: notice delivery: {status}")
+        );
+    };
+    expect(10, "unknown: overseer_role is not known");
+    let mut waiter = Service(
+        command(home, &["pass", "wait", "--dir"])
+            .arg(&pass)
+            .arg("overseer")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    expect(55, "ready");
+    assert!(!pass.join("overseer.seen").exists());
+    let wake = command(home, &["pass", "note", "--dir"])
+        .arg(&pass)
+        .args(["overseer", "fixture", "--urgent"])
+        .output()
+        .unwrap();
+    assert!(wake.status.success(), "{wake:?}");
+    let ended = receive.recv_timeout(Duration::from_secs(55)).unwrap();
+    assert_eq!(
+        ended,
+        format!("owner-web: notice delivery: {}", last_wait(&pass))
+    );
+    assert!(waiter.0.wait().unwrap().success());
     assert!(service.0.try_wait().unwrap().is_none());
-    assert!(web.keeper().asked.len() > requests);
-    assert_eq!(read(), format!("{unknown}{ready}"));
 }

@@ -219,9 +219,10 @@ answers` lists the open requests, and `--take <seq>` takes an answer or a reques
 
 ### Notice readiness
 
-Set `pass_dir` to the folder this host's sessions use and `overseer_role` to a role that has
-completed a wait there. Readiness looks for the role's `ROLE.seen` mark and checks that the
-service can list, search and write the folder and append to the overseer's events.
+Set `pass_dir` to the folder this host's sessions use and `overseer_role` to the role
+that waits there. Readiness requires an active wait holding `ROLE.lock` and access to
+the files used for delivery. When no wait is active, a valid `ROLE.seen` mark provides
+the previous wait's end time.
 The service logs readiness at startup and when it changes after a delivery round. An unset
 `pass_dir` is reported even when delivery uses the default folder. Readiness is advisory, so
 the service continues saving answers and attempting delivery.

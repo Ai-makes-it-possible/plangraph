@@ -54,9 +54,8 @@ impl Config {
     }
 
     /// Read the installed settings for setup with value-free diagnostics.
-    pub(super) fn load_for_setup(home: &Path) -> Result<Self, String> {
-        let env = crate::env::configured_process()?;
-        Self::load_with_diagnostics(&Self::settings_path(home, &env), home, false)
+    pub(super) fn load_for_setup(path: &Path, home: &Path) -> Result<Self, String> {
+        Self::load_with_diagnostics(path, home, false)
     }
 
     /// Validate once, keeping detailed file diagnostics for owner serve.

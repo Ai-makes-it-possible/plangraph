@@ -20,7 +20,7 @@ Show when the owner's write service has settings that can address a session. Con
 
 ## State and ownership
 
-The probe reads the explicit `pass_dir` and the configured or default `overseer_role`. It checks folder access and recognizes roles by a regular seen mark from a completed wait. Ready also requires append access to the overseer's events file if present. The service logs the startup result and transitions after each round. Setup prints one line under `pg-owner-web` with the status or a settings error. The probe has no stored state.
+The probe reads the explicit `pass_dir` and the configured or default `overseer_role`. Ready requires a held wait lock and usable pass and delivery files. A valid seen mark without a held lock reports the earlier wait's end time as unknown. The service records the first delivery timestamp before the startup probe and logs readiness transitions after each round. Setup prints the selected settings file and the status or settings error on one line. The probe has no stored state.
 
 ## Call paths
 
@@ -33,10 +33,10 @@ Keep the service's fallback folder and share the installed settings path, config
 
 ## Tests
 
-- X1. E2, changed. The setup destination and permissions tests assert B1's readiness outcomes, effective config root and unchanged filesystem. The fallback delivery test checks that a delivered answer leaves readiness unchanged until the overseer waits.
+- X1. E2, changed. The setup destination, file and permissions tests assert B1's readiness outcomes, effective config root and unchanged filesystem. The fallback delivery test checks that a delivered answer does not establish readiness and that an earlier wait reports its end time.
 - X2. E2, changed. The setup settings and proxy tests assert B1's file and validation errors without disclosure.
 - X3. E1, changed. cargo target owner_web::notice::owner_web_saves_with_each_notice_destination. Asserts B2's durable Keeper save through the service socket with no role, an unknown overseer, and a known overseer.
-- X4. E1, changed. The service stderr tests assert B3 with a usable default folder and after the overseer completes a wait.
+- X4. E1, changed. The service stderr tests assert B3 with a usable default folder, during the overseer's first wait and after it ends. The startup tick test covers an answer that becomes due during the startup probe.
 
 ## Non-goals
 
