@@ -896,3 +896,5 @@ The land-queue tick and ci-watch read GitHub through one client that sends a sto
 ETag back (an unchanged answer is a 304 that GitHub does not count), reads a completed
 run attempt and its jobs once, and stores no main-state verdict. While the request limit is used up it sends nothing
 and names the reset time (see `docs/ci-watch.md`, "GitHub request budget").
+
+The land replay of a native writer run admits a head only when `review_order::tests_follow_review` holds for its record: a verdict for exactly that head and a green test run that started after it (AGENTS.md, "The order of every writer").

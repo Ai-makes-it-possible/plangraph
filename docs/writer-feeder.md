@@ -498,3 +498,5 @@ for the quota producers.
 
 The owner page's [project standstill findings](owner-web.md#project-standstills-on-now)
 use the feeder's recorded model decision when reporting why a project is idle.
+
+Writers work in one order: write, own review, repair, then the selected tests, then upload. The feeder hands out no separate test-first path (AGENTS.md, "The order of every writer").

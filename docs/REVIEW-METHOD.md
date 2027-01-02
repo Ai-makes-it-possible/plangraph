@@ -369,3 +369,5 @@ Checked result sealing uses the same Markdown field parser as the review
 evaluator. A scoped item receives passing credit only from witnessed PASS
 sources that cover its parts. A dissent for a different item is not a
 passing source.
+
+`plangraph review --then-tests "<command>"` runs the command only after a review that found nothing and stores the order record that the pre-push hook reads; findings start no test. It refuses a head whose commits lack a `Writer:` line, because no reader of another family can be chosen without it.

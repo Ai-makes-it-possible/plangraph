@@ -483,3 +483,5 @@ marked `plangraph-lane-delete=app`, when the record holds that ref and SHA and
 `refs/plangraph/restore/<sha>` pins the commit. The hook calls `plangraph` from `PATH`; the delete
 door puts the directory of its own binary first and hands a relative `PLANGRAPH_SITE_CONFIG` on as an
 absolute path.
+
+The pre-push hook holds a hand-started writer branch (no spawner run id, no native push hand-off) to the writer order: it reads the order record that `plangraph review --then-tests` stores for exactly the pushed head, and refuses a push whose verdict is missing, whose tests started before it, or whose commits lack a `Writer:` line.

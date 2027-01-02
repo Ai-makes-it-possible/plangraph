@@ -44,3 +44,5 @@ the shared CI schema and the downstream admission consumer.
 The fixtures build their votes in the legacy full form, with seat bodies and no compact summary,
 so these landing checks run on what a sender that has not opted in to the compact vote writes.
 A vote of either form with one identity counts once.
+
+A batch run whose tests started before the accepting review, or whose record has no start time, is not landed; the refusal names the review and test commands.
