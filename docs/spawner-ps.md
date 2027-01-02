@@ -138,3 +138,5 @@ The report has one row per pair in run ID order, with `run_id`, `owner_state`
 and `dispatcher_state` columns. The command prints the terminal and still
 running counts. An unset or empty `PLANGRAPH_B16_BUNDLE` skips the replay
 without writing the report.
+
+pg-spawnd record-publish ends within one 8 s deadline, below the caller's 10 s limit: the wait for the run journal, its retries and the following vote update (including the cleanup of a waiting review) share it, and the cancellation projection of a record that is not native waits for its lock no longer than that deadline.

@@ -86,3 +86,5 @@ run projection is unchanged.
 A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, fences the failed start and returns its claim within the registration budget. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.
 
 Keeper acknowledges the stored run ID on a grant to the spawner login. The admission retains the binding across restarts. Renewal and return check both the run ID and epoch.
+
+Tests of the run journal bound the publish by its cutoff: a journal held past the cutoff returns WouldBlock at the cutoff, and a journal held for three seconds still takes the record within the 8 s command deadline.
