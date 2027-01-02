@@ -137,6 +137,7 @@ fn a_saved_tracked_run_at_the_limit_keeps_its_stop_and_queues_one_replan() {
         "native_fix_rounds":[{"writer_round": pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS}]});
     let reason = rounds::resume_stop(&record).unwrap();
     assert_eq!(reason, "round_cap");
+    std::fs::write(&path, record.to_string()).unwrap();
     for _ in 0..2 {
         rounds::stop_saved(state, &path, &record, &receipt()).unwrap();
     }
@@ -239,6 +240,7 @@ fn a_handoff_behind_a_pending_stall_job_stays_pending_until_its_own_job_exists()
     let record = json!({"run_id":"run-saved", "round_limit": 3, "batch_key":"p:B",
         "round_item_key":"p:I", "round_pr": pr,
         "native_fix_rounds":[{"writer_round": pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS}]});
+    std::fs::write(&path, record.to_string()).unwrap();
     rounds::stop_saved(state, &path, &record, &receipt()).unwrap();
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved["replan"], "pending");
@@ -265,4 +267,28 @@ fn a_step_list_the_binding_does_not_name_is_not_a_checkpoint() {
     assert!(pg_spawnd::batch_steps_cli::verified_journal(dir.path()).is_err());
     std::fs::write(dir.path().join("batch-steps.json"), "{\"rows\":[]}").unwrap();
     assert!(pg_spawnd::batch_steps_cli::verified_journal(dir.path()).is_err());
+}
+
+/// A run that ended (a quota stop, a failure) without a landing-stop file keeps its ledger stop on
+/// a resume: the ended record is the evidence, the replan is filed and only the replan fields of
+/// the record change.
+#[test]
+fn an_ended_run_without_a_landing_stop_file_settles_its_replan() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let path = state.join("record.json");
+    let record = json!({"round_limit": 3, "run_id":"run-ended", "status":"failed", "exit_code": 5,
+        "ended": 7, "batch_key":"p:B", "round_item_key":"p:I", "round_pr":"https://forge/p/1",
+        "native_fix_rounds":[{"writer_round": pg_worker_core::fix_rounds::MAX_REVIEW_ROUNDS}]});
+    std::fs::write(&path, record.to_string()).unwrap();
+    assert!(crate::writer_control::stop_receipt(&path).is_err());
+    let reason = rounds::resume_stop(&record).unwrap();
+    rounds::stop_saved(state, &path, &record, &rounds::Proof::Live(reason)).unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["replan_state"]["state"], "filed");
+    assert_eq!(
+        (&saved["status"], &saved["exit_code"], &saved["ended"]),
+        (&json!("failed"), &json!(5), &json!(7))
+    );
+    assert_eq!(std::fs::read_dir(state.join("replans")).unwrap().count(), 1);
 }

@@ -1,6 +1,6 @@
 //! Maintain the placed writer's epoch lease from the serving process.
 //! Only admissions for claims acquired by the placed launcher participate.
-use super::claim_recovery::{queue_exhausted_replan, saved_decision};
+use super::claim_recovery::{file_incident, queue_exhausted_replan, saved_decision};
 use super::{
     batch_services::{launch_owned, Grant, Services},
     launch_claim::{self, pending},
@@ -401,13 +401,9 @@ pub(super) fn maintain(
                     return Err(pending);
                 }
                 Ok(Some(incident)) => {
-                    // Released without a replan: the incident keeps the feeder from picking the
-                    // item again until it is planned anew; a refusal is an alarm, never silence.
-                    for item in admission.common.items.iter().map(|item| &item.key) {
-                        if let Err(error) = service.incident(item, &incident) {
-                            eprintln!("batch claim alarm for {run}: {error}: {incident}");
-                        }
-                    }
+                    file_incident(state, path, run, &admission, &incident, |item, text| {
+                        service.incident(item, text)
+                    })?
                 }
                 Ok(None) => {}
             }
@@ -551,7 +547,7 @@ fn save_release(
 
 #[cfg(test)]
 mod tests {
-    use super::super::claim_recovery::queue_round_cap;
+    use super::super::claim_recovery::{queue_exhausted_replan, queue_round_cap};
     use super::*;
     use serde_json::json;
     use std::fs;
@@ -586,6 +582,11 @@ mod tests {
         }
     }
 
+    fn exhausted() -> crate::native_writer::rounds::Proof<'static> {
+        use crate::native_writer::rounds::{Checkpoint, Proof};
+        Proof::Checkpoint(Checkpoint::exhausted())
+    }
+
     fn replan_jobs(state: &Path) -> Vec<Value> {
         std::fs::read_dir(state.join("replans"))
             .into_iter()
@@ -616,10 +617,9 @@ mod tests {
         ] {
             let root = tempfile::tempdir().unwrap();
             for _ in 0..2 {
-                let proof = crate::native_writer::rounds::Proof::Checkpoint(
-                    crate::native_writer::rounds::Checkpoint::exhausted(),
-                );
+                let proof = exhausted();
                 let record = root.path().join("record.json");
+                fs::write(&record, owner.to_string()).unwrap();
                 assert_eq!(
                     queue_round_cap(root.path(), &record, Some(&owner), &admission, &proof),
                     Ok(None)
@@ -632,8 +632,7 @@ mod tests {
         }
     }
 
-    /// A replan that cannot be filed holds the claim for four passes and releases it at the fifth
-    /// with an incident; the record says so and a later pass files nothing.
+    /// A replan that cannot be filed: held four passes, released at the fifth with an incident.
     #[test]
     fn a_replan_that_cannot_be_filed_releases_the_claim_with_an_incident() {
         let admission = claim_of("fixture");
@@ -642,10 +641,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         // A file where the job folder belongs: every enqueue fails.
         fs::write(root.path().join("replans"), b"blocked").unwrap();
-        let proof = crate::native_writer::rounds::Proof::Checkpoint(
-            crate::native_writer::rounds::Checkpoint::exhausted(),
-        );
+        let proof = exhausted();
         let record = root.path().join("record.json");
+        fs::write(&record, owner.to_string()).unwrap();
         let mut owner = owner;
         for pass in 1..=4 {
             let held = queue_round_cap(root.path(), &record, Some(&owner), &admission, &proof);
@@ -661,6 +659,31 @@ mod tests {
         );
         let saved: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
         assert_eq!(saved["replan_state"]["state"], "impossible");
+    }
+
+    /// The saved record decides the claim, not the caller's owner or a step list.
+    #[test]
+    fn a_saved_replan_record_decides_the_claim_without_a_step_list() {
+        let admission = claim_of("fixture");
+        let root = tempfile::tempdir().unwrap();
+        let record = root.path().join("record.json");
+        let owner = |noted: bool| {
+            json!({"run_id":"run-fixture", "batch_key":"demo:BATCH", "round_item_key":"demo:ONE",
+                "round_limit":3, "round_stop":"round_cap", "status":"failed",
+                "replan_state":{"state":"impossible","reason":"no item","noted":noted}})
+        };
+        fs::write(&record, owner(false).to_string()).unwrap();
+        // The stale owner a caller holds says nothing: the record on disk decides.
+        let stale = json!({"run_id":"run-fixture", "round_limit":3, "status":"running", "round_stop":"round_cap"});
+        let first = queue_exhausted_replan(root.path(), &record, Some(&owner(false)), &admission);
+        assert!(first.unwrap().unwrap().contains("no item"));
+        crate::native_writer::rounds::note_incident(root.path(), &record).unwrap();
+        let again = queue_exhausted_replan(root.path(), &record, Some(&stale), &admission);
+        assert_eq!(again, Ok(None));
+        let saved: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        // Only the replan fields changed: status, exit code and end time are the record's own.
+        assert_eq!(saved["status"], "failed");
+        assert_eq!(saved["replan_state"]["noted"], true);
     }
 
     #[test]

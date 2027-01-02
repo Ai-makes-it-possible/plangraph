@@ -129,8 +129,15 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     };
     if !recheck {
         if let Some(reason) = native_writer::rounds::resume_stop(&record) {
+            // Stop for landing: the receipt of the landing stop, as strict as ever. An ended run
+            // verifies its own ended record and does not ask for that file.
             if let Ok(receipt) = crate::writer_control::stop_receipt(&path) {
                 let proof = native_writer::rounds::Proof::Receipt(receipt);
+                native_writer::rounds::stop_saved(state, &path, &record, &proof)?;
+            } else if native_writer::rounds::tracked(&record)
+                && matches!(record["status"].as_str(), Some("stopped" | "failed"))
+            {
+                let proof = native_writer::rounds::Proof::Live(reason);
                 native_writer::rounds::stop_saved(state, &path, &record, &proof)?;
             }
             return Err(format!(

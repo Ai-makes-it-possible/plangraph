@@ -188,9 +188,8 @@ pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
         .or_else(|| at_cap(record).then_some("round_cap"))
 }
 
-/// A saved run that meets its limit on a resume keeps the stop: the replan record (`replan_state`)
-/// is saved `wanted` before the enqueue is tried and `filed` only when a job of the same content
-/// exists; every later resume steps it again. Nothing is changed unless `final_stop` says so.
+/// A saved run that meets its limit on a resume keeps the stop: the replan record
+/// (`replan_state`) is settled by `settle_round_stop`. Nothing is changed unless `final_stop` says so.
 pub(crate) fn stop_saved(
     state: &Path,
     record_path: &Path,
@@ -200,22 +199,124 @@ pub(crate) fn stop_saved(
     let Ok(reason) = final_stop(record, proof) else {
         return Ok(());
     };
-    let mut stopped = record.clone();
-    stopped["round_stop"] = json!(reason);
-    file_replan(
-        &mut stopped,
-        &mut |saved| {
-            pg_worker_core::run::lifecycle::publish(state, record_path, saved)
-                .map_err(|error| error.to_string())
-        },
-        &mut |saved| queue(state, saved, &reason),
-    )
-    .map(|_| ())
+    settle_round_stop(state, record_path, Some(&reason), None).map(|_| ())
 }
 
-/// One step of the replan record of a finally stopped run. The state is saved before the enqueue
-/// and again after it, so a crash between any two steps replays to the same end; only
-/// `replan_state::next` decides the state, the claim and whether to try the enqueue.
+/// What a settle of the replan record left, for the caller that holds or releases a claim.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Settled {
+    /// The replan job exists, or there is nothing to settle: the claim may go over to it.
+    Done,
+    /// The replan is wanted or failing inside its limits: keep the claim.
+    Retry,
+    /// No replan can be filed: release the claim, filing the incident text when there is one.
+    Impossible(Option<String>),
+}
+
+/// The one settle of a finally stopped run's replan. It reads `record.json` itself under the
+/// record lock, never a state a caller holds, steps `replan_state::next`, and writes back the
+/// replan fields (and the stop reason when none is saved) and nothing else: never the status, the
+/// end time or the exit code. Called at the stop itself, by the claim watch before every release
+/// and on the resume of an ended run. `ids` is the batch and first item of the claim, for a run
+/// with no ledger of its own.
+pub(crate) fn settle_round_stop(
+    state: &Path,
+    path: &Path,
+    stop: Option<&str>,
+    ids: Option<(&str, &str)>,
+) -> Result<Settled, String> {
+    use crate::replan_state::{Claim, Event};
+    let now = pg_worker_core::run::finalize::now() as u64;
+    let Some((mut step, record)) = step_record(state, path, stop, Event::Due, now)? else {
+        return Ok(Settled::Done);
+    };
+    if step.enqueue {
+        let reason = record["round_stop"].as_str().unwrap_or("round_cap");
+        let event = match enqueue_for(state, &record, reason, ids) {
+            Ok(true) => Event::Filed,
+            Ok(false) => Event::Refused("no replan job exists after the enqueue".into()),
+            Err(error) if error.starts_with("missing ") => Event::Impossible(error),
+            Err(error) => Event::Refused(error),
+        };
+        match step_record(state, path, None, event, now)? {
+            Some((after, _)) => step = after,
+            None => return Ok(Settled::Done),
+        }
+    }
+    Ok(match step.claim {
+        Claim::Hold => Settled::Retry,
+        Claim::Handover => Settled::Done,
+        Claim::Release { incident } => Settled::Impossible(incident),
+    })
+}
+
+/// Record that the incident of a released claim is filed, so a later pass does not file it again.
+pub(crate) fn note_incident(state: &Path, path: &Path) -> Result<(), String> {
+    let now = pg_worker_core::run::finalize::now() as u64;
+    step_record(state, path, None, crate::replan_state::Event::Noted, now).map(|_| ())
+}
+
+/// Step the replan record of the run in `record.json` under the record lock; `None` when the
+/// record holds no stop to settle.
+fn step_record(
+    state: &Path,
+    path: &Path,
+    stop: Option<&str>,
+    event: crate::replan_state::Event,
+    now: u64,
+) -> Result<Option<(crate::replan_state::Step, Value)>, String> {
+    use crate::replan_state::{next, read, write};
+    let mut taken = None;
+    pg_worker_core::run::lifecycle::try_update(state, path, |current| {
+        let reason = current["round_stop"]
+            .as_str()
+            .or(stop)
+            .or_else(|| current["replan_state"].is_object().then_some("round_cap"));
+        let Some(reason) = reason.filter(|_| limited(current) && current["status"] != "completed")
+        else {
+            return Ok(None);
+        };
+        let step = next(read(current, now).as_ref(), event, now);
+        let mut updated = current.clone();
+        updated["round_stop"] = json!(reason);
+        write(&mut updated, &step.state);
+        taken = Some((step, updated.clone()));
+        Ok(Some(updated))
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(taken)
+}
+
+/// Queue the replan job of a stopped run: the ledger's own job for a tracked run, and the return
+/// job of the claim's batch and item for one without a ledger. One job per batch and item or
+/// pull request: a repeat finds the job and creates no second one.
+fn enqueue_for(
+    state: &Path,
+    record: &Value,
+    reason: &str,
+    ids: Option<(&str, &str)>,
+) -> Result<bool, String> {
+    if tracked(record) {
+        return queue(state, record, reason);
+    }
+    let (claim_batch, item) = ids.ok_or("missing batch and item of the claim")?;
+    let message = |error: crate::errors::ToolError| error.into_error_data().message.to_string();
+    let batch = round_progress::ledger_identity(record).unwrap_or(claim_batch);
+    let findings =
+        crate::round_replan_ports::last_round_findings(state, batch, None).map_err(message)?;
+    match record["run_id"].as_str() {
+        Some(run) => {
+            crate::round_replan::enqueue_native_return(state, batch, item, reason, &findings, run)
+        }
+        None => crate::round_replan::enqueue_return(state, batch, item, reason, &findings),
+    }
+    .map(|_| true)
+    .map_err(message)
+}
+
+/// One step of the replan record for the live supervisor, which owns its record: the state is
+/// saved before the enqueue and again after it, so a crash between any two steps replays to the
+/// same end.
 pub(crate) fn file_replan(
     record: &mut Value,
     save: &mut dyn FnMut(&Value) -> Result<(), String>,
@@ -238,28 +339,6 @@ pub(crate) fn file_replan(
         save(record)?;
     }
     Ok(step)
-}
-
-/// Step the replan record of a tracked run the claim watch found stopped at its last review.
-pub(crate) fn stop_claimed(
-    state: &Path,
-    record_path: &Path,
-    record: &Value,
-    proof: &Proof,
-) -> Result<Option<crate::replan_state::Step>, String> {
-    let Ok(reason) = final_stop(record, proof) else {
-        return Ok(None);
-    };
-    let mut stopped = record.clone();
-    file_replan(
-        &mut stopped,
-        &mut |saved| {
-            pg_worker_core::run::lifecycle::publish(state, record_path, saved)
-                .map_err(|error| error.to_string())
-        },
-        &mut |saved| queue(state, saved, &reason),
-    )
-    .map(Some)
 }
 
 /// Cause of a round that a refused push opened.
