@@ -49,7 +49,8 @@ fn writer_provenance_native_push_refuses_before_transport() {
         let head = host.git(&["rev-parse", "HEAD"]).unwrap();
         record["final_head"] = json!(head);
         record["push_pending"] = json!(head);
-        record["review"] = json!({"head":head,"verdict":"ACCEPT"});
+        record["review"] = json!({"head":head,"verdict":"ACCEPT","accepted_at":1.0});
+        record["fast_checks"] = json!({"head":head,"status":"passed","started_at":2.0});
         record["status"] = json!("running");
         native_writer::clear_ended(&mut record, native_writer::RESUME_REOPEN_FIELDS);
         host.save(&record).unwrap();
@@ -176,7 +177,8 @@ fn host_push_reclaims_cargo_after_the_other_build_releases_its_lease() {
     let record = json!({
         "run_id": host.run_id, "status": "failed", "exit_code": 7, "base_sha": head,
         "cargo_build": pin, "final_head": head, "push_pending": head,
-        "review": {"head": head, "verdict": "ACCEPT"}
+        "review": {"head": head, "verdict": "ACCEPT", "accepted_at": 1.0},
+        "fast_checks": {"head": head, "status": "passed", "started_at": 2.0}
     });
     fs::write(&host.record_path, record.to_string()).unwrap();
     host.fast_checks(&head).unwrap();

@@ -64,6 +64,8 @@ fn red_batch() -> (tempfile::TempDir, Actions, String) {
         "lane/fixture".into(),
     );
     actions.claim(&items).unwrap();
+    actions.record["batch_review_receipts"]["run-accept"] =
+        json!({"run_id":"run-accept","head":head,"verdict":"ACCEPT"});
     (root, actions, head)
 }
 
@@ -71,7 +73,7 @@ fn red_batch() -> (tempfile::TempDir, Actions, String) {
 #[test]
 fn a_failed_first_batch_check_is_recorded_as_ended() {
     let (_root, mut actions, head) = red_batch();
-    let failure = actions.fast_checks(&head).unwrap_err();
+    let failure = actions.fast_checks(&head, "run-accept").unwrap_err();
     for row in ["fixture::test_red", "fixture panic on stdout"] {
         assert!(failure.contains(row), "missing {row} in {failure}");
     }
@@ -83,7 +85,7 @@ fn a_failed_first_batch_check_is_recorded_as_ended() {
 fn a_batch_whose_check_was_never_launched_stays_unbuilt() {
     let (root, mut actions, head) = red_batch();
     fs::write(root.path().join("repo/.git/fast-checks"), "in the way\n").unwrap();
-    let failure = actions.fast_checks(&head).unwrap_err();
+    let failure = actions.fast_checks(&head, "run-accept").unwrap_err();
     assert!(failure.contains("os error 20"), "{failure}");
     assert!(actions.record["first_check_ended"].is_null(), "{failure}");
 }

@@ -255,23 +255,36 @@ impl Actions {
         native_writer::record_review(&mut self.record, run);
     }
 
+    /// Take the review basis of the exact head and keep it on the record.
+    pub(super) fn review_basis(&mut self, head: &str) -> Result<(), String> {
+        let basis = self
+            .host
+            .prepare_review(head)?
+            .ok_or("native review basis unavailable")?;
+        if basis.base != self.services.base
+            || basis.head != head
+            || basis.already_on_main
+            || basis.mode == "conflict"
+        {
+            return Err("native review basis differs from the active batch".into());
+        }
+        self.record["review_base"] = json!(basis);
+        self.record["final_head"] = json!(head);
+        Ok(())
+    }
+
     /// One review run. `base_stale` means `origin/main` (or the review basis) moved after the
-    /// saved fast checks; re-run fast checks to publish a new stamp and basis, then retry,
-    /// as `native_writer::writer_attempt`'s base retry does. The first run plus these retries
-    /// stay within `REVIEW_TRIES` reviews in total, and every stale report is saved as
-    /// `review_base_retry`.
-    fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
+    /// basis was taken; take a new basis, then retry, as `native_writer::writer_attempt`'s
+    /// base retry does. The first run plus these retries stay within `REVIEW_TRIES` reviews
+    /// in total, and every stale report is saved as `review_base_retry`.
+    fn review_run(&mut self, head: &str) -> Result<Value, String> {
         let mut run = self.review_once(head)?;
         for _ in 1..native_writer::REVIEW_TRIES {
             if run["status"] != "base_stale" {
                 return Ok(run);
             }
             self.record["review_base_retry"] = run.clone();
-            let refreshed = self.fast_checks(head)?.stamp;
-            if refreshed != stamp {
-                return Err("base_stale retry moved the fast-check stamp".into());
-            }
-            self.stamp(head, Some(stamp))?;
+            self.review_basis(head)?;
             run = self.review_once(head)?;
         }
         if run["status"] == "base_stale" {
@@ -369,21 +382,13 @@ impl StepActions for Actions {
         Ok(Write { head, session })
     }
 
-    /// Record the check milestone after verifying the exact head's green stamp.
-    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
+    /// Run the selected tests on the exact head after its ACCEPT (AGENTS.md, "The order of
+    /// every writer") and record when they started, so the push can tell they came later.
+    fn fast_checks(&mut self, head: &str, review: &str) -> Result<FastChecks, String> {
         self.renew()?;
         self.clean_head(Some(head))?;
-        let basis = self
-            .host
-            .prepare_review(head)?
-            .ok_or("native review basis unavailable")?;
-        if basis.base != self.services.base
-            || basis.head != head
-            || basis.already_on_main
-            || basis.mode == "conflict"
-        {
-            return Err("native review basis differs from the active batch".into());
-        }
+        self.load_review(head, review, Verdict::Accept)?;
+        let started = chrono::Utc::now().timestamp_millis();
         let checked = self.host.fast_checks(head);
         // A check program that ran and failed has ended too: the writer is no longer unbuilt.
         if self.host.check_ended(head) {
@@ -392,20 +397,22 @@ impl StepActions for Actions {
         }
         checked?;
         let stamp = self.stamp(head, None)?;
-        self.record["review_base"] = json!(basis);
-        self.record["final_head"] = json!(head);
-        self.record["fast_checks"] = json!({"head":head,"status":"passed","review_base":basis});
+        self.record["fast_checks"] = json!({"head":head,"status":"passed",
+            "review_base":self.record["review_base"],"started_at":started as f64 / 1000.0});
         stage::reached(&mut self.record, stage::Reached::GatesPassed, head);
         self.host.save(&self.record)?;
         Ok(FastChecks { stamp })
     }
 
-    /// Save the exact-head verdict and its milestone together.
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
+    /// Save the exact-head verdict and its milestone together. The review comes first: the
+    /// tests follow an ACCEPT and run on the repaired head.
+    fn review(&mut self, head: &str) -> Result<Review, String> {
         self.renew()?;
         self.clean_head(Some(head))?;
-        self.stamp(head, Some(stamp))?;
-        let run = self.review_run(head, stamp)?;
+        if self.record["review_base"]["head"] != head {
+            self.review_basis(head)?;
+        }
+        let mut run = self.review_run(head)?;
         let id = run["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))
@@ -416,6 +423,10 @@ impl StepActions for Actions {
         }
         let verdict = vote::verdict(&run)
             .ok_or("native reviewer did not provide an exact, actionable verdict")?;
+        // The tests that follow must start after this time (`review_order`).
+        if run["accepted_at"].is_null() {
+            run["accepted_at"] = json!(pg_worker_core::run::finalize::now());
+        }
         self.record["batch_review_receipts"][&id] = run.clone();
         if matches!(verdict, Verdict::RequestChanges) {
             let text = run["text"].as_str().ok_or("missing review findings")?;
@@ -483,6 +494,7 @@ impl StepActions for Actions {
         if !native_writer::record_head_acceptance(&mut self.record, head) {
             return Err("accepted head has no native review seat evidence".into());
         }
+        pg_worker_core::review_order::tests_follow_review(&self.record, head)?;
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
         let services = &self.services;
@@ -840,8 +852,7 @@ pub(in crate::native_writer_host) mod tests {
             "lane/fixture".into(),
         );
         actions.claim(&items).unwrap();
-        let checks = actions.fast_checks(&head).unwrap();
-        let error = actions.review(&head, &checks.stamp).unwrap_err();
+        let error = actions.review(&head).unwrap_err();
         assert!(error.contains("base_stale"), "{error}");
         assert_eq!(
             fs::read_to_string(root.path().join("stale-count")).unwrap(),
@@ -885,10 +896,9 @@ pub(in crate::native_writer_host) mod tests {
         let written = actions.write(&repo_text, &brief.to_string_lossy()).unwrap();
         let (head1, session) = (written.head, written.session);
         assert_eq!(session, SESSION);
-        let checks = actions.fast_checks(&head1).unwrap();
-        let review = actions.review(&head1, &checks.stamp).unwrap();
+        let review = actions.review(&head1).unwrap();
         assert!(matches!(review.verdict, Verdict::RequestChanges));
-        // The first review reported a changed basis; the retry re-ran fast checks and reviewed again.
+        // The first review reported a changed basis; the retry took a new basis and reviewed again.
         assert_eq!(
             fs::read_to_string(root.path().join("review-count")).unwrap(),
             "2"
@@ -909,15 +919,12 @@ pub(in crate::native_writer_host) mod tests {
                 {"step":{"type":"write","worktree":repo_text.clone(),"brief":brief.to_string_lossy(),
                     "result":{"status":"completed","output":{"head":head1.clone(),"session":session.clone()}}},
                  "stage":{"step_index":2,"attempt":1,"started_at_ms":2,"ended_at_ms":2}},
-                {"step":{"type":"fast_checks","head":head1.clone(),
-                    "result":{"status":"completed","output":{"stamp":checks.stamp.clone()}}},
-                 "stage":{"step_index":3,"attempt":1,"started_at_ms":3,"ended_at_ms":3}},
-                {"step":{"type":"review","head":head1.clone(),"stamp":checks.stamp.clone(),
+                {"step":{"type":"review","head":head1.clone(),
                     "result":{"status":"completed","output":{"verdict":"request_changes","review":review.review.clone()}}},
-                 "stage":{"step_index":4,"attempt":1,"started_at_ms":4,"ended_at_ms":4}},
+                 "stage":{"step_index":3,"attempt":1,"started_at_ms":3,"ended_at_ms":3}},
                 {"step":{"type":"fix","head":head1,"session":session.clone(),"review":review.review.clone(),
                     "result":{"status":"completed","output":{"head":head2.clone()}}},
-                 "stage":{"step_index":5,"attempt":1,"started_at_ms":5,"ended_at_ms":5}},
+                 "stage":{"step_index":4,"attempt":1,"started_at_ms":4,"ended_at_ms":4}},
             ]
         }))
         .unwrap();
@@ -936,10 +943,11 @@ pub(in crate::native_writer_host) mod tests {
         );
         resumed.restore(&saved).unwrap();
         assert_eq!(resumed.record["session_id"], SESSION);
-        let checks = resumed.fast_checks(&head2).unwrap();
-        let accepted = resumed.review(&head2, &checks.stamp).unwrap();
+        let accepted = resumed.review(&head2).unwrap();
         assert!(matches!(accepted.verdict, Verdict::Accept));
         assert_eq!(accepted.review, "run-review2");
+        let checks = resumed.fast_checks(&head2, &accepted.review).unwrap();
+        assert!(!checks.stamp.is_empty());
         assert_eq!(resumed.record["session_id"], SESSION);
     }
 }

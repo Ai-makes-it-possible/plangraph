@@ -39,15 +39,8 @@ impl StepActions for Agent {
         })
     }
 
-    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
-        Ok(FastChecks {
-            stamp: format!("stamp-{head}"),
-        })
-    }
-
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
+    fn review(&mut self, head: &str) -> Result<Review, String> {
         self.calls.push("review");
-        assert_eq!(stamp, format!("stamp-{head}"));
         let (verdict, review) = match head {
             WRITTEN => (Verdict::RequestChanges, "review-written"),
             FIXED => (Verdict::Accept, "review-fixed"),
@@ -56,6 +49,13 @@ impl StepActions for Agent {
         Ok(Review {
             verdict,
             review: review.into(),
+        })
+    }
+
+    fn fast_checks(&mut self, head: &str, review: &str) -> Result<FastChecks, String> {
+        assert_eq!((head, review), (FIXED, "review-fixed"));
+        Ok(FastChecks {
+            stamp: format!("stamp-{head}"),
         })
     }
 
@@ -123,7 +123,7 @@ fn save_first_review(dir: &Path, inputs: &Inputs) -> StepLog {
     let mut runner = Runner::new(inputs.clone(), Limits::default());
     assert!(matches!(
         runner.run(&mut first, &mut sink, &mut || 10),
-        Outcome::NotSaved { step_index: 4, .. }
+        Outcome::NotSaved { step_index: 3, .. }
     ));
     assert_eq!(first.calls, ["write", "review"]);
     sink.0

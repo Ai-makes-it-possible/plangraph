@@ -69,7 +69,9 @@ impl Driver for FastCheckFlow {
     fn review(&mut self, head: &str, _: Option<&Value>) -> Result<Value, String> {
         assert!(!self.host.stamped(head));
         self.reviews.push(head.into());
-        Ok(json!({"head":head,"verdict":"ACCEPT","text":"fixture review","run_id":"fixture"}))
+        Ok(
+            json!({"head":head,"verdict":"ACCEPT","text":"fixture review","run_id":"fixture","accepted_at":1.0}),
+        )
     }
     fn gates(&mut self) -> Result<(), String> {
         self.host.gates_with_scrub(None)

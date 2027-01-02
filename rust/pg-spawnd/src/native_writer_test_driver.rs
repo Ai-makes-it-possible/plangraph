@@ -257,7 +257,8 @@ impl Driver for Fake {
         let text = format!("{}VERDICT: {verdict}\n", finding.repeat(high));
         Ok(
             json!({"verdict":verdict, "head":self.review_head.unwrap_or(head),
-            "run_id":format!("run-review{}", self.reviews.len()), "text":text}),
+            "run_id":format!("run-review{}", self.reviews.len()), "text":text,
+            "accepted_at":pg_worker_core::run::finalize::now()}),
         )
     }
     fn small_check_fix(&self, _: &str, _: &str) -> bool {

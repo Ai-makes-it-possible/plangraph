@@ -96,7 +96,9 @@ impl Driver for Fake {
     }
     fn review(&mut self, head: &str, _: Option<&Value>) -> Result<Value, String> {
         assert!(self.last_saved["review_wait_started"].is_number());
-        Ok(json!({"verdict":"ACCEPT","head":head,"run_id":"run-review","text":"VERDICT: ACCEPT\n"}))
+        Ok(
+            json!({"verdict":"ACCEPT","head":head,"run_id":"run-review","text":"VERDICT: ACCEPT\n","accepted_at":pg_worker_core::run::finalize::now()}),
+        )
     }
     fn gates(&mut self) -> Result<(), String> {
         Ok(())

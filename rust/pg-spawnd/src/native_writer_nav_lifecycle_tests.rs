@@ -92,7 +92,7 @@ fn assert_resume_progress(saved_request: bool) {
     let progress = json!({"stage":"reviewed", "head":"reviewed-head"});
     let mut record = json!({
         "base_sha":"base", "session_id":"same-session", "pipeline_progress":progress,
-        "review":{"head":"reviewed-head", "verdict":"ACCEPT"}
+        "review":{"head":"reviewed-head", "verdict":"ACCEPT", "accepted_at":1.0}
     });
     let ended = if saved_request {
         record["landing_resume"] = json!(true);

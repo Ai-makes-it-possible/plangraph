@@ -90,8 +90,10 @@ D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
 
 The run record's `pipeline_progress` names the furthest verified stage and its
 candidate `head`, from `admitted` and `writing` through `committed`,
-`gates_passed`, `reviewed` and `pushed`. `gates_passed` refers to the pre-review
-gates or, for `batch-steps`, the green fast-check stamp. The batch runner saves
+`gates_passed`, `reviewed` and `pushed`. `gates_passed` refers to the gates that
+run after the review's ACCEPT (AGENTS.md, "The order of every writer"); in
+`batch-steps` the green fast-check stamp follows the review and keeps the
+milestone at `reviewed`. The batch runner saves
 its check, review and publication milestones when their steps succeed. A resumed
 turn retains the milestones verified on its starting head. A changed head after
 a relaunch starts at `admitted` or `committed`.

@@ -134,8 +134,7 @@ mod tests {
             json!({"type":"claim","items":args.items,"result":done(json!({"claim":"claim-fixture"}))}),
             json!({"type":"worktree","claim":"claim-fixture","base":base,"result":done(json!({"worktree":cwd}))}),
             json!({"type":"write","worktree":cwd,"brief":brief,"result":done(json!({"head":head,"session":"writer-session"}))}),
-            json!({"type":"fast_checks","head":head,"result":done(json!({"stamp":"stamp-fixture"}))}),
-            json!({"type":"review","head":head,"stamp":"stamp-fixture","result":done(json!({"verdict":"request_changes","review":"run-review"}))}),
+            json!({"type":"review","head":head,"result":done(json!({"verdict":"request_changes","review":"run-review"}))}),
         ].into_iter().enumerate().map(|(index, step)| json!({"step":step,"stage":{
             "step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}})).collect::<Vec<_>>();
         let saved: BatchSteps = serde_json::from_value(

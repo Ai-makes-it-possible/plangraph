@@ -270,14 +270,14 @@ impl Runner {
                 brief: inputs.brief.clone(),
                 result: attempt!("write", actions.write(worktree, &inputs.brief)),
             },
-            State::FastChecks { head, .. } => Step::FastChecks {
+            State::Review { head, .. } => Step::Review {
                 head: head.clone(),
-                result: attempt!("fast_checks", actions.fast_checks(head)),
+                result: attempt!("review", actions.review(head)),
             },
-            State::Review { head, stamp, .. } => Step::Review {
+            State::FastChecks { head, review } => Step::FastChecks {
                 head: head.clone(),
-                stamp: stamp.clone(),
-                result: attempt!("review", actions.review(head, stamp)),
+                review: review.clone(),
+                result: attempt!("fast_checks", actions.fast_checks(head, review)),
             },
             State::Fix {
                 head,

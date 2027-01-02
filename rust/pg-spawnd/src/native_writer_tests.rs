@@ -595,7 +595,7 @@ fn batch_fix_interrupted_checks_are_retried_with_the_same_head() {
     };
     let mut record = json!({
         "base_sha":"base", "final_head":"final-head",
-        "review":{"verdict":"ACCEPT","head":"final-head"},
+        "review":{"verdict":"ACCEPT","head":"final-head","accepted_at":1.0},
         "fast_checks":{"status":"running","head":"final-head"}
     });
     assert_eq!(
@@ -615,8 +615,8 @@ fn native_recheck_reviews_and_checks_the_unchanged_head_without_a_writer_turn() 
         &mut driver,
         json!({
             "base_sha":"base", "final_head":"final-head", "session_id":"same-session", "review_rounds":0,
-            "review":{"verdict":"ACCEPT","head":"final-head"},
-            "fast_checks":{"status":"passed","head":"final-head"}
+            "review":{"verdict":"ACCEPT","head":"final-head","accepted_at":1.0},
+            "fast_checks":{"status":"passed","head":"final-head","started_at":2.0}
         }),
     );
     assert_eq!(record["exit_code"], 0, "{record}");

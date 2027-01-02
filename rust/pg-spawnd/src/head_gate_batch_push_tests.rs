@@ -167,10 +167,10 @@ printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch
         assert_progress(&run, "committed", &written.head);
         written.head
     };
-    let checks = actions.fast_checks(&head).unwrap();
-    assert_progress(&run, "gates_passed", &head);
-    let accepted = actions.review(&head, &checks.stamp).unwrap();
+    let accepted = actions.review(&head).unwrap();
     assert!(matches!(accepted.verdict, Verdict::Accept));
+    assert_progress(&run, "reviewed", &head);
+    let checks = actions.fast_checks(&head, &accepted.review).unwrap();
     assert_progress(&run, "reviewed", &head);
     if refuse || lose_claim.is_some() {
         match lose_claim {
@@ -211,8 +211,8 @@ esac
             json!({"type":"claim","items":items,"result":{"status":"completed","output":claim}}),
             json!({"type":"worktree","base":base,"claim":claim.claim,"result":{"status":"completed","output":{"worktree":worktree}}}),
             json!({"type":"write","worktree":worktree,"brief":brief,"result":{"status":"completed","output":{"head":head,"session":"fixture-session"}}}),
-            json!({"type":"fast_checks","head":head,"result":{"status":"completed","output":checks}}),
-            json!({"type":"review","head":head,"stamp":checks.stamp,"result":{"status":"completed","output":accepted}}),
+            json!({"type":"review","head":head,"result":{"status":"completed","output":accepted}}),
+            json!({"type":"fast_checks","head":head,"review":accepted.review,"result":{"status":"completed","output":checks}}),
         ];
         let rows: Vec<_> = steps.into_iter().enumerate().map(|(index, step)| {
             json!({"step":step,"stage":{"step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}})

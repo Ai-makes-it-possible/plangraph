@@ -252,7 +252,7 @@ pub fn stub() {
         &mut io::stdout().lock(),
         &mut || {
             tick += 1;
-            if mode == "after-review" && rows(&root).len() == 5 {
+            if mode == "after-review" && rows(&root).len() == 4 {
                 eprintln!("{PAUSED}{}", std::process::id());
                 unsafe { libc::raise(libc::SIGSTOP) };
                 panic!("fixture barrier was released");
@@ -319,14 +319,7 @@ impl StepActions for Actions {
             head: head(1),
         })
     }
-    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
-        self.step("fast_checks");
-        Ok(FastChecks {
-            stamp: format!("stamp-{head}"),
-        })
-    }
-    fn review(&mut self, commit: &str, stamp: &str) -> Result<Review, String> {
-        assert_eq!(stamp, format!("stamp-{commit}"));
+    fn review(&mut self, commit: &str) -> Result<Review, String> {
         self.step("review");
         let verdict = if commit == head(1) || self.mode == "reject" {
             Verdict::RequestChanges
@@ -336,6 +329,13 @@ impl StepActions for Actions {
         Ok(Review {
             verdict,
             review: format!("review-{commit}"),
+        })
+    }
+    fn fast_checks(&mut self, head: &str, review: &str) -> Result<FastChecks, String> {
+        assert_eq!(review, format!("review-{head}"));
+        self.step("fast_checks");
+        Ok(FastChecks {
+            stamp: format!("stamp-{head}"),
         })
     }
     fn fix(&mut self, commit: &str, session: &str, review: &str) -> Result<Fix, String> {

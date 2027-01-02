@@ -11,9 +11,9 @@ one attempt as `{ "step": ..., "stage": ... }`. See the
 | `claim` | Deterministic | `items`, the ordered plan-item keys | `claim`, the batch claim reference |
 | `worktree` | Deterministic | `claim`, pinned Git `base` | `worktree`, a handle to the prepared checkout |
 | `write` | Agent | `worktree`, `brief` reference | committed `head`, resumable writer `session` |
-| `fast_checks` | Deterministic | `head` | `stamp`, the passing checks receipt for that head |
-| `review` | Agent | `head`, passing `stamp` | `verdict` (`accept` or `request_changes`), `review` evidence reference |
+| `review` | Agent | `head` | `verdict` (`accept` or `request_changes`), `review` evidence reference |
 | `fix` | Agent | reviewed `head`, original writer `session`, `review` with findings | updated committed `head` |
+| `fast_checks` | Deterministic | accepted `head`, accepting `review` | `stamp`, the passing checks receipt for that head |
 | `push` | Deterministic | accepted `head`, `stamp`, accepting `review` | `pr`, the pull request number |
 | `ci_class` | Deterministic | pushed `head`, `pr` | `classification` (`green` or `red`), CI `run` ID and `attempt` number |
 | `train_join` | Deterministic | green `head`, `pr`, `run`, `attempt` | `train` identifier and `manifest` reference containing the admitted part |
@@ -33,11 +33,12 @@ after the preceding attempt ends. Preserve each finished row in order. A retry
 after failure keeps the step index and increases the attempt; completion
 advances the index and begins the next step at attempt 1.
 
-The sequence begins with claim, worktree and write. Fast checks and review
-bind to the resulting head. A request for changes sends the findings and that
-head back to the original writer session. The updated head goes through fast
-checks and review again. Push consumes the stamp and accepting review for
-the same head, and train join consumes the green CI run and attempt for the
+The sequence begins with claim, worktree and write. Review binds to the
+resulting head. A request for changes sends the findings and that head back to
+the original writer session, and the updated head is reviewed again. Fast
+checks run only on a head with an accepting review, so the tests follow the
+review and the repair (AGENTS.md, "The order of every writer"). Push consumes
+the stamp and accepting review for the same head, and train join consumes the green CI run and attempt for the
 same pull request and head. Red CI ends this sequence at classification.
 
 References identify evidence supplied by each step. Validation checks the

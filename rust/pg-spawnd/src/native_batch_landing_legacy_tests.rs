@@ -93,10 +93,10 @@ impl StepActions for LegacyTrain {
     fn write(&mut self, _: &str, _: &str) -> Result<Write, String> {
         unreachable!()
     }
-    fn fast_checks(&mut self, _: &str) -> Result<FastChecks, String> {
+    fn review(&mut self, _: &str) -> Result<Review, String> {
         unreachable!()
     }
-    fn review(&mut self, _: &str, _: &str) -> Result<Review, String> {
+    fn fast_checks(&mut self, _: &str, _: &str) -> Result<FastChecks, String> {
         unreachable!()
     }
     fn fix(&mut self, _: &str, _: &str, _: &str) -> Result<Fix, String> {
@@ -179,9 +179,10 @@ fn native_batch_landing_preserves_legacy_train_after_durable_handoff() {
             "result":done(json!({"worktree":"fixture-worktree"}))}),
         json!({"type":"write","worktree":"fixture-worktree","brief":input.brief,
             "result":done(json!({"head":head,"session":"fixture-session"}))}),
-        json!({"type":"fast_checks","head":head,"result":done(json!({"stamp":"fixture-stamp"}))}),
-        json!({"type":"review","head":head,"stamp":"fixture-stamp",
+        json!({"type":"review","head":head,
             "result":done(json!({"verdict":"accept","review":"run-review"}))}),
+        json!({"type":"fast_checks","head":head,"review":"run-review",
+            "result":done(json!({"stamp":"fixture-stamp"}))}),
         json!({"type":"push","head":head,"stamp":"fixture-stamp","review":"run-review",
             "result":done(json!({"pr":7}))}),
         json!({"type":"ci_class","head":head,"pr":7,"result":done(json!(ci))}),

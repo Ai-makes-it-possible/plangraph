@@ -61,14 +61,14 @@ pub enum Step {
         brief: String,
         result: ResultOf<Write>,
     },
-    FastChecks {
-        head: String,
-        result: ResultOf<FastChecks>,
-    },
     Review {
         head: String,
-        stamp: String,
         result: ResultOf<Review>,
+    },
+    FastChecks {
+        head: String,
+        review: String,
+        result: ResultOf<FastChecks>,
     },
     Fix {
         head: String,
@@ -235,8 +235,8 @@ enum Next<'a> {
     Claim,
     Worktree(&'a str),
     Write(&'a str),
+    Review(&'a str, &'a str),
     FastChecks(&'a str, &'a str),
-    Review(&'a str, &'a str, &'a str),
     Fix(&'a str, &'a str, &'a str),
     Push(&'a str, &'a str, &'a str),
     CiClass(&'a str, u64),
@@ -283,27 +283,25 @@ impl<'a> Next<'a> {
                 },
             ) if *id == worktree && present(brief) => result.output()?.and_then(|out| {
                 (git_id(&out.head) && present(&out.session))
-                    .then_some(FastChecks(&out.head, &out.session))
+                    .then_some(Review(&out.head, &out.session))
             }),
-            (FastChecks(expected, session), Step::FastChecks { head, result })
-                if *expected == head =>
-            {
+            (Review(expected, session), Step::Review { head, result }) if *expected == head => {
                 result.output()?.and_then(|out| {
-                    present(&out.stamp).then_some(Review(expected, session, &out.stamp))
+                    present(&out.review).then_some(match out.verdict {
+                        Verdict::Accept => FastChecks(expected, &out.review),
+                        Verdict::RequestChanges => Fix(expected, session, &out.review),
+                    })
                 })
             }
             (
-                Review(expected, session, checked),
-                Step::Review {
+                FastChecks(expected, accepted),
+                Step::FastChecks {
                     head,
-                    stamp,
+                    review,
                     result,
                 },
-            ) if *expected == head && *checked == stamp => result.output()?.and_then(|out| {
-                present(&out.review).then_some(match out.verdict {
-                    Verdict::Accept => Push(expected, checked, &out.review),
-                    Verdict::RequestChanges => Fix(expected, session, &out.review),
-                })
+            ) if *expected == head && *accepted == review => result.output()?.and_then(|out| {
+                present(&out.stamp).then_some(Push(expected, &out.stamp, accepted))
             }),
             (
                 Fix(expected, writer, finding),
@@ -316,7 +314,7 @@ impl<'a> Next<'a> {
             ) if *expected == head && *writer == session && *finding == review => {
                 result.output()?.and_then(|out| {
                     (git_id(&out.head) && out.head != head.as_str())
-                        .then_some(FastChecks(&out.head, writer))
+                        .then_some(Review(&out.head, writer))
                 })
             }
             (

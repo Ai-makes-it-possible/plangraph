@@ -18,8 +18,8 @@ pub trait StepActions {
     fn claim(&mut self, items: &[String]) -> Result<Claim, String>;
     fn worktree(&mut self, claim: &str, base: &str) -> Result<Worktree, String>;
     fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String>;
-    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
+    fn review(&mut self, head: &str) -> Result<Review, String>;
+    fn fast_checks(&mut self, head: &str, review: &str) -> Result<FastChecks, String>;
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;

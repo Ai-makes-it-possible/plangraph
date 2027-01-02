@@ -52,7 +52,7 @@ fn with_keeper(test: impl FnOnce()) {
 }
 
 /// Exercise the real admitted review action with its local basis and late-review recovery.
-fn exercise(enabled: bool, test: impl FnOnce(&Path, &mut Actions, &str, &str)) {
+fn exercise(enabled: bool, test: impl FnOnce(&Path, &mut Actions, &str)) {
     with_keeper(|| {
         let (root, run, tools) = fixture();
         let repo = root.path().join("repo");
@@ -84,15 +84,15 @@ fn exercise(enabled: bool, test: impl FnOnce(&Path, &mut Actions, &str, &str)) {
         let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into())
             .with_vote_publisher(&pins);
         actions.claim(&ITEMS.map(str::to_owned)).unwrap();
-        let stamp = actions.fast_checks(&head).unwrap().stamp;
-        test(root.path(), &mut actions, &head, &stamp);
+        actions.review_basis(&head).unwrap();
+        test(root.path(), &mut actions, &head);
     });
 }
 
 /// An admitted card without the publisher setting leaves the old review path in use.
 #[test]
 fn publisher_off_keeps_review_and_transport_unchanged() {
-    exercise(false, |state, actions, head, stamp| {
+    exercise(false, |state, actions, head| {
         let receipt = actions
             .host
             .basis_pending_path(&actions.record["review_base"], head);
@@ -101,7 +101,7 @@ fn publisher_off_keeps_review_and_transport_unchanged() {
             &json!({"head":head,"run_id":REVIEW,"verdict":"ACCEPT"}),
         );
         assert!(matches!(
-            actions.review(head, stamp).unwrap().verdict,
+            actions.review(head).unwrap().verdict,
             Verdict::Accept
         ));
         assert!(owned(state).is_null());
@@ -133,7 +133,7 @@ fn owned(state: &Path) -> Value {
 /// Waiting is visible, then an accepted split result replaces it with per-family totals.
 #[test]
 fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
-    exercise(true, |state, actions, head, stamp| {
+    exercise(true, |state, actions, head| {
         let receipt = actions
             .host
             .basis_pending_path(&actions.record["review_base"], head);
@@ -150,7 +150,7 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
             &json!({"head":head,"run_id":REVIEW,"expected_end":4102444800_u64}),
         )
         .unwrap();
-        assert!(actions.review(head, stamp).is_err());
+        assert!(actions.review(head).is_err());
         let waiting = owned(state);
         assert_eq!(waiting["state"], "waiting");
         assert_eq!(
@@ -188,7 +188,7 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
             &state.join(format!("seat-groups/{group}.json")),
             &replacement,
         );
-        assert!(actions.review(head, stamp).is_err());
+        assert!(actions.review(head).is_err());
         let replacement = owned(state);
         assert_eq!(
             replacement["summary"]["reader_families"]["meta"]["seats"],
@@ -204,7 +204,7 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
         let result = json!({"head":head,"run_id":REVIEW,"verdict":"ACCEPT","seats":seats});
         ready(&receipt, &result);
         assert!(matches!(
-            actions.review(head, stamp).unwrap().verdict,
+            actions.review(head).unwrap().verdict,
             Verdict::Accept
         ));
         let accepted = owned(state);
@@ -233,7 +233,7 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
             &receipt,
             &json!({"head":head,"verdict":"no_verdict","reason":"NOREVIEW"}),
         );
-        assert!(actions.review(head, stamp).is_err());
+        assert!(actions.review(head).is_err());
         let refused = owned(state);
         assert_eq!(refused["reason"], "NOREVIEW");
         assert_eq!(refused["summary"]["reader_families"], json!({}));
@@ -243,7 +243,7 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
             &json!({"head":head,"run_id":REVIEW,"expected_end":4102444800_u64}),
         );
         for _ in 0..2 {
-            assert!(actions.review(head, stamp).is_err());
+            assert!(actions.review(head).is_err());
         }
         assert_eq!(owned(state)["state"], "waiting");
         actions
@@ -257,7 +257,7 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
 /// A refused publication after evaluation cannot export an acceptance from the old basis.
 #[test]
 fn saved_vote_rechecks_moved_main_before_refused_vote() {
-    exercise(true, |state, actions, head, stamp| {
+    exercise(true, |state, actions, head| {
         save(
             &actions.host.reviews.join("vote-pending.json"),
             &json!({"basis":actions.record["review_base"],
@@ -286,7 +286,7 @@ fn saved_vote_rechecks_moved_main_before_refused_vote() {
             "text":"HIGH fixture finding","seats":[weak]});
         ready(&actions.host.basis_pending_path(&fresh, head), &refused);
         assert!(matches!(
-            actions.review(head, stamp).unwrap().verdict,
+            actions.review(head).unwrap().verdict,
             Verdict::RequestChanges
         ));
         let vote = owned(state);
@@ -311,7 +311,7 @@ fn vote_write_retry_preserves_first_and_last_review_attempt() {
         }
     }
     for attempt in [1, 2] {
-        exercise(true, |state, actions, head, stamp| {
+        exercise(true, |state, actions, head| {
             let pending = actions
                 .host
                 .basis_pending_path(&actions.record["review_base"], head);
@@ -327,14 +327,13 @@ fn vote_write_retry_preserves_first_and_last_review_attempt() {
                 {"type":"claim","items":ITEMS,"result":done(json!({"claim":"fixture"}))},
                 {"type":"worktree","claim":"fixture","base":base,"result":done(json!({"worktree":"fixture"}))},
                 {"type":"write","worktree":"fixture","brief":"fixture","result":done(json!({"head":head,"session":"fixture"}))},
-                {"type":"fast_checks","head":head,"result":done(json!({"stamp":stamp}))},
-                {"type":"review","head":head,"stamp":stamp,"result":{"status":"failed","reason":"no verdict"}}
+                {"type":"review","head":head,"result":{"status":"failed","reason":"no verdict"}}
             ]);
             let prefix = prefix
                 .as_array()
                 .unwrap()
                 .iter()
-                .take(3 + attempt as usize)
+                .take(2 + attempt as usize)
                 .cloned()
                 .enumerate()
                 .map(|(index, step)| rows(index, step))

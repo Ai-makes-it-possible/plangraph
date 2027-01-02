@@ -11,14 +11,13 @@ pub(super) enum State {
     Write {
         worktree: String,
     },
-    FastChecks {
-        head: String,
-        session: String,
-    },
     Review {
         head: String,
         session: String,
-        stamp: String,
+    },
+    FastChecks {
+        head: String,
+        review: String,
     },
     Fix {
         head: String,
@@ -79,32 +78,19 @@ impl State {
                     result: Completed { output },
                     ..
                 },
-            ) => State::FastChecks {
+            ) => State::Review {
                 head: output.head.clone(),
                 session: output.session.clone(),
-            },
-            (
-                State::FastChecks { session, .. },
-                Step::FastChecks {
-                    head,
-                    result: Completed { output },
-                },
-            ) => State::Review {
-                head: head.clone(),
-                session: session.clone(),
-                stamp: output.stamp.clone(),
             },
             (
                 State::Review { session, .. },
                 Step::Review {
                     head,
-                    stamp,
                     result: Completed { output },
                 },
             ) => match output.verdict {
-                Verdict::Accept => State::Push {
+                Verdict::Accept => State::FastChecks {
                     head: head.clone(),
-                    stamp: stamp.clone(),
                     review: output.review.clone(),
                 },
                 Verdict::RequestChanges => State::Fix {
@@ -119,9 +105,21 @@ impl State {
                     result: Completed { output },
                     ..
                 },
-            ) => State::FastChecks {
+            ) => State::Review {
                 head: output.head.clone(),
                 session: session.clone(),
+            },
+            (
+                State::FastChecks { .. },
+                Step::FastChecks {
+                    head,
+                    review,
+                    result: Completed { output },
+                },
+            ) => State::Push {
+                head: head.clone(),
+                stamp: output.stamp.clone(),
+                review: review.clone(),
             },
             (
                 State::Push { .. },

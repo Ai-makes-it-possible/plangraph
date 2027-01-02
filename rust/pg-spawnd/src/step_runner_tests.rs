@@ -71,18 +71,18 @@ impl StepActions for Script {
             session: "session-1".into(),
         })
     }
-    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
-        self.enter("fast_checks")?;
-        Ok(FastChecks {
-            stamp: format!("{}-{}", self.stamp, &head[..2]),
-        })
-    }
-    fn review(&mut self, head: &str, _: &str) -> Result<Review, String> {
+    fn review(&mut self, head: &str) -> Result<Review, String> {
         self.enter("review")?;
         let verdict = self.verdicts.pop_front().unwrap_or(Verdict::Accept);
         Ok(Review {
             verdict,
             review: format!("review-{}", &head[..2]),
+        })
+    }
+    fn fast_checks(&mut self, head: &str, _: &str) -> Result<FastChecks, String> {
+        self.enter("fast_checks")?;
+        Ok(FastChecks {
+            stamp: format!("{}-{}", self.stamp, &head[..2]),
         })
     }
     fn fix(&mut self, _: &str, _: &str, _: &str) -> Result<Fix, String> {
@@ -164,11 +164,10 @@ fn one_list_runs_from_claim_to_train_join_with_a_stage_row_per_step() {
             "claim",
             "worktree",
             "write",
-            "fast_checks",
             "review",
             "fix",
-            "fast_checks",
             "review",
+            "fast_checks",
             "push",
             "ci_class",
             "train_join"
@@ -215,7 +214,7 @@ fn a_step_that_keeps_failing_stops_the_batch_with_its_reason() {
         outcome,
         Outcome::Failed {
             step: "fast_checks",
-            step_index: 3,
+            step_index: 4,
             reason: "step failed without a reason".into()
         }
     );
@@ -276,11 +275,11 @@ fn output_the_contract_refuses_is_not_recorded() {
         fn write(&mut self, w: &str, b: &str) -> Result<Write, String> {
             self.0.write(w, b)
         }
-        fn fast_checks(&mut self, _: &str) -> Result<FastChecks, String> {
-            Ok(FastChecks { stamp: " ".into() })
+        fn review(&mut self, h: &str) -> Result<Review, String> {
+            self.0.review(h)
         }
-        fn review(&mut self, h: &str, s: &str) -> Result<Review, String> {
-            self.0.review(h, s)
+        fn fast_checks(&mut self, _: &str, _: &str) -> Result<FastChecks, String> {
+            Ok(FastChecks { stamp: " ".into() })
         }
         fn fix(&mut self, h: &str, s: &str, r: &str) -> Result<Fix, String> {
             self.0.fix(h, s, r)
@@ -302,12 +301,12 @@ fn output_the_contract_refuses_is_not_recorded() {
         outcome,
         Outcome::Invalid {
             step: "fast_checks",
-            step_index: 3,
+            step_index: 4,
             ..
         }
     ));
-    assert_eq!(runner.steps().rows.len(), 3);
-    assert_eq!(sink.0, vec![1, 2, 3]);
+    assert_eq!(runner.steps().rows.len(), 4);
+    assert_eq!(sink.0, vec![1, 2, 3, 4]);
 }
 
 #[test]
@@ -384,11 +383,10 @@ fn journal_rows_cover_the_keeper_stages_with_a_unique_attempt() {
             "claim",
             "worktree",
             "write",
-            "fast_checks",
             "review",
             "fix",
-            "fast_checks",
             "review",
+            "fast_checks",
             "push",
             "ci_class",
             "train_join"

@@ -633,12 +633,9 @@ fn killed_batch_steps_resumes_with_original_session() {
     let saved = fs::read(fixture.steps()).unwrap();
     let prefix = fixture.rows();
     let calls = fixture.calls();
-    assert_eq!(
-        calls,
-        ["claim", "worktree", "write", "fast_checks", "review"]
-    );
+    assert_eq!(calls, ["claim", "worktree", "write", "review"]);
     // Simulate a death after the review row was published but before its intent was cleared.
-    fixture.intent(json!({"step":"review","step_index":4,"attempt":1}));
+    fixture.intent(json!({"step":"review","step_index":3,"attempt":1}));
     let finished = fixture.run("accept");
     assert_eq!(finished.stdout.lines().next(), Some("fixture launch began"));
     assert_eq!(finished.stdout.lines().last(), Some("fixture launch ended"));
@@ -656,8 +653,8 @@ fn killed_batch_steps_resumes_with_original_session() {
         &fixture.calls()[calls.len()..],
         [
             "fix",
-            "fast_checks",
             "review",
+            "fast_checks",
             "push",
             "ci_class",
             "train_join"
@@ -666,7 +663,7 @@ fn killed_batch_steps_resumes_with_original_session() {
     let joined = fixture.rows();
     fixture.run("accept").receipt(0, expected);
     assert_eq!(fixture.rows(), joined);
-    assert_eq!(fixture.calls().len(), 11);
+    assert_eq!(fixture.calls().len(), 10);
 }
 
 #[test]
@@ -696,7 +693,7 @@ fn batch_steps_refuses_mismatched_or_uncertain_resume() {
     fs::write(fixture.brief(), "edited\n").unwrap();
     fixture.run("accept").refusal("brief");
     fs::write(fixture.brief(), "fixture prompt\n").unwrap();
-    fixture.intent(json!({"step":"fix","step_index":5,"attempt":1}));
+    fixture.intent(json!({"step":"fix","step_index":4,"attempt":1}));
     fixture.run("accept").refusal("uncertain");
     assert_eq!(fixture.rows(), rows);
     assert_eq!(fixture.calls(), calls);
@@ -821,7 +818,7 @@ fn batch_steps_refuses_oversized_saved_records() {
     ] {
         let fixture = Fixture::new();
         fixture.interrupt("after-review");
-        fixture.intent(json!({"step":"review","step_index":4,"attempt":1}));
+        fixture.intent(json!({"step":"review","step_index":3,"attempt":1}));
         let calls = fixture.calls();
         let path = fixture.steps().with_file_name(name);
         let mut bytes = fs::read(&path).unwrap();

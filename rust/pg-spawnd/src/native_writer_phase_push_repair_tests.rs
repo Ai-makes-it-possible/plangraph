@@ -78,7 +78,8 @@ fn native_phase_publication_repair_refreshes_resumed_managed_copy() {
         "run_id": host.run_id, "run_kind": "native-codex", "status": "running",
         "cwd": host.cwd, "repo": host.repo, "cargo_build": pin,
         "base_sha": base, "final_head": head, "push_pending": head,
-        "review": {"head": head, "verdict": "ACCEPT"},
+        "review": {"head": head, "verdict": "ACCEPT", "accepted_at": 1.0},
+        "fast_checks": {"head": head, "status": "passed", "started_at": 2.0},
     });
     host.save(&record).unwrap();
     host.fast_checks(&head).unwrap();

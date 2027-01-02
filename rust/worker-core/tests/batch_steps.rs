@@ -9,11 +9,10 @@ fn sample() -> Value {
         json!({"type":"claim","items":["demo:EXAMPLE"],"result":{"status":"completed","output":{"claim":"claim-1"}}}),
         json!({"type":"worktree","claim":"claim-1","base":HEAD,"result":{"status":"completed","output":{"worktree":"worktree-1"}}}),
         json!({"type":"write","worktree":"worktree-1","brief":"brief-1","result":{"status":"completed","output":{"head":HEAD,"session":"session-1"}}}),
-        json!({"type":"fast_checks","head":HEAD,"result":{"status":"completed","output":{"stamp":"stamp-1"}}}),
-        json!({"type":"review","head":HEAD,"stamp":"stamp-1","result":{"status":"completed","output":{"verdict":"request_changes","review":"review-1"}}}),
+        json!({"type":"review","head":HEAD,"result":{"status":"completed","output":{"verdict":"request_changes","review":"review-1"}}}),
         json!({"type":"fix","head":HEAD,"session":"session-1","review":"review-1","result":{"status":"completed","output":{"head":FIXED}}}),
-        json!({"type":"fast_checks","head":FIXED,"result":{"status":"completed","output":{"stamp":"stamp-2"}}}),
-        json!({"type":"review","head":FIXED,"stamp":"stamp-2","result":{"status":"completed","output":{"verdict":"accept","review":"review-2"}}}),
+        json!({"type":"review","head":FIXED,"result":{"status":"completed","output":{"verdict":"accept","review":"review-2"}}}),
+        json!({"type":"fast_checks","head":FIXED,"review":"review-2","result":{"status":"completed","output":{"stamp":"stamp-2"}}}),
         json!({"type":"push","head":FIXED,"stamp":"stamp-2","review":"review-2","result":{"status":"completed","output":{"pr":123}}}),
         json!({"type":"ci_class","head":FIXED,"pr":123,"result":{"status":"completed","output":{"classification":"green","run":456,"attempt":1}}}),
         json!({"type":"train_join","head":FIXED,"pr":123,"run":456,"attempt":1,"result":{"status":"completed","output":{"train":"train-1","manifest":"manifest-1"}}}),
@@ -63,29 +62,30 @@ fn sample_batch_validates_all_step_types_through_train_join() {
 #[test]
 fn red_ci_can_end_a_batch() {
     let mut example = sample();
-    example["rows"][9]["step"]["result"]["output"]["classification"] = json!("red");
-    example["rows"].as_array_mut().unwrap().truncate(10);
+    example["rows"][8]["step"]["result"]["output"]["classification"] = json!("red");
+    example["rows"].as_array_mut().unwrap().truncate(9);
     validate(example).unwrap();
 }
 
 #[test]
 fn red_ci_rejects_a_following_train_join() {
     let mut example = sample();
-    example["rows"][9]["step"]["result"]["output"]["classification"] = json!("red");
+    example["rows"][8]["step"]["result"]["output"]["classification"] = json!("red");
     assert_eq!(
         validate(example).unwrap_err(),
-        "step 10: step out of order or input does not match"
+        "step 9: step out of order or input does not match"
     );
 }
 
 #[test]
 fn a_batch_rejects_stale_evidence_misordered_steps_and_invalid_stage_rows() {
     for (index, field, bad) in [
-        (5, "session", json!("another-session")),
+        (4, "session", json!("another-session")),
+        (6, "review", json!("review-1")),
         (7, "stamp", json!("stamp-1")),
-        (8, "review", json!("review-1")),
-        (9, "head", json!(HEAD)),
-        (10, "run", json!(457)),
+        (7, "review", json!("review-1")),
+        (8, "head", json!(HEAD)),
+        (9, "run", json!(457)),
     ] {
         let mut example = sample();
         example["rows"][index]["step"][field] = bad;
@@ -122,16 +122,24 @@ fn claim_retry_validates_through_train_join() {
 }
 
 #[test]
-fn fix_retry_resumes_checks_and_validates_through_train_join() {
+fn fix_retry_resumes_the_review_and_validates_through_train_join() {
     let mut example = sample();
-    add_failed_attempt(&mut example, 5, "writer unavailable");
+    add_failed_attempt(&mut example, 4, "writer unavailable");
     validate(example.clone()).unwrap();
 
-    example["rows"][7]["stage"]["attempt"] = json!(3);
+    example["rows"][6]["stage"]["attempt"] = json!(3);
     assert_eq!(
         validate(example).unwrap_err(),
-        "invalid stage row for step 6 attempt 1"
+        "invalid stage row for step 5 attempt 1"
     );
+}
+
+#[test]
+fn the_tests_cannot_run_before_the_accepting_review() {
+    let mut example = sample();
+    let rows = example["rows"].as_array_mut().unwrap();
+    rows.swap(5, 6);
+    assert!(validate(example).is_err());
 }
 
 #[test]
