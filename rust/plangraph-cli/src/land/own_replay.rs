@@ -221,6 +221,7 @@ fn read_native_batches(
             if review["verdict"] != "ACCEPT"
                 || review["head"] != head
                 || !checked_head(&record, head)
+                || pg_worker_core::review_order::tests_follow_review(&record, head).is_err()
             {
                 continue;
             }

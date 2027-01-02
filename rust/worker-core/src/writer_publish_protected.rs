@@ -137,7 +137,7 @@ mod native {
     use crate::run::group_unix::{parse_process_stat, proc_start_time};
     use std::{cell::RefCell, ffi::OsStr, os::unix::fs::MetadataExt};
 
-    pub(super) const HANDOFF: &str = "PLANGRAPH_NATIVE_POLICY_HANDOFF";
+    pub(super) const HANDOFF: &str = crate::writer_publish::NATIVE_PUSH_HANDOFF;
     const PREFIX: &str = "pg-writer-publication-";
     const OWNER: &str = ".git/writer-policy-owner.json";
     const REFUSAL: &str = "writer publication: invalid native protected policy handoff";

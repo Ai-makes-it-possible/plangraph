@@ -93,7 +93,7 @@ fn native_batches_require_exact_passing_writer_checks() {
     let writer = home.join(".local/state/plangraph/hosts/fixture/runs/run-exactwriter");
     std::fs::create_dir_all(&writer).unwrap();
     let mut review = json!({
-        "verdict": "ACCEPT", "head": head,
+        "verdict": "ACCEPT", "head": head, "accepted_at": 1.0,
         "head_acceptance": {"head": head, "seat_runs": ["run-review"]},
     });
     let save = |review: &Value, checks: &Value| {
@@ -116,7 +116,7 @@ fn native_batches_require_exact_passing_writer_checks() {
     );
     let stale = json!({"head": "b".repeat(40), "status": "passed"});
     assert!(save(&review, &stale).is_empty(), "stale checks must refuse");
-    let mut checks = json!({"head": head, "status": "failed"});
+    let mut checks = json!({"head": head, "status": "failed", "started_at": 2.0});
     assert!(save(&review, &checks).is_empty(), "red checks must refuse");
     checks["status"] = json!("passed");
     review["verdict"] = json!("REQUEST_CHANGES");
@@ -125,6 +125,12 @@ fn native_batches_require_exact_passing_writer_checks() {
         "rejected review must refuse"
     );
     review["verdict"] = json!("ACCEPT");
+    checks["started_at"] = json!(0.5);
+    assert!(
+        save(&review, &checks).is_empty(),
+        "tests that started before the verdict must refuse"
+    );
+    checks["started_at"] = json!(2.0);
     assert_eq!(
         save(&review, &checks)
             .get(&head)

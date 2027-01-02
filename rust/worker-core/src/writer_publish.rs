@@ -25,6 +25,8 @@ pub use protected::{export_native_preparation, NativePreparation};
 
 pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";
 pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";
+/// Set by the spawner on its own push; the driver holds that writer to the review order.
+pub const NATIVE_PUSH_HANDOFF: &str = "PLANGRAPH_NATIVE_POLICY_HANDOFF";
 
 /// A managed hook's private diagnostic for the current writer turn.
 pub const COMMIT_REFUSAL: &str = "PG_WRITER_COMMIT_REFUSAL";

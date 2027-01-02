@@ -188,6 +188,14 @@ fn check(
         })
         .transpose()?;
     let writer = launch.is_some() || writer_branch(branch);
+    // A spawner writer is held to the order by its driver before it pushes; a hand-started
+    // writer needs the stored verdict and the later green run of exactly this head.
+    if writer
+        && std::env::var_os(writer_publish::WRITER_RUN_ID).is_none()
+        && std::env::var_os(writer_publish::NATIVE_PUSH_HANDOFF).is_none()
+    {
+        pg_worker_core::review_order::check_stored(&repo, head)?;
+    }
     let ancestry = ancestry::Git(None);
     if let Some(launch) = launch {
         if !ancestry.contains(head, launch)? {

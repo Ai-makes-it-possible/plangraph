@@ -32,6 +32,7 @@ pub(super) fn accepted(
             "push requires ACCEPT and the green stamp for {head}"
         ));
     }
+    pg_worker_core::review_order::tests_follow_review(record, head)?;
     let started = stage::now();
     let pushed = driver.push(head);
     if !matches!(pushed, Ok(None)) {
@@ -66,6 +67,7 @@ pub(super) fn retry(
         if !driver.pending_steer(record).map_err(|e| (7, e))?.is_empty() {
             return Err((7, "push retry blocked by pending parent steer".into()));
         }
+        pg_worker_core::review_order::tests_follow_review(record, &head).map_err(|e| (7, e))?;
         let started = stage::now();
         let gates = driver.gates();
         stage::record(record, "final_gates", &head, started);

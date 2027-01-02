@@ -89,7 +89,7 @@ pub(super) fn run_checked_head(
         failure.map_or("", String::as_str)
     ));
     record["fast_checks"] = match failure {
-        None => json!({"head":head, "status":"passed"}),
+        None => json!({"head":head, "status":"passed", "started_at":started as f64 / 1000.0}),
         Some(failure) => json!({"head":head, "status":"failed", "output":failure}),
     };
     if failure.is_none()

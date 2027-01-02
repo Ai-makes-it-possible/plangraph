@@ -158,13 +158,20 @@ fn tick_does_not_treat_a_native_head_with_unusable_checks_as_a_legacy_part() {
         ("REQUEST_CHANGES", &head, "passed"),
     ] {
         record["reviews"] = json!([{
-            "head": head, "verdict": verdict,
+            "head": head, "verdict": verdict, "accepted_at": 1.0,
             "head_acceptance": {"head": head, "seat_runs": ["run-1"]},
         }]);
-        record["fast_checks"] = json!({"head": checked_head, "status": status});
+        record["fast_checks"] = json!({"head": checked_head, "status": status, "started_at": 2.0});
         assert_eq!(run(&record)["reason"], "closing_threshold");
     }
     record["reviews"][0]["verdict"] = json!("ACCEPT");
+    record["fast_checks"]["started_at"] = json!(0.5);
+    assert_eq!(
+        run(&record)["reason"],
+        "closing_threshold",
+        "tests that started before the verdict must refuse"
+    );
+    record["fast_checks"]["started_at"] = json!(2.0);
     let selected = run(&record);
     assert_eq!(selected["tick"], "close");
     assert_eq!(
