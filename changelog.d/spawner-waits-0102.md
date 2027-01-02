@@ -1,0 +1,1 @@
+A Keeper snapshot read refused as unavailable is asked again (2, 4 and 8 s) inside the caller deadline, the claim snapshot of a native batch start asks again, and record-publish waits for a held run journal: one 8 s deadline covers the journal wait, its retries and the following vote update, so a finished run is not marked orphaned.

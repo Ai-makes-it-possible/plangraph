@@ -101,8 +101,10 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         let history = super::feeder_shadow::read(ctx.probe, ctx.home);
         let samples = history.ok().flatten().unwrap_or_default();
         cursor.ticks_recovered = feeder_ticks::recovered(&samples);
-        // Failing live ticks are already reported under their own reason.
-        if cursor.streak == 0 {
+        // Failing live ticks of the same window are already reported under their own reason.
+        let live =
+            feeder_ticks::live_covers(cursor.streak, ctx.check.limit, cursor.last_event, ctx.now);
+        if !live {
             if let Some(signal) = feeder_ticks::every_tick_failed(&samples, ctx.now) {
                 signals.insert(signal.subject.clone(), signal);
             }

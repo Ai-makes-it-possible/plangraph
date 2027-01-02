@@ -159,6 +159,7 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
             .env("CARGO_BUILD_BUILD_DIR", &build.primary);
         return crate::cargo_lease_wait::wait_for_lease(
             &build.primary,
+            crate::cargo_lease_wait::Order::Open,
             crate::cargo_lease_wait::bound(),
             || cargo_cache::build_writer_lease(&build, &build.primary),
             |holder| {

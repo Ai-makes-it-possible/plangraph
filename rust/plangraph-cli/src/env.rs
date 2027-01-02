@@ -18,6 +18,7 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
             || key.as_bytes()[0].is_ascii_digit()
         {
+            // Text before the first `=` that is no key can be a pasted credential: name the line only.
             return Err(format!("invalid env key on line {}", i + 1));
         }
         if !key.ends_with("_FILE")
@@ -179,6 +180,23 @@ fn usage() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A credential pasted as a bare line never reaches a diagnostic, padded or not.
+    #[test]
+    fn a_pasted_credential_line_is_refused_by_line_number_only() {
+        for pasted in [
+            ("Zx9Qk2Lm".repeat(4) + "=="),
+            ("Tq7Wv3Yd".repeat(4) + "="),
+            "Abc9Def8=tail".to_owned(),
+            "lowercasecredential=tail".to_owned(),
+            "12345secret=x".to_owned(),
+            "with space=x".to_owned(),
+        ] {
+            let error = parse(&format!("GOOD=1\n{pasted}\n")).unwrap_err();
+            assert_eq!(error, "invalid env key on line 2", "{pasted}");
+        }
+        assert_eq!(parse("lower=1").unwrap_err(), "invalid env key on line 1");
+    }
 
     #[test]
     fn a_child_spawner_inherits_the_keeper_the_command_names() {

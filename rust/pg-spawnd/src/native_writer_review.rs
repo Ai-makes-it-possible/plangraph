@@ -221,9 +221,16 @@ impl Host {
                     }
                     super::cargo::configure_build(command, &build, &build.primary)?;
                     let lease = self
-                        .wait_for_cargo_lease(&build.primary, || {
-                            pg_worker_core::cargo_cache::build_writer_lease(&build, &build.primary)
-                        })
+                        .wait_for_cargo_lease(
+                            &build.primary,
+                            pg_worker_core::cargo_lease_wait::Order::Open,
+                            || {
+                                pg_worker_core::cargo_cache::build_writer_lease(
+                                    &build,
+                                    &build.primary,
+                                )
+                            },
+                        )
                         .map_err(|e| format!("check_new_code_lang.py: {e}"))?;
                     return Ok(Some(Box::new(lease)));
                 }

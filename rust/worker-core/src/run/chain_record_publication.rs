@@ -39,7 +39,7 @@ pub fn write_install_checked(
     selected: Option<&Receipt<LandingQueue>>,
 ) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
-    write_receipt(state, receipt, false, &|| {
+    write_receipt(state, receipt, false, None, &|| {
         let current = owned(state, run, true)
             .remove(LandingQueue::FILE)
             .map(serde_json::from_value::<Receipt<LandingQueue>>)

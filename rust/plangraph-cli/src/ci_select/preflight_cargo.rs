@@ -12,7 +12,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -224,48 +223,79 @@ impl Admission {
         target: &Path,
         pin: &cargo_build_target::Placement,
     ) -> Result<ExclusiveLease, Outcome> {
-        let limit = match self.step {
-            Step::TrainCliBuild => Duration::from_secs(600),
-            _ => Duration::from_secs(5),
-        };
-        let end = Instant::now() + limit;
+        // Every step waits its turn for the bound the fleet states for a Cargo lease; a request
+        // deadline that falls inside that wait ends it with the holder named.
+        let asked = self
+            .request
+            .env
+            .get(pg_worker_core::cargo_lease_wait::BOUND_ENV)
+            .map(|value| value.to_string())
+            .or_else(|| std::env::var(pg_worker_core::cargo_lease_wait::BOUND_ENV).ok());
+        let end = Instant::now() + pg_worker_core::cargo_lease_wait::bound_of(asked.as_deref());
+        if let Some(reason) = self.stop_reason() {
+            return Err(failure(reason, "Cargo admission stopped"));
+        }
+        // The place in the line is taken before the first attempt, so a newcomer never passes a
+        // waiter that came first.
+        let mut line = pg_worker_core::cargo_lease_turn::Turn::join(target);
+        let mut behind;
         let mut waiting = false;
         loop {
             if let Some(reason) = self.stop_reason() {
                 return Err(failure(reason, "Cargo admission stopped"));
             }
-            if Instant::now() >= self.request.deadline {
-                return Err(failure(
-                    "child_failed",
-                    "Cargo deadline expired before spawn",
-                ));
-            }
+            let ready = line.ready();
+            behind = !ready;
             if waiting && Instant::now() >= end {
                 return Err(failure(
                     "lease_timeout",
-                    "cargo lease unavailable: target busy",
+                    format!(
+                        "cargo lease unavailable: target busy, {}",
+                        cause(target, behind)
+                    ),
                 ));
             }
-            match cargo_cache::try_preflight_lease(target, pin) {
-                Ok(Some(lease)) => return Ok(lease),
-                Ok(None) => (),
-                Err(error) => {
-                    return Err(failure(
-                        "admission_failed",
-                        format!("cargo lease unavailable: {error}"),
-                    ));
+            if Instant::now() >= self.request.deadline {
+                let held = if waiting {
+                    format!(" while waiting for the lease: {}", cause(target, behind))
+                } else {
+                    String::new()
+                };
+                return Err(failure(
+                    "child_failed",
+                    format!("Cargo deadline expired before spawn{held}"),
+                ));
+            }
+            if ready {
+                match cargo_cache::try_preflight_lease(target, pin) {
+                    Ok(Some(lease)) => return Ok(lease),
+                    Ok(None) => (),
+                    Err(error) => {
+                        return Err(failure(
+                            "admission_failed",
+                            format!("cargo lease unavailable: {error}"),
+                        ));
+                    }
                 }
             }
             if !waiting {
-                self.emit("wait", "target_busy", None);
                 waiting = true;
+                self.emit("wait", "target_busy", None);
+                let how = if line.kept() {
+                    "waiting in order"
+                } else {
+                    "waiting, this host keeps no order"
+                };
+                eprintln!(
+                    "PREFLIGHT_WAIT cargo target busy, {}, {how}",
+                    cause(target, behind)
+                );
             }
-            thread::sleep(
-                RETRY.min(
-                    end.min(self.request.deadline)
-                        .saturating_duration_since(Instant::now()),
-                ),
+            let slice = RETRY.min(
+                end.min(self.request.deadline)
+                    .saturating_duration_since(Instant::now()),
             );
+            line.wait(slice);
         }
     }
 
@@ -324,6 +354,16 @@ impl Admission {
             );
         }
         (reason, code, text, binary)
+    }
+}
+
+/// What keeps the request waiting: an earlier request in the line, or the holder of the lease.
+fn cause(target: &Path, behind: bool) -> String {
+    let holder = pg_worker_core::disk_runtime::lease_holder_line(target);
+    if behind {
+        format!("queued behind an earlier request; {holder}")
+    } else {
+        holder
     }
 }
 

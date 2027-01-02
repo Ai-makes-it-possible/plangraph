@@ -97,3 +97,33 @@ fn cancelled_native_activation_can_reopen() {
         assert_eq!(saved, active);
     }
 }
+
+/// A held journal lock ends a publish at its cutoff and not after the fixed three-second wait.
+#[test]
+fn publish_before_gives_up_at_its_cutoff_while_the_journal_is_held() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("runs/run-held/record.json");
+    let record = json!({"run_id":"run-held", "run_kind":"native-codex", "status":"running"});
+    let held = Journal::open(state.path()).unwrap();
+    let start = Instant::now();
+    let refused = publish_before(
+        state.path(),
+        &path,
+        &record,
+        start + Duration::from_millis(300),
+    );
+    assert!(refused.is_err());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    drop(held);
+    publish_before(
+        state.path(),
+        &path,
+        &record,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .unwrap();
+}

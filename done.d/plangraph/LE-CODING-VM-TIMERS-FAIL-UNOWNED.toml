@@ -1,0 +1,6 @@
+item = "plangraph:LE-CODING-VM-TIMERS-FAIL-UNOWNED"
+
+[[point]]
+text = "Live: the three units end active or inactive (dead) with result success for 24 h on the controller, or their failure line names the cause and reaches the owner listed in deploy/manifest.toml"
+state = "live"
+proof = "the oversight inbox of the controller: each failed unit of one owner named with its cause in one delivered line, and the 24 h state of the three units on the controller"

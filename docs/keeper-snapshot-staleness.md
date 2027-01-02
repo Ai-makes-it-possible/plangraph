@@ -115,3 +115,5 @@ After:
 This historical sequential benchmark rarely hit the lock contention caused by a concurrent
 rebuild. The configured rebuild now captures and publishes outside the request lock. See the
 [Keeper lock timing evidence](keeper/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md).
+
+A Keeper snapshot read refused as http=503 unavailable right after an idle period is asked again after 2, 4 and 8 s inside the caller deadline (feeder transport and claim snapshot); other errors and answers are never retried.

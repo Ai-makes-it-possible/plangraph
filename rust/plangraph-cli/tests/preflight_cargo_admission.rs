@@ -12,6 +12,9 @@ mod regressions;
 #[path = "preflight_cargo_admission/command_cases.rs"]
 mod command_cases;
 
+#[path = "preflight_cargo_admission/waiting.rs"]
+mod waiting;
+
 use fixture::{script, Fixture};
 use pg_worker_core::cargo_cache;
 use std::{
@@ -163,7 +166,9 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
     let holder = cargo_cache::try_exclusive_lease(&fixture.target())
         .unwrap()
         .unwrap();
-    let busy = fixture.start("busy", "", &fixture.head);
+    let busy = fixture.start_configured("busy", "", &fixture.head, true, |command| {
+        command.env("PLANGRAPH_CARGO_LEASE_WAIT_SECS", "2");
+    });
     // This fixture's target is inside its disposable checkout, so trimming
     // refuses it immediately. A blocking cached read would consume five seconds
     // before the native compiler admission could report this wait.
@@ -183,6 +188,29 @@ fn busy_cached_policy_read_falls_back_without_running_cargo() {
     assert!(
         detail.contains("pg-policy build: cargo lease unavailable: target busy"),
         "{detail}"
+    );
+    let own = format!("holder pid {}", std::process::id());
+    assert!(
+        detail.contains(&format!(
+            "PREFLIGHT_WAIT cargo target busy, cache lease held ({own}, process running for "
+        )),
+        "the wait names the holder and its process age: {detail}"
+    );
+    assert_eq!(detail.matches("PREFLIGHT_WAIT").count(), 1, "{detail}");
+    for line in detail
+        .lines()
+        .filter(|line| line.contains("process running for "))
+    {
+        let age = line.split("process running for ").nth(1).unwrap();
+        let digits: String = age.chars().take_while(char::is_ascii_digit).collect();
+        assert!(digits.parse::<u64>().is_ok(), "{line}");
+        assert!(age[digits.len()..].starts_with(" s"), "{line}");
+    }
+    assert!(
+        detail.contains(&format!(
+            "pg-policy build: cargo lease unavailable: target busy, cache lease held ({own}, process running for "
+        )),
+        "the refusal itself names the holder: {detail}"
     );
     assert!(!detail.contains("cached policy ran"), "{detail}");
     assert!(!fixture.dir.path().join("busy.children").exists());

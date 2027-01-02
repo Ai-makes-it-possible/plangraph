@@ -71,6 +71,25 @@ impl Step for Vote {
 /// Replace a compact vote that still says "waiting" with a refusal, once its run has ended.
 /// Any other state, or a legacy vote, is left unchanged.
 pub fn refuse_waiting(state: &std::path::Path, run: &str, reason: &str) -> std::io::Result<()> {
+    refuse_waiting_until(state, run, reason, None)
+}
+
+/// [`refuse_waiting`] whose waits for the run folder and the journal end at `cutoff`.
+pub fn refuse_waiting_before(
+    state: &std::path::Path,
+    run: &str,
+    reason: &str,
+    cutoff: std::time::Instant,
+) -> std::io::Result<()> {
+    refuse_waiting_until(state, run, reason, Some(cutoff))
+}
+
+fn refuse_waiting_until(
+    state: &std::path::Path,
+    run: &str,
+    reason: &str,
+    cutoff: Option<std::time::Instant>,
+) -> std::io::Result<()> {
     // An imported copy belongs to the host that wrote it and is never rewritten here.
     let path = super::directory(state, run)?.join(Vote::FILE);
     match super::record_file::read_json(&path) {
@@ -103,7 +122,10 @@ pub fn refuse_waiting(state: &std::path::Path, run: &str, reason: &str) -> std::
         vote.common.reason = Some(reason.clone());
     }
     if vote.common.state == "refused" && vote.common.reason.as_deref() == Some(reason.as_str()) {
-        super::write(state, &vote)?;
+        match cutoff {
+            Some(end) => super::write_before(state, &vote, end)?,
+            None => super::write(state, &vote)?,
+        }
     }
     Ok(())
 }

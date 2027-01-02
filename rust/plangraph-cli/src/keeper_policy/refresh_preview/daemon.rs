@@ -5,6 +5,8 @@ use super::{Ledger, Object, Options, Python, Result, Session};
 mod daemon_pages;
 use daemon_pages::{publish_snapshot, Pages};
 mod admission;
+mod portion;
+use super::refusals;
 use admission::{failed, lock_pass, refreshing, Request};
 pub(super) mod named;
 #[cfg(test)]
@@ -213,7 +215,26 @@ fn run_pass(
             }
         }
     }
-    let report = pages(&session, scope.as_ref(), &request, apply_started);
+    let position = (request.apply && !request.full && request.scheduled)
+        .then(|| portion::Position::beside(&settings.cursor_state));
+    let mut resumed = Next::default();
+    // Where this pass takes up the list: keys up to it belong to earlier portions.
+    let started_at = position.as_ref().and_then(|position| position.read());
+    if position.is_some() {
+        if let Some(scope) = scope.as_mut() {
+            scope.use_memory(refusals::Memory::load(&refusals::Memory::beside(
+                &settings.cursor_state,
+            )));
+        }
+    }
+    let report = pages(
+        &session,
+        scope.as_ref(),
+        &request,
+        apply_started,
+        position.as_ref(),
+        &mut resumed,
+    );
     // Individual transactions can commit before a later page or cursor settlement fails.
     if *apply_started {
         if let Err(error) = publish_snapshot(&session) {
@@ -221,18 +242,48 @@ fn run_pass(
         }
     }
     let mut report = report?;
+    // Keys of this portion's scope that no page reached stay owed and are counted.
+    let unlooked = match (&resumed.after, scope.as_ref()) {
+        (Some(after), Some(scope)) => scope.keys_after(after),
+        _ => Vec::new(),
+    };
+    report.pending.extend(unlooked.iter().cloned());
+    let mut skipped = 0;
+    let mut remembered = None;
+    let mut retained = std::collections::BTreeSet::new();
+    if let Some(scope) = scope.as_ref() {
+        let mut memory = scope.take_memory();
+        if memory.active() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            memory.settle(&report.listed, &report.closed, now);
+            for row in memory.skipped() {
+                if let Some(key) = row["key"].as_str() {
+                    report.pending.insert(key.to_owned());
+                }
+                report.listed.push(row);
+                skipped += 1;
+            }
+            remembered = Some(memory);
+        }
+    }
     let mut seeded_from = BTreeMap::new();
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
         if let Some(mut scope) = scope {
             moved.extend(scope.retain_ready(&session)?);
             seeded_from = scope.seeded_from(&ledger);
-            scope.settle_applied(
+            retained = scope.settle_applied(
                 &ledger,
                 &settings.cursor_state,
                 &report.closed,
                 &report.pending,
                 options.bootstrap,
+                |key| {
+                    started_at.as_deref().is_none_or(|start| key > start)
+                        && resumed.after.as_deref().is_none_or(|end| key <= end)
+                },
             )?;
         } else {
             let proven_pending = report
@@ -252,14 +303,36 @@ fn run_pass(
             )?);
         }
     }
+    // Only now, with the ledger holding what this pass left open, may the position and the
+    // remembered refusals move: a pass that ended earlier looks at the same portion again.
+    if let Some(memory) = remembered {
+        if let Err(error) = memory.save() {
+            eprintln!("keeper: {error}");
+        }
+    }
+    if let Some(position) = position.as_ref() {
+        position.advance(resumed.after.as_deref())?;
+    }
+    let merged_not_done = if position.is_some() {
+        portion::owed(&report.pending, &retained)
+    } else {
+        report.pending.len()
+    };
     report.name_moved(moved);
     let mut response = json!({
         "scan": "ready", "elapsed_seconds": elapsed.as_secs_f64(), "within_budget": elapsed < budget,
         "budget_seconds": (!request.full).then_some(budget.as_secs()),
         "closed": report.closed, "listed": report.listed, "would_close": report.would_close,
         "scan_errors": report.errors, "deployment_pending": report.deployments,
-        "parts": report.parts, "merged_not_done": report.pending.len(),
+        "parts": report.parts, "merged_not_done": merged_not_done,
     });
+    // Every portioned pass says so, the last one too.
+    if position.is_some() {
+        response["portion"] = json!({
+            "complete": resumed.after.is_none(), "not_yet_looked": unlooked.len(),
+            "closed": report.closed.len(), "refused": report.listed.len(), "skipped": skipped,
+        });
+    }
     if !seeded_from.is_empty() {
         response["seeded_from"] = json!(seeded_from);
     }
@@ -280,6 +353,8 @@ fn pages(
     scope: Option<&scope::Selection>,
     request: &Request,
     apply_attempted: &mut bool,
+    position: Option<&portion::Position>,
+    resumed: &mut Next,
 ) -> Result<Pages> {
     let py = session.py;
     let apply = request.apply;
@@ -301,9 +376,8 @@ fn pages(
         )?
     };
     let mut pages = Pages::default();
-    let mut after = None::<String>;
-    loop {
-        let cursor = after.as_deref().map(|key| py.text(key)).transpose()?;
+    let mut one_page = |after: Option<&str>| -> Result<Option<String>> {
+        let cursor = after.map(|key| py.text(key)).transpose()?;
         let cursor = cursor.as_ref().unwrap_or(&session.none);
         let timing = py.module("plangraph.keeper.timing")?;
         let budget = timing.method("io_budget", &[&py.int(90)?])?;
@@ -342,17 +416,30 @@ fn pages(
         })?;
         let page: Value = page.decode_json()?;
         pages.add(&page)?;
-        let Some(next) = page["next_after"].as_str() else {
-            if !page["next_after"].is_null() {
-                return Err("Keeper returned an invalid close cursor".into());
-            }
-            return Ok(pages);
-        };
-        if next.is_empty() || after.as_deref().is_some_and(|prior| prior >= next) {
-            return Err("Keeper close cursor did not advance".into());
+        match page["next_after"].as_str() {
+            Some(next) => Ok(Some(next.to_owned())),
+            None if page["next_after"].is_null() => Ok(None),
+            None => Err("Keeper returned an invalid close cursor".into()),
         }
-        after = Some(next.to_owned());
-    }
+    };
+    let Some(position) = position else {
+        portion::walk_all(&mut one_page)?;
+        return Ok(pages);
+    };
+    let walked = portion::walk(
+        position.read(),
+        portion::PORTION,
+        std::time::Instant::now,
+        &mut one_page,
+    )?;
+    resumed.after = walked.next;
+    Ok(pages)
+}
+
+/// Where a bounded pass stopped.
+#[derive(Default)]
+struct Next {
+    after: Option<String>,
 }
 
 /// Apply a page against the frozen bundle and restore the writer's previous view.

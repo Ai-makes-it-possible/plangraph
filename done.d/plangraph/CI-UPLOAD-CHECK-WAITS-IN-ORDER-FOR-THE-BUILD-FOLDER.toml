@@ -1,0 +1,21 @@
+item = "plangraph:CI-UPLOAD-CHECK-WAITS-IN-ORDER-FOR-THE-BUILD-FOLDER"
+
+[[point]]
+text = "A check step that finds the Cargo target busy waits in order (first come, first served) up to 30 minutes, prints one line naming the holder and how long its process has run (or that an earlier request is ahead), and never fails for the wait alone; a spent bound names the holder."
+state = "proved"
+proof = "rust/plangraph-cli/tests/preflight_cargo_admission/waiting.rs::a_busy_target_is_waited_for_past_five_seconds_and_the_step_then_runs"
+
+[[point]]
+text = "Rust tests: a step waits past 5 s and then runs; waiters are served in arrival order; the wait line names holder and process age."
+state = "proved"
+proof = "rust/plangraph-cli/tests/preflight_cargo_admission/waiting.rs::waiting_checks_get_the_target_in_the_order_they_came and rust/worker-core/src/cargo_lease_turn_tests.rs (waiters joined in order are served in order, round after round); the holder and its process age on the wait and the refusal line: rust/plangraph-cli/tests/preflight_cargo_admission.rs::busy_cached_policy_read_falls_back_without_running_cargo"
+
+[[point]]
+text = "A shared request is not held back by an older exclusive waiter."
+state = "proved"
+proof = "rust/worker-core/src/cargo_lease_wait.rs::tests::a_shared_request_is_not_held_back_by_an_older_exclusive_waiter and ::a_shared_request_that_first_failed_passes_an_older_exclusive_waiter"
+
+[[point]]
+text = "Live: a day of uploads on the build computer without a refused wait."
+state = "live"
+proof = "the preflight step logs kept on the build computer and the terminal receipts of the runs, read over the 24 hours after the landing deploy and joined by request_id: every request_id with a wait receipt ends in a terminal receipt that is not a lease_timeout refusal, and a child_failed receipt (a deadline that ended the wait) is counted as a refused wait, not as a success"
