@@ -351,7 +351,7 @@ failed. It runs the named failed tests, and each must report that it ran and
 passed: an ignored, skipped or missing test refuses. The names come from the
 log as the general reader takes them, and its answer is kept. Only when it names
 nothing, and the Cargo rerun hint stands before its failed cases as the docs jobs
-print it, one program binds: its `Running` line fits the hint (a `--bin` or `--lib` is
+print it, and only in the lines of the sole failed step, one program binds: its `Running` line fits the hint (a `--bin` or `--lib` is
 compared with the executable's name), one hint, its failed cases and one result
 line after the last case with the same count, and Cargo's list of failed targets,
 where present, names exactly that target. A compile error, a killed program, a

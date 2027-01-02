@@ -5,8 +5,8 @@
 //! accepts exactly one shape: one program with its `Running` line, one hint, its own failed
 //! cases and its one result line after the last case. Anything else names nothing.
 
-use super::{normalized, selector_binary, Check};
-use crate::{ci_watch::train_reds, fast_checks::red::cargo_target};
+use super::{normalized, Check};
+use crate::ci_watch::train_reds;
 use std::collections::BTreeSet;
 
 const HINT: &str = "error: test failed, to rerun pass ";
@@ -125,9 +125,22 @@ fn failed_list(lines: &[&str]) -> Option<Option<Vec<String>>> {
     (entries.len() == count).then_some(Some(entries))
 }
 
-/// The selectors of one early-hinted libtest group, or nothing when the log is anything else.
-pub(super) fn bind(log: &str) -> BTreeSet<Check> {
-    bind_group(&normalized(log)).unwrap_or_default()
+/// The lines the forge attributes to the failed step, each stripped of its job and step prefix.
+fn step_lines(log: &str, step: &str) -> String {
+    log.lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let (_job, name, text) = (fields.next()?, fields.next()?, fields.next()?);
+            (name == step).then_some(text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The selectors of one early-hinted libtest group in the output of the sole failed step, or
+/// nothing when that output is anything else.
+pub(super) fn bind(log: &str, step: &str) -> BTreeSet<Check> {
+    bind_group(&normalized(&step_lines(log, step))).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -155,6 +168,10 @@ fn bind_group(log: &str) -> Option<BTreeSet<Check>> {
             || (text.starts_with("Starting ") && text.contains(" tests across "))
         {
             return None;
+        }
+        // `cargo run` names the command it starts; that is no test program
+        if text.starts_with("Running `") {
+            continue;
         }
         if text.starts_with("Running ") || text.starts_with("Doc-tests ") {
             programs.push(Program {
@@ -215,7 +232,12 @@ fn bind_group(log: &str) -> Option<BTreeSet<Check>> {
             return None;
         }
     }
-    let binary = selector_binary(&cargo_target(lines[*hint_at])?);
+    let binary = match (hint.kind, hint.name.as_deref()) {
+        ("lib", _) => hint.package.clone(),
+        ("test", Some(name)) => format!("{}::{name}", hint.package),
+        ("bin", Some(name)) => format!("{}::bin/{name}", hint.package),
+        _ => return None,
+    };
     let mut selected = BTreeSet::new();
     for name in names {
         let selector = format!("{binary} {name}");

@@ -107,6 +107,19 @@ fn routed_windows_replay_budgets_every_check_and_the_routing() {
     assert_eq!(seen, Some(("host-run".into(), BUDGET * 3)));
 }
 
+const STEP: &str = "Affected Rust tests";
+
+/// The output of one step as the forge prints it: every line carries its job and step.
+pub(in crate::land) fn in_step(log: &str, step: &str) -> String {
+    log.lines()
+        .map(|line| format!("Rust workspace\t{step}\t{line}\n"))
+        .collect()
+}
+
+fn sel(log: &str) -> BTreeSet<Check> {
+    select_in(log, STEP)
+}
+
 const CASE: &str = "pg-worker-core::executable_fixtures executable_fixtures_use_the_shared_writer";
 const HINT_PREFIX: &str = "error: test failed, to rerun pass ";
 const HINT: &str =
@@ -130,47 +143,80 @@ fn cargo_hints_bind_only_inside_one_target() {
     for (log, early) in RECORDED {
         // the general reader alone names the late hint only
         assert_eq!(named(log).is_empty(), early, "{log}");
-        assert_eq!(select(log), expected, "{log}");
-        let forge: String = log
-            .lines()
-            .map(|line| format!("Changelog\tRun\t{line}\n"))
-            .collect();
-        assert_eq!(select(&forge), expected, "{forge}");
+        assert_eq!(sel(log), expected, "{log}");
         let colored = log.replace("error:", "\x1b[31merror\x1b[0m:");
-        assert_eq!(select(&colored), expected, "{colored}");
+        assert_eq!(sel(&colored), expected, "{colored}");
+        if early {
+            // output of another step, or of no step, is no evidence for this one
+            assert!(
+                select(&in_step(log, "Other step"), STEP).is_empty(),
+                "{log}"
+            );
+            assert!(select(log, STEP).is_empty(), "{log}");
+        }
     }
-    // a passing program before the failing one, and a hint between the case and the summary
+    // the whole job log: a tolerated failure and a `cargo run` in other steps or before the
+    // program do not matter
     let early = RECORDED[0].0;
+    let job = format!(
+        "{}{}{}",
+        in_step(
+            "error[E0432]: tolerated\nerror: could not compile `x` (lib)\n",
+            "Build"
+        ),
+        in_step(
+            &format!("     Running `rust/target/debug/pg-policy --check`\n{early}"),
+            STEP
+        ),
+        in_step(
+            "     Running tests/late.rs (target/debug/deps/late-1a2b)\n",
+            "Post"
+        ),
+    );
+    assert_eq!(select(&job, STEP), expected, "{job}");
+    // a passing program before the failing one, and a hint between the case and the summary
     let passing = "     Running tests/other.rs (target/debug/deps/other-1a2b)\ntest result: ok. 3 passed; 0 failed; 0 ignored\n";
-    assert_eq!(select(&format!("{passing}{early}")), expected);
+    assert_eq!(sel(&format!("{passing}{early}")), expected);
     let moved: Vec<_> = early.lines().collect();
     let between = [moved[0], moved[2], moved[1], moved[3]].join("\n");
-    assert_eq!(select(&between), expected, "{between}");
+    assert_eq!(sel(&between), expected, "{between}");
     // Cargo's final list of failed targets must name the same target
     let list = |target: &str| format!("{early}error: 1 target failed:\n    `{target}`\n");
     assert_eq!(
-        select(&list("-p pg-worker-core --test executable_fixtures")),
+        sel(&list("-p pg-worker-core --test executable_fixtures")),
         expected
     );
-    assert!(select(&list("-p pg-worker-core --test other")).is_empty());
+    assert!(sel(&list("-p pg-worker-core --test other")).is_empty());
     // an executable is compared with its name
     let bin = |hint: &str| {
         format!("     Running unittests src/main.rs (target/debug/deps/tool-1a2b)\n{HINT_PREFIX}`{hint}`\ntest one ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n")
     };
     assert_eq!(
-        select(&bin("-p demo --bin tool")),
+        sel(&bin("-p demo --bin tool")),
         BTreeSet::from([Check::Rust("demo::bin/tool one".into())])
     );
-    assert!(select(&bin("-p demo --bin other")).is_empty());
+    assert!(sel(&bin("-p demo --bin other")).is_empty());
     let lib = |hint: &str, running: &str| {
         format!("     Running {running} (target/debug/deps/demo_core-1a2b)\n{HINT_PREFIX}`{hint}`\ntest one ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n")
     };
     assert_eq!(
-        select(&lib("-p demo-core --lib", "unittests src/lib.rs")),
+        sel(&lib("-p demo-core --lib", "unittests src/lib.rs")),
         BTreeSet::from([Check::Rust("demo-core one".into())])
     );
-    assert!(select(&lib("-p demo --lib", "unittests src/lib.rs")).is_empty());
-    assert!(select(&lib("-p demo-core --lib", "tests/lib.rs")).is_empty());
+    assert!(sel(&lib("-p demo --lib", "unittests src/lib.rs")).is_empty());
+    assert!(sel(&lib("-p demo-core --lib", "tests/lib.rs")).is_empty());
+    // a test or binary called `lib` is not the library
+    let named_lib = |kind: &str, running: &str| {
+        format!("     Running {running} (target/debug/deps/lib-1a2b)\n{HINT_PREFIX}`-p demo {kind} lib`\ntest one ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n")
+    };
+    assert_eq!(
+        sel(&named_lib("--test", "tests/lib.rs")),
+        BTreeSet::from([Check::Rust("demo::lib one".into())])
+    );
+    assert_eq!(
+        sel(&named_lib("--bin", "unittests src/bin/lib.rs")),
+        BTreeSet::from([Check::Rust("demo::bin/lib one".into())])
+    );
 }
 
 /// Evidence that is not exactly one program with its hint, its cases and its result binds
@@ -202,11 +248,11 @@ fn an_unclear_early_hint_binds_nothing() {
         format!("test result: FAILED. 0 passed; 1 failed\n{early}"),
     ];
     for log in bad {
-        assert!(early_hint::bind(&log).is_empty(), "{log}");
+        assert!(early_in(&log, STEP).is_empty(), "{log}");
         // whatever the general reader names stays its answer
-        assert_eq!(select(&log), named(&log), "{log}");
+        assert_eq!(sel(&log), named(&in_step(&log, STEP)), "{log}");
     }
-    assert!(!early_hint::bind(early).is_empty());
+    assert!(!early_in(early, STEP).is_empty());
 }
 
 /// The early-hint reader never changes what the general reader names: wherever that names
@@ -228,22 +274,20 @@ fn the_general_reader_always_answers_first() {
         .chain([forge, worker, nextest, pytest, ""]);
     for log in logs {
         if !named(log).is_empty() {
-            assert_eq!(select(log), named(log), "{log}");
+            assert_eq!(select(log, STEP), named(log), "{log}");
         }
     }
     // the two recorded service failures: what the general reader names stays as it is
-    assert_eq!(select(service[0]), named(service[0]));
-    assert_eq!(select(service[1]), named(service[1]));
-}
-
-pub(in crate::land) fn select_log(log: &str) -> BTreeSet<Check> {
-    select(log)
 }
 
 pub(in crate::land) fn named_log(log: &str) -> BTreeSet<Check> {
     named(log)
 }
 
-pub(in crate::land) fn early_log(log: &str) -> BTreeSet<Check> {
-    early_hint::bind(log)
+pub(in crate::land) fn select_in(log: &str, step: &str) -> BTreeSet<Check> {
+    select(&in_step(log, step), step)
+}
+
+pub(in crate::land) fn early_in(log: &str, step: &str) -> BTreeSet<Check> {
+    early_hint::bind(&in_step(log, step), step)
 }

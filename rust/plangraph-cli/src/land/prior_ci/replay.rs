@@ -51,10 +51,10 @@ fn normalized(log: &str) -> String {
 
 /// The selectors of one job: what the general reader names, and only when it names nothing the
 /// one early-hint shape.
-fn select(log: &str) -> BTreeSet<Check> {
+fn select(log: &str, step: &str) -> BTreeSet<Check> {
     let selected = named(log);
     if selected.is_empty() {
-        early_hint::bind(log)
+        early_hint::bind(log, step)
     } else {
         selected
     }
@@ -196,7 +196,8 @@ pub(super) fn run_with(
         };
         let mut selected = BTreeSet::new();
         if one_failed_step(job) {
-            selected = select(&failed_log(gh, red, id));
+            let step = failed_steps(job)[0]["name"].as_str().unwrap_or_default();
+            selected = select(&failed_log(gh, red, id), step);
             if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
                 let source = super::git::out(
                     checkout,
