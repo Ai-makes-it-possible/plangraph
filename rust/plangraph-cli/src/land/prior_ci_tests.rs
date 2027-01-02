@@ -324,5 +324,181 @@ fn independent_red_attempts_require_the_union() {
     assert!(error.contains("has an earlier version"), "{error}");
 }
 
+const CASE: &str = "pg-worker-core::executable_fixtures executable_fixtures_use_the_shared_writer";
+const DOCS_STEP: &str = "Run if [ -n \"$DOCS_ONLY_BASE\" ]; then";
+
+/// One recorded pair of the item: run, docs job, Linux job, aggregate gate and the two logs.
+struct Delivery {
+    run: u64,
+    jobs: [u64; 3],
+    docs: &'static str,
+    linux: &'static str,
+}
+
+const DELIVERIES: [Delivery; 3] = [
+    Delivery {
+        run: 52740343833,
+        jobs: [163240510250, 163240510373, 163272506387],
+        docs: replay::tests::RECORDED[0].0,
+        linux: replay::tests::RECORDED[1].0,
+    },
+    Delivery {
+        run: 52707659686,
+        jobs: [163124946076, 163124946077, 163160025151],
+        docs: replay::tests::RECORDED[2].0,
+        linux: replay::tests::RECORDED[3].0,
+    },
+    Delivery {
+        run: 52708512421,
+        jobs: [163170388548, 163170388815, 163185390237],
+        docs: replay::tests::RECORDED[4].0,
+        linux: replay::tests::RECORDED[5].0,
+    },
+];
+
+/// The attempt of a delivery with the recorded job names and failed steps; `linux` replaces the
+/// Linux log.
+fn delivery(delivery: &Delivery, linux: &str) -> History {
+    let [docs, rust, gate] = delivery.jobs;
+    let step = |name: &str| json!({"name":name,"conclusion":"failure"});
+    let row = |id: u64, name: &str, steps: Vec<Value>| json!({"id":id,"name":name,"conclusion":"failure","steps":steps});
+    let mut forge = History {
+        runs: vec![tests_run(delivery.run, "failure")],
+        ..Default::default()
+    };
+    forge.attempt(
+        delivery.run,
+        1,
+        vec![
+            row(docs, "Changelog fragment and docs", vec![step(DOCS_STEP)]),
+            row(
+                rust,
+                "Rust workspace on Linux: fmt, clippy, tests",
+                vec![step("Affected Rust tests")],
+            ),
+            row(gate, "ci-gate", vec![step("Gate")]),
+        ],
+    );
+    forge.logs.insert(docs, delivery.docs.into());
+    forge.logs.insert(rust, linux.into());
+    forge.logs.insert(gate, String::new());
+    forge
+}
+
+type Ran = Vec<(Platform, BTreeSet<replay::Check>)>;
+
+/// Record the replay of `forge` on a scratch receipt: what the runner was asked for, the result
+/// and the stored receipt (null when none was written).
+fn replay_of(forge: &mut History) -> (Ran, Result<(), String>, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("receipt");
+    let head = "a".repeat(40);
+    let mut ran = Vec::new();
+    let result = record_with(
+        forge,
+        "fixture/example",
+        &path,
+        "topic",
+        &head,
+        |gh, open| {
+            replay::run_with(gh, open, directory.path(), &mut |platform, checks| {
+                ran.push((platform, checks));
+                Ok(())
+            })
+        },
+    );
+    let stored = std::fs::read(&path)
+        .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+        .unwrap_or(Value::Null);
+    (ran, result.map(|_| ()), stored)
+}
+
+/// Each recorded pair of jobs, whichever order its hint has, replays the one case once and the
+/// receipt keeps all three failed jobs.
+#[test]
+fn paired_job_replay_keeps_both_jobs() {
+    for delivery in &DELIVERIES {
+        let mut forge = delivery_history(delivery);
+        let (ran, result, stored) = replay_of(&mut forge);
+        result.unwrap();
+        assert_eq!(
+            ran,
+            [(
+                Platform::Linux,
+                BTreeSet::from([replay::Check::Rust(CASE.into())])
+            )]
+        );
+        assert_eq!(stored["failed"][0]["jobs"], json!(delivery.jobs));
+        assert_eq!(stored["checks"].as_array().map(Vec::len), Some(1));
+        // the receipt of another head is refused
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("receipt");
+        let other = "b".repeat(40);
+        assert!(require_with(&mut forge, "fixture/example", &path, "topic", &other).is_err());
+    }
+}
+
+fn delivery_history(recorded: &Delivery) -> History {
+    delivery(recorded, recorded.linux)
+}
+
+/// A job whose log is not exactly the recorded shape runs nothing and leaves no receipt.
+#[test]
+fn incomplete_replay_runs_nothing() {
+    let recorded = &DELIVERIES[0];
+    let early = recorded.docs;
+    let hint = early.lines().nth(1).unwrap();
+    let bad = [
+        // truncated: the case without its summary or its hint
+        early.lines().take(1).chain(early.lines().skip(2).take(1)).collect::<Vec<_>>().join("\n"),
+        // conflicting: a second hint for one target
+        format!("{early}{hint}\n"),
+        // wrong binary: the hint names another program than the running one
+        early.replace("tests/executable_fixtures.rs", "tests/other.rs"),
+        // a compile error of a second command
+        format!("{early}error[E0432]: unresolved import `x`\nerror: could not compile `demo` (lib) due to 1 previous error\n"),
+        // a killed program
+        format!("{early}Caused by:\n  process didn't exit successfully: `x` (signal: 9, SIGKILL: kill)\n"),
+    ];
+    for log in bad {
+        let mut forge = delivery(recorded, &log);
+        let (ran, result, stored) = replay_of(&mut forge);
+        // what the general reader names is replayed as before; the rest is refused
+        let named = replay::tests::named_log(&log);
+        assert_eq!(result.is_err(), named.is_empty(), "{log}");
+        if named.is_empty() {
+            assert!(ran.is_empty() && stored.is_null(), "{log}");
+        }
+    }
+    // a second failed step in the Linux job names nothing either
+    let mut forge = delivery_history(recorded);
+    forge.jobs.get_mut(&(recorded.run, 1)).unwrap()[1]["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Contract","conclusion":"failure"}));
+    let (ran, result, _) = replay_of(&mut forge);
+    assert!(result.is_err() && ran.is_empty());
+    // the unchanged delivery is the control
+    assert!(replay_of(&mut delivery_history(recorded)).1.is_ok());
+}
+
+/// The two recorded service failures are read as before: the two cases of one program and the
+/// nested nextest failure name what the general reader names, and the early-hint reader adds
+/// nothing to either.
+#[test]
+fn service_replay_requires_both_target_identities() {
+    let service = [
+        include_str!("prior_ci/fixtures/service-libtest.log"),
+        include_str!("prior_ci/fixtures/service-nextest.log"),
+    ];
+    for log in service {
+        assert_eq!(
+            replay::tests::select_log(log),
+            replay::tests::named_log(log)
+        );
+        assert!(replay::tests::early_log(log).is_empty(), "{log}");
+    }
+}
+
 #[path = "prior_ci/coverage_tests.rs"]
 mod coverage;

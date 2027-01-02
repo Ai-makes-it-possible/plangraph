@@ -1,0 +1,31 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  PRIOR-CI-REPLAY-BINDS-EARLY-CARGO-HINTS-TO-THEIR-FAILED-GROUP:
+    outcome: "Replay each unambiguous Cargo failure in either hint order while retaining every failed job and refusing incomplete coverage."
+    read_set:
+      - rust/plangraph-cli/src/fast_check_red.rs
+      - rust/plangraph-cli/src/ci_watch/logs.rs
+      - rust/plangraph-cli/src/ci_watch/train_reds.rs
+      - rust/plangraph-cli/src/land/prior_ci.rs
+      - rust/plangraph-cli/src/land/prior_ci/history.rs
+    write_set:
+      - rust/plangraph-cli/src/land/prior_ci/replay.rs
+      - rust/plangraph-cli/src/land/prior_ci/early_hint.rs
+      - rust/plangraph-cli/src/land/prior_ci/replay_tests.rs
+      - rust/plangraph-cli/src/land/prior_ci_tests.rs
+      - rust/plangraph-cli/src/land/prior_ci/fixtures
+      - docs/landing-train.md
+      - changelog.d/PRIOR-CI-REPLAY-BINDS-EARLY-CARGO-HINTS-TO-THEIR-FAILED-GROUP.md
+    exports: []
+    forbid_paths:
+      - .github/
+      - rust/pg-hook/
+      - rust/pg-policy/
+    smoke_checks: []
+    check_cmd: "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::prior_ci && cargo clippy --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib --tests -- -D warnings"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 24000

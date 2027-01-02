@@ -1,0 +1,4 @@
+2026-12-30T09:59:47.9777329Z      Running tests/executable_fixtures.rs (rust/target/debug/build/pg-worker-core/abcdef/out/executable_fixtures-abcdef)
+2026-12-30T09:59:48.4545927Z test executable_fixtures_use_the_shared_writer ... FAILED
+2026-12-30T09:59:48.4551929Z test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+2026-12-30T09:59:48.4552967Z error: test failed, to rerun pass `-p pg-worker-core --test executable_fixtures`

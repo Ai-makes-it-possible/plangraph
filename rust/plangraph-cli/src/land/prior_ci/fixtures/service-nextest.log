@@ -1,0 +1,38 @@
+2026-12-30T11:24:02.9825638Z  Nextest run ID 60ff3975-b904-472a-92c2-0692c93c868d with nextest profile: default
+2026-12-30T11:24:02.9826518Z     Starting 282 tests across 16 binaries (2406 tests and 4 binaries skipped)
+2026-12-30T11:24:02.9907224Z         FAIL [   0.123s] ( 98/282) plangraph-cli::keeper_storage_schema connected_keeper_sockets_have_the_kernel_send_timeout
+2026-12-30T11:24:02.9911860Z   stdout ───
+2026-12-30T11:24:02.9912175Z
+2026-12-30T11:24:02.9912252Z     running 1 tests
+2026-12-30T11:24:02.9912538Z     test connected_keeper_sockets_have_the_kernel_send_timeout ... FAILED
+2026-12-30T11:24:02.9912781Z
+2026-12-30T11:24:02.9913014Z     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 53 filtered out
+2026-12-30T11:24:02.9913368Z   stderr ───
+2026-12-30T11:24:02.9913506Z
+2026-12-30T11:24:02.9913730Z     thread 'main' (29759) panicked at plangraph-cli/tests/keeper_snapshot_cache/pg_send_timeout.rs:90:9:
+2026-12-30T11:24:02.9913994Z
+2026-12-30T11:24:02.9914077Z     running 1 tests
+2026-12-30T11:24:02.9914313Z     test connected_keeper_sockets_have_the_kernel_send_timeout ... FAILED
+2026-12-30T11:24:02.9914521Z
+2026-12-30T11:24:02.9914666Z     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 53 filtered out
+2026-12-30T11:24:02.9914887Z
+2026-12-30T11:24:02.9914889Z
+2026-12-30T11:24:02.9915185Z     thread 'main' (29788) panicked at plangraph-cli/tests/keeper_snapshot_cache/pg_send_timeout.rs:49:14:
+2026-12-30T11:24:02.9915875Z     socketless embedded Keeper trial: PyErr { type: <class 'ModuleNotFoundError'>, value: ModuleNotFoundError("No module named 'plangraph'"), traceback: None }
+2026-12-30T11:24:02.9916438Z     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-30T11:24:02.9916657Z
+2026-12-30T11:24:02.9916972Z     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-30T11:24:02.9917181Z
+2026-12-30T11:24:02.9917314Z     (test failed with exit code 1)
+2026-12-30T11:24:02.9917447Z
+2026-12-30T11:24:02.9917625Z   Cancelling due to test failure: 3 tests still running
+2026-12-30T11:24:02.9920109Z ────────────
+2026-12-30T11:24:02.9920514Z      Summary [  42.507s] 101/282 tests run: 100 passed, 1 failed, 2406 skipped
+2026-12-30T11:24:02.9921153Z         FAIL [   0.123s] ( 98/282) plangraph-cli::keeper_storage_schema connected_keeper_sockets_have_the_kernel_send_timeout
+2026-12-30T11:24:02.9921826Z warning: 181/282 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+2026-12-30T11:24:02.9922439Z error: test run failed
+2026-12-30T11:24:02.9922630Z CI step exit status: 100
+2026-12-30T11:24:02.9931811Z ##[error]Process completed with exit code 100.
+2026-12-30T11:24:02.9937430Z ##[end-action id=__self_6.__run;outcome=failure;conclusion=failure;duration_ms=43479]
+2026-12-30T11:24:03.0021298Z Post job cleanup.
+2026-12-30T11:24:03.0024581Z ##[start-action display=Restore verified cargo-nextest binary;id=__a6c1e1f4-2ae0-4f87-b501-510771e93d03.nextest-cache]

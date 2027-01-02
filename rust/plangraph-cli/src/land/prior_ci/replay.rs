@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path, process::Command, sync::LazyLock, time::Duration};
 
+#[path = "early_hint.rs"]
+mod early_hint;
+
 const BUDGET: Duration = Duration::from_secs(900);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -38,13 +41,37 @@ fn failed_log(gh: &mut impl Github, red: &Red, job: u64) -> String {
     gh.failed_log(red.run, red.attempt, job).unwrap_or_default()
 }
 
-/// Collect exact nextest, libtest and pytest selectors from one job.
-fn named(log: &str) -> BTreeSet<Check> {
+/// Drop terminal colors and forge prefixes from every line of a job log.
+fn normalized(log: &str) -> String {
     static ANSI: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
     let plain = ANSI.replace_all(log, "");
+    plain.lines().map(log_line).collect::<Vec<_>>().join("\n")
+}
+
+/// The selectors of one job: what the general reader names, and only when it names nothing the
+/// one early-hint shape.
+fn select(log: &str) -> BTreeSet<Check> {
+    let selected = named(log);
+    if selected.is_empty() {
+        early_hint::bind(log)
+    } else {
+        selected
+    }
+}
+
+/// Spell a Cargo target as the binary of a selector.
+fn selector_binary(target: &str) -> String {
+    target
+        .strip_suffix("/lib")
+        .map(str::to_owned)
+        .unwrap_or_else(|| target.replace("/test/", "::").replace("/bin/", "::bin/"))
+}
+
+/// Collect exact nextest, libtest and pytest selectors from one job.
+fn named(log: &str) -> BTreeSet<Check> {
     let mut checks = BTreeSet::new();
-    let normalized = plain.lines().map(log_line).collect::<Vec<_>>().join("\n");
+    let normalized = normalized(log);
     for name in logs::named_failures(&normalized) {
         if train_reds::valid_node(&name) {
             checks.insert(Check::Pytest(name));
@@ -72,10 +99,7 @@ fn named(log: &str) -> BTreeSet<Check> {
         if !failed_targets.is_empty() && !failed_targets.contains(&binary) {
             continue;
         }
-        let binary = binary
-            .strip_suffix("/lib")
-            .map(str::to_owned)
-            .unwrap_or_else(|| binary.replace("/test/", "::").replace("/bin/", "::bin/"));
+        let binary = selector_binary(&binary);
         for name in group {
             let selector = format!("{binary} {name}");
             if train_reds::rust_case(&selector).is_some() {
@@ -172,7 +196,7 @@ pub(super) fn run_with(
         };
         let mut selected = BTreeSet::new();
         if one_failed_step(job) {
-            selected = named(&failed_log(gh, red, id));
+            selected = select(&failed_log(gh, red, id));
             if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
                 let source = super::git::out(
                     checkout,
