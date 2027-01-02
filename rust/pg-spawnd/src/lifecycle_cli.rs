@@ -8,6 +8,31 @@ use std::{
     path::Path,
 };
 
+/// One deadline for the whole `record-publish` command: the journal wait, its retries and the
+/// following vote update share it, and it ends before the caller's 10 s limit.
+const PUBLISH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Ask again while the journal lock stays held until `end`, so a finished run's record is not lost
+/// to a busy host. Each attempt's own wait is cut at `end` by the caller's `publish`.
+fn retry_busy_journal(
+    end: std::time::Instant,
+    mut publish: impl FnMut() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    loop {
+        match publish() {
+            Err(error)
+                if error
+                    .to_string()
+                    .contains("lock not acquired before the deadline")
+                    && std::time::Instant::now() < end =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Follow saved completed runs until the leaf, refusing a repeated run ID.
 fn follow_child(state: &Path, id: &str) -> Result<String, String> {
     let mut current = id.to_owned();
@@ -206,10 +231,15 @@ pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Resul
             let id = value["run_id"].as_str().ok_or("missing run id")?;
             let path = record::run_dir(&state, id).map_err(|error| error.to_string())?;
             let path = path.join("record.json");
+            let end = std::time::Instant::now() + PUBLISH_DEADLINE;
             let published = if options.is_empty() {
-                lifecycle::publish(&state, &path, &value)
+                retry_busy_journal(end, || {
+                    lifecycle::publish_before(&state, &path, &value, end)
+                })
             } else {
-                lifecycle::publish_cancellation_projection(&path, &value)
+                retry_busy_journal(end, || {
+                    lifecycle::publish_cancellation_projection_before(&path, &value, end)
+                })
             };
             // An ended run leaves no review waiting on the controller.
             if published.is_ok()
@@ -219,10 +249,11 @@ pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Resul
                     None | Some("running" | "queued" | "queue_claimed" | "dry_run")
                 )
             {
-                let _ = pg_worker_core::run::chain_record::refuse_waiting(
+                let _ = pg_worker_core::run::chain_record::refuse_waiting_before(
                     &state,
                     id,
                     "run ended before the review settled",
+                    end,
                 );
             }
             published
@@ -230,4 +261,64 @@ pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Resul
         _ => return Err(LIFECYCLE_USAGE.into()),
     };
     result.map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::retry_busy_journal;
+    use std::time::{Duration, Instant};
+
+    /// A journal held past the old three-second wait is waited for, and the record then publishes.
+    #[test]
+    fn a_journal_held_past_three_seconds_still_takes_the_record() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = state.path().join("run-lifecycle");
+        std::fs::create_dir_all(&dir).unwrap();
+        let held =
+            pg_worker_core::lockfile::lock_for(&dir.join("lock"), Duration::from_secs(1)).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(3500));
+            drop(held);
+        });
+        let path = state.path().join("runs/run-slow/record.json");
+        let record = serde_json::json!({"run_id":"run-slow","run_kind":"native-codex","status":"completed","ended":1});
+        let end = Instant::now() + Duration::from_secs(7);
+        let done = retry_busy_journal(end, || {
+            pg_worker_core::run::lifecycle::publish_before(state.path(), &path, &record, end)
+        });
+        release.join().unwrap();
+        assert!(done.is_ok(), "{done:?}");
+        assert!(path.exists());
+    }
+
+    /// A held journal lock is asked for again until the budget ends; any other error ends at once.
+    #[test]
+    fn a_busy_journal_is_retried_within_the_budget_and_other_errors_are_not() {
+        let mut tries = 0;
+        let done = retry_busy_journal(Instant::now() + Duration::from_secs(5), || {
+            tries += 1;
+            if tries < 3 {
+                Err(std::io::Error::other(
+                    "lock not acquired before the deadline",
+                ))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(done.is_ok() && tries == 3);
+        let mut tries = 0;
+        let refused = retry_busy_journal(Instant::now() + Duration::from_secs(5), || {
+            tries += 1;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(refused.is_err() && tries == 1);
+        let mut tries = 0;
+        let spent = retry_busy_journal(Instant::now(), || {
+            tries += 1;
+            Err(std::io::Error::other(
+                "lock not acquired before the deadline",
+            ))
+        });
+        assert!(spent.is_err() && tries == 1);
+    }
 }

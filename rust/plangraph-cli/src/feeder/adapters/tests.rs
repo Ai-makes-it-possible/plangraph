@@ -3,6 +3,32 @@ use super::*;
 use std::cell::RefCell;
 use std::time::Duration;
 
+/// Only a body-less snapshot read refused 503 unavailable waits, three times, then gives up.
+#[test]
+fn snapshot_retry_waits_only_for_a_snapshot_read_refused_as_unavailable() {
+    let refused =
+        "keeper HTTP error: http=503 error=unavailable msg=snapshot generation unavailable";
+    for (tries, secs) in [(0, 2), (1, 4), (2, 8)] {
+        assert_eq!(
+            snapshot_retry_wait("snapshot?fmt=json", false, refused, tries),
+            Some(Duration::from_secs(secs))
+        );
+    }
+    assert_eq!(
+        snapshot_retry_wait("snapshot?fmt=json", false, refused, 3),
+        None
+    );
+    assert_eq!(snapshot_retry_wait("snapshot", true, refused, 0), None);
+    assert_eq!(
+        snapshot_retry_wait("claim?fmt=json", false, refused, 0),
+        None
+    );
+    let quoted = "keeper HTTP error: http=409 error=stale msg=was http=503 error=unavailable";
+    assert_eq!(snapshot_retry_wait("snapshot", false, quoted, 0), None);
+    let other = "keeper HTTP error: http=409 error=stale msg=x";
+    assert_eq!(snapshot_retry_wait("snapshot", false, other, 0), None);
+}
+
 /// The lookup never gets more than 20 seconds or the remaining launch time.
 #[test]
 fn listing_uses_at_most_twenty_seconds_of_the_shared_launch_window() {
@@ -553,4 +579,56 @@ fn waiting_reviews_ignore_dead_runs_and_refuse_a_partial_listing() {
     assert_eq!(count(vec![run(true)]), Ok(1));
     let unreachable = serde_json::json!({"host":"h","status":"unknown"});
     assert!(count(vec![run(false), unreachable]).is_err());
+}
+
+/// A Keeper that answers 503 unavailable once and then the snapshot is asked again and read; a
+/// deadline shorter than the first wait ends with the refusal after one request.
+#[test]
+fn a_snapshot_refused_as_unavailable_is_asked_again_through_the_transport() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut buffer = [0u8; 2048];
+            let _ = stream.read(&mut buffer);
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (status, body) = if n < 2 {
+                (
+                    "503 Service Unavailable",
+                    r#"{"error":"unavailable","msg":"snapshot generation unavailable"}"#,
+                )
+            } else {
+                ("200 OK", r#"{"items":[]}"#)
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join("token");
+    std::fs::write(&token, "abc123\n").unwrap();
+    let mut env = Env::new();
+    env.insert("PG_URL".into(), format!("http://127.0.0.1:{port}"));
+    env.insert("PG_TOKEN_FILE".into(), token.to_str().unwrap().into());
+    // The first request is refused and the wait of 2 s does not fit the 1 s deadline.
+    let short = Some(Instant::now() + Duration::from_secs(1));
+    let refused = post(&env, "snapshot?fmt=json", None, 5, short).unwrap_err();
+    assert!(
+        refused.error.contains("http=503 error=unavailable"),
+        "{}",
+        refused.error
+    );
+    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // Without a deadline of the caller the next request is refused once more, then read.
+    let read = post(&env, "snapshot?fmt=json", None, 20, None)
+        .unwrap_or_else(|error| panic!("{}", error.error));
+    assert_eq!(read["items"], serde_json::json!([]));
+    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
 }

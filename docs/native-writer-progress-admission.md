@@ -235,3 +235,5 @@ The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and
 after the last survivor exits. The Keeper cases cover configured responses
 separately, including when Keeper returns the current checkout's own lane.
+
+The claim snapshot read of a native start asks again (curl retry, 2 s pause, at most 3 times) while at least 3 s of the admission deadline are left; with less time left it fails at once.

@@ -163,3 +163,5 @@ and the recorded shadow. See the [model order](writer-feeder.md#writer-model-ord
 for the fields and skip reasons.
 
 The [placement readiness check](feeder-placement-readiness-expiry.md) uses the time of evaluation to decide whether a host sample is still valid.
+
+The feeder transport reads the Keeper snapshot with one overall deadline: a body-less read refused as unavailable is repeated inside it, and a request with its own deadline never outlives it.
