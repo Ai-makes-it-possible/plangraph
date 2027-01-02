@@ -61,6 +61,7 @@ same admitted item keys at the commit hook and trailer gate, including approved 
 The native turn clears the previous turn's hook refusal before starting Codex
 on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
+The draft step asks the proof gate before it checks the claim, so the head-gate test that loses the claim before the draft commits a proof file for its item first and reaches the claim check.
 The batch watcher reads the lease binding from the saved admission after a spawner restart. It sends the acquiring run ID for grants that Keeper tied to that run.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.

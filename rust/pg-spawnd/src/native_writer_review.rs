@@ -97,6 +97,7 @@ impl Host {
         )
     }
     /// Bound the post-check change against the accepted commit and its protected paths.
+    #[cfg(test)]
     pub(super) fn check_fix_within_review(
         &self,
         accepted: &str,
@@ -341,6 +342,11 @@ impl Host {
         let mut inventory = String::new();
         pg_spawnd::batch_writer_brief::include_required_tests(&mut inventory, &required_tests)?;
         prompt.push_str(&inventory);
+        // A split review pays for the question once per part, so it only names the files.
+        let split = pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?;
+        prompt.push_str(&pg_worker_core::done_proofs::review_section(
+            &self.cwd, base, head, !split,
+        )?);
         let messages = self.git(&[
             "-c",
             pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,

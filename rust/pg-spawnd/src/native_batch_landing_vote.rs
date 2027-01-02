@@ -64,8 +64,7 @@ pub(super) fn publication(
     let mut lines = BTreeSet::new();
     for line in scope.trailers {
         let admitted = line.split_once(": ").is_some_and(|(trailer, key)| {
-            matches!(trailer, "Plan-Item" | "Plan-Item-Part")
-                && admission.common.items.iter().any(|item| item.key == key)
+            trailer == "Plan-Item" && admission.common.items.iter().any(|item| item.key == key)
         });
         if !admitted {
             return Err("publication trailer is outside the admitted roster".into());

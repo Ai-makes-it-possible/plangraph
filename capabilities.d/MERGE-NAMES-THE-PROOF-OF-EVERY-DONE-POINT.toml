@@ -1,0 +1,5 @@
+["pg-policy --done-proofs"]
+documentation = "docs/ci-gate.md#done-point-proofs"
+
+["pg-policy --done-proofs-draft"]
+documentation = "docs/ci-gate.md#done-point-proofs"

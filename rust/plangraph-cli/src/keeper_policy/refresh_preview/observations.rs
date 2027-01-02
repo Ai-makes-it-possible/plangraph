@@ -109,8 +109,11 @@ fn warm_landings<'py>(
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut commits = Vec::new();
-    for (_, work) in deliveries {
-        for commit in work.decode_json::<Vec<Value>>()? {
+    let mut landed = Vec::new();
+    for (key, work) in deliveries {
+        let work = work.decode_json::<Vec<Value>>()?;
+        landed.push((key.clone(), work.clone()));
+        for commit in work {
             let sha = commit["merge"]["sha"]
                 .as_str()
                 .or_else(|| commit["sha"].as_str());
@@ -120,6 +123,7 @@ fn warm_landings<'py>(
         }
     }
     py.warm_delivery_classes(scan, git, project, index, &seen)?;
+    py.warm_done_facts(git, project, index, &landed)?;
     let commits = py.json(&commits)?;
     let ci = scan.method("_adapter", &[&py.text("ci")?])?;
     let forge = timed(py, "merged_pr_for", false, || {

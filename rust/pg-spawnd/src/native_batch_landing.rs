@@ -29,6 +29,10 @@ pub trait LandingAuthority {
     fn confirm_claim(&mut self, admission: &Receipt<Admission>) -> Result<(), String>;
     /// Recheck each counted seat's stored answer, scope and independent serving witness.
     fn confirm_independent_vote(&mut self, vote: &Receipt<Vote>) -> Result<(), String>;
+    /// Confirm the complete done-point proof file of an admitted item on the exact head.
+    fn confirm_proof(&mut self, admission: &Receipt<Admission>, head: &str) -> Result<(), String>;
+    /// Confirm the green record of the tests of the exact head.
+    fn confirm_tests(&mut self, head: &str) -> Result<(), String>;
 }
 
 /// The runner's checked basis and commit trailers for the admitted lane.
@@ -176,7 +180,11 @@ impl NativeBatchLanding {
     fn confirm(&self, authority: &mut impl LandingAuthority) -> Result<(), String> {
         self.confirm_receipts()?;
         authority.confirm_claim(&self.admission)?;
-        authority.confirm_independent_vote(&self.vote)?;
+        pg_worker_core::publication_gate::require(pg_worker_core::publication_gate::Evidence {
+            proof: authority.confirm_proof(&self.admission, &self.publication.head),
+            review: authority.confirm_independent_vote(&self.vote),
+            tests: authority.confirm_tests(&self.publication.head),
+        })?;
         self.confirm_receipts()
     }
 

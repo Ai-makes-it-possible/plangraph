@@ -707,7 +707,7 @@ no duty is lost.
 
 These items stay open, each with its reason:
 
-- A commit with `Plan-Item-Part` is reported as `merged-part`.
+- A commit with `Plan-Item-Part` is reported as `merged-part`; delivery counts only when `done.d` covers every done point, else `done_points_unproved: <points>`.
 - A sensitive item is listed for a router close.
 - An item that depends on an item that is not done is listed as
   `open_dependency`. A dependency that closes earlier in the same pass no longer

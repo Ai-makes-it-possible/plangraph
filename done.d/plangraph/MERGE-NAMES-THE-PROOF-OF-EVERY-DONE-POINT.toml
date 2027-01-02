@@ -1,0 +1,26 @@
+item = "plangraph:MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT"
+
+[[point]]
+text = "By test: a head is refused with the point named when one has no proof, names a missing path or test, or the done text changed"
+state = "proved"
+proof = "rust/pg-policy/tests/done_proofs.rs::a_path_or_test_that_does_not_exist_is_refused"
+
+[[point]]
+text = "a head with only Plan-Item-Part is refused"
+state = "proved"
+proof = "rust/pg-policy/tests/done_proofs.rs::a_point_without_proof_is_refused_by_name_and_a_part_is_refused_too"
+
+[[point]]
+text = "each code path that opens a pull request refuses a head without the complete proof file, without an accepted review of another family on that head, or without green tests, and opens it with all three"
+state = "proved"
+proof = "rust/pg-spawnd/src/native_batch_landing_tests.rs::native_batch_landing_creates_nothing_without_proof_review_and_tests"
+
+[[point]]
+text = "Keeper closes a complete item from its merge without a session and keeps one with an unproved point open, naming it"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/done_points.rs::an_unproved_point_keeps_the_item_open_and_a_complete_item_closes"
+
+[[point]]
+text = "Live: the first ten merges after the rollout leave no item named complete and open without a named live point"
+state = "live"
+proof = "the ten merges after the rollout: every item they name as complete is closed or lists a named live point"

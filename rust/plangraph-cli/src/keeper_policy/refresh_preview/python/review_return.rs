@@ -99,7 +99,7 @@ fn keep<'py>(py: &'py Python, args: &Object<'py>, note: &str) -> Result<Option<(
 }
 
 /// Replace one method of the Store class by a callback that receives the original, once.
-fn wrap(py: &Python, name: &str, callback: &'static MethodDef) -> Result<()> {
+pub(super) fn wrap(py: &Python, name: &str, callback: &'static MethodDef) -> Result<()> {
     let store = py.module("plangraph.keeper.store")?.attr("Store")?;
     if store
         .attr("__dict__")?
@@ -144,7 +144,7 @@ pub(super) fn transaction<'py>(
 }
 
 /// Append the lines that the item's note does not hold yet, guarded on its state and epoch.
-fn append_note<'py>(
+pub(super) fn append_note<'py>(
     py: &'py Python,
     store: &Object<'py>,
     principal: &Object<'py>,

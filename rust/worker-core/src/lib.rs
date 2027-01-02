@@ -36,6 +36,7 @@ pub mod disk_pressure_tick;
 pub mod disk_runtime;
 #[cfg(target_os = "linux")]
 pub mod disk_watermark;
+pub mod done_proofs;
 pub mod env_check;
 pub mod events;
 #[cfg(any(test, feature = "test-support"))]
@@ -112,6 +113,7 @@ pub mod private_words;
 pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;
+pub mod publication_gate;
 pub mod pytest_postgres;
 #[cfg(target_os = "linux")]
 pub use proc_mounts::filesystem_type_at;

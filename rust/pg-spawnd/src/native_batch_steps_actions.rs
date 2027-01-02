@@ -94,6 +94,7 @@ impl Actions {
                 checks: Vec::new(),
                 pr_title: args.batch_key.clone(),
                 pr_body: format!("Items: {}", args.items.join(", ")),
+                base: "origin/main".into(),
             },
             runner: AdmittedTools(host.tool_path.clone()),
         };
@@ -488,7 +489,8 @@ impl StepActions for Actions {
         let services = &self.services;
         let items = &self.items;
         let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
-        let pushed = self.shell.push_checked(head, stamp, || {
+        let review = native_writer::head_accepted(&self.record, head);
+        let pushed = self.shell.push_checked(head, stamp, review, || {
             if services.uses_launcher_admission() {
                 services.renew(items, claim)?;
             }

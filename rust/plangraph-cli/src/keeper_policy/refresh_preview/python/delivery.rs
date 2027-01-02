@@ -2,6 +2,7 @@
 mod classify;
 mod manual;
 mod plain;
+pub(super) mod points;
 
 use super::{
     batch::{invoke, method},
@@ -89,6 +90,32 @@ impl Python {
             }
         }
         Ok(())
+    }
+
+    /// Read the done-point facts of every landing of each item before the frozen close takes the writer lock.
+    pub(in super::super) fn warm_done_facts(
+        &self,
+        git: &Object<'_>,
+        project: &Object<'_>,
+        index: &Object<'_>,
+        deliveries: &[(String, Vec<Value>)],
+    ) -> Result<()> {
+        let Some(repo) = git
+            .method("repo_path", &[project])?
+            .decode_json::<Option<PathBuf>>()?
+        else {
+            return Ok(());
+        };
+        let mut landings = Vec::new();
+        for (key, commits) in deliveries {
+            for commit in commits {
+                if let Some(sha) = points::landing_sha(commit) {
+                    landings.push((sha.to_owned(), key.clone()));
+                }
+            }
+        }
+        let cache = index.method("setdefault", &[&self.text(points::FACTS)?, &self.dict()?])?;
+        points::warm(self, &cache, &repo, &landings)
     }
 
     /// Inspect each distinct landing once before the frozen close takes the writer lock.
@@ -238,7 +265,7 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             .method("get", &[&py.text("_frozen_lanes")?])?
             .truth()?
         {
-            return original.call_preserving_error(&[&store, &item], || Ok(()));
+            return unfrozen_proofs(py, &original, &store, &item, &fields);
         }
         let Some(project) = store
             .attr("_merge_project")?
@@ -283,6 +310,13 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
                 },
             );
         }
+        // Facts were read while warming: nothing here opens Git.
+        let done = done_points(py, &item)?;
+        let cache = index.method("setdefault", &[&py.text(points::FACTS)?, &py.dict()?])?;
+        match points::complete(py, &cache, None, &accepted, &key, &done)? {
+            Ok(whole) => accepted = whole,
+            Err(reason) => return refused(py, "evidence_unverified", &reason),
+        }
         let view = py.module("copy")?.method("copy", &[&store])?;
         view.set(
             "_merged_work_commits",
@@ -308,6 +342,67 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             original.call_preserving_error(&[&view, &item], || Ok(()))
         }
     })
+}
+
+/// The done points of the item's current done text.
+fn done_points(py: &Python, item: &Object<'_>) -> Result<Vec<String>> {
+    let text: Option<String> = item
+        .method("get", &[&py.text("done_criteria")?])?
+        .decode_json()?;
+    Ok(pg_worker_core::done_proofs::points(
+        text.as_deref().unwrap_or_default(),
+    ))
+}
+
+/// The hook outside a frozen scan: the landings are held back until the proof files cover the item.
+///
+/// The first call runs before the write transaction and reads Git for the facts it keeps. The call
+/// inside the transaction reads only those kept facts and opens no Git for them.
+fn unfrozen_proofs<'py>(
+    py: &'py Python,
+    original: &Object<'py>,
+    store: &Object<'py>,
+    item: &Object<'py>,
+    fields: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let Some(commits) = store
+        .attr("_merged_work_commits")?
+        .call_preserving_error(&[item], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    let commits = commits.decode_json::<Vec<Value>>()?;
+    let key = py.decode(&item.method("__getitem__", &[&py.text("key")?])?)?;
+    let writing = fields
+        .method("get", &[&py.text("_writing")?, &py.json(&0)?])?
+        .truth()?;
+    let repo = if writing {
+        None
+    } else {
+        let project = store
+            .attr("_merge_project")?
+            .call_preserving_error(&[item], || Ok(()))?;
+        let Some(project) = project else {
+            return Ok(None);
+        };
+        store
+            .method("_adapter", &[&py.text("git")?])?
+            .method("repo_path", &[&project])?
+            .decode_json::<Option<PathBuf>>()?
+    };
+    let cache = fields.method("setdefault", &[&py.text(points::FACTS)?, &py.dict()?])?;
+    let done = done_points(py, item)?;
+    match points::complete(py, &cache, repo.as_deref(), &commits, &key, &done)? {
+        Err(reason) => refused(py, "evidence_unverified", &reason),
+        Ok(whole) if whole.len() == commits.len() => {
+            original.call_preserving_error(&[store, item], || Ok(()))
+        }
+        Ok(whole) => {
+            let view = py.module("copy")?.method("copy", &[store])?;
+            view.set("_merged_work_commits", &py.select_page(&py.json(&whole)?)?)?;
+            original.call_preserving_error(&[&view, item], || Ok(()))
+        }
+    }
 }
 
 /// The landing classes warmed with a pinned index.

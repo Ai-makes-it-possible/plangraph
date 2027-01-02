@@ -794,9 +794,10 @@ impl Driver for Host {
         }
         self.review_run(head, previous, None)
     }
-    fn small_check_fix(&self, accepted: &str, fixed: &str) -> bool {
-        self.check_fix_within_review(accepted, fixed)
-            .unwrap_or(false)
+    /// A published head needs a vote on exactly that head, so a fix after the review is reviewed
+    /// again and never counts as accepted through its ancestor.
+    fn small_check_fix(&self, _accepted: &str, _fixed: &str) -> bool {
+        false
     }
 
     fn pre_review_gates(&mut self) -> Result<(), String> {
@@ -831,6 +832,16 @@ impl Driver for Host {
                 Some(base),
                 &format!("Lab writer {}", self.run_id),
                 "Held-out checks passed. Human review and merge required.",
+                || {
+                    use pg_worker_core::publication_gate::{proof, require, tests, Evidence};
+                    let record = commands::read_record(&self.record_path)?;
+                    let review = crate::native_writer::head_accepted(&record, head);
+                    require(Evidence {
+                        proof: proof(&self.cwd, &self.base_ref, head),
+                        review,
+                        tests: tests(&self.cwd, head),
+                    })
+                },
                 |args| {
                     output(
                         self.command(&args[0])

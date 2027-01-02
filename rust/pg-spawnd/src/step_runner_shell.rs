@@ -47,6 +47,8 @@ pub struct ShellConfig {
     pub checks: Vec<Vec<String>>,
     pub pr_title: String,
     pub pr_body: String,
+    /// The revision the pull request is measured from, for the done-point proofs.
+    pub base: String,
 }
 
 pub struct ShellSteps<R: CommandRunner> {
@@ -149,6 +151,7 @@ impl<R: CommandRunner> ShellSteps<R> {
         &mut self,
         head: &str,
         stamp: &str,
+        review: Result<(), String>,
         confirm: impl Fn() -> Result<(), String>,
     ) -> Result<Push, String> {
         let expected = self.stamp_path(head)?;
@@ -179,6 +182,19 @@ impl<R: CommandRunner> ShellSteps<R> {
             None,
             &self.config.pr_title,
             &self.config.pr_body,
+            || {
+                pg_worker_core::publication_gate::require(
+                    pg_worker_core::publication_gate::Evidence {
+                        proof: pg_worker_core::publication_gate::proof(
+                            &dir,
+                            &self.config.base,
+                            head,
+                        ),
+                        review,
+                        tests: pg_worker_core::publication_gate::tests(&dir, head),
+                    },
+                )
+            },
             |args| {
                 if args
                     .iter()
@@ -196,11 +212,14 @@ impl<R: CommandRunner> ShellSteps<R> {
 }
 
 /// Find the existing lane PR or create a draft for human review.
+///
+/// `gate` is asked before anything is created; its refusal creates nothing.
 pub fn draft_pr(
     branch: &str,
     base: Option<&str>,
     title: &str,
     body: &str,
+    gate: impl FnOnce() -> Result<(), String>,
     mut run: impl FnMut(&[String]) -> Result<String, String>,
 ) -> Result<u64, String> {
     let view = argv(&[
@@ -209,6 +228,7 @@ pub fn draft_pr(
     let number = match run(&view) {
         Ok(found) => found,
         Err(_) => {
+            gate()?;
             let mut create = argv(&[
                 "gh", "pr", "create", "--draft", "--head", branch, "--title", title, "--body", body,
             ]);

@@ -37,6 +37,25 @@ pub(crate) fn record_review(record: &mut Value, review: Value) {
     record["reviews"].as_array_mut().unwrap().push(summary);
 }
 
+/// The record holds an acceptance of exactly this head by stored review seats.
+pub(crate) fn head_accepted(record: &Value, head: &str) -> Result<(), String> {
+    let acceptance = record["reviews"]
+        .as_array()
+        .and_then(|reviews| reviews.last())
+        .map(|last| &last["head_acceptance"]);
+    let seated = acceptance.is_some_and(|acceptance| {
+        acceptance["head"].as_str() == Some(head)
+            && acceptance["seat_runs"]
+                .as_array()
+                .is_some_and(|runs| !runs.is_empty())
+    });
+    if seated {
+        Ok(())
+    } else {
+        Err(format!("no accepted review of another family on {head}"))
+    }
+}
+
 /// Preserve the seat evidence and writer identity for the exact accepted head.
 pub(crate) fn record_head_acceptance(record: &mut Value, head: &str) -> bool {
     let review = &record["review"];
