@@ -12,7 +12,7 @@ const OPPOSITE: [&str; 6] = [
     "its orchestrator starts the review and sends findings back",
     "orchestrator owns review and sends findings back",
     "require its stamp before review or push",
-    "then step 7 once on the last commit of the round",
+    "run the fix checks, then step 7 once on the last commit of the round",
     "run the tests before the review",
 ];
 /// Every text that must link to the one rule.

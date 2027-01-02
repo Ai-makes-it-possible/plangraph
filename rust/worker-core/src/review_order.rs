@@ -56,6 +56,13 @@ pub fn tests_follow_review(record: &Value, head: &str) -> Result<(), String> {
     order(record, head, TEST_COMMAND)
 }
 
+/// True when the record's current ACCEPT names `head` itself or the head its accepted check
+/// fix was reviewed at.
+pub fn accept_covers(record: &Value, head: &str) -> bool {
+    record["review"]["verdict"] == "ACCEPT"
+        && record["review"]["head"] == reviewed_head(record, head)
+}
+
 /// A record from before the order: its verdict or its green run has no time. The drivers treat
 /// that order as unknown and review exactly this head again, then run the tests, then push.
 pub fn evidence_unknown(record: &Value, head: &str) -> bool {
@@ -336,6 +343,16 @@ mod tests {
         old["fast_checks"]["started_at"] = json!(11.0);
         old["review"]["accepted_at"] = Value::Null;
         assert!(evidence_unknown(&old, HEAD));
+    }
+
+    #[test]
+    fn an_accept_of_the_parent_covers_its_accepted_check_fix_descendant() {
+        let mut old = record(10.0, 11.0);
+        old["accepted_check_fix"] = json!({"head": "desc", "reviewed_head": HEAD});
+        assert!(accept_covers(&old, "desc") && accept_covers(&old, HEAD));
+        assert!(!accept_covers(&old, "other"));
+        old["fast_checks"]["started_at"] = Value::Null;
+        assert!(evidence_unknown(&old, "desc"));
     }
 
     #[test]

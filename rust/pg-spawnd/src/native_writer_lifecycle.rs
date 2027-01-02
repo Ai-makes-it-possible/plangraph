@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 /// time. The order is unknown, so the same head is reviewed again, then tested, then pushed.
 fn old_pending_push(record: &Value) -> bool {
     record["push_pending"].as_str().is_some_and(|head| {
-        record["review"]["head"] == head
-            && record["review"]["verdict"] == "ACCEPT"
+        pg_worker_core::review_order::accept_covers(record, head)
             && pg_worker_core::review_order::evidence_unknown(record, head)
     })
 }

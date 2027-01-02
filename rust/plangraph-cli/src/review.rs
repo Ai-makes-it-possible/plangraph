@@ -706,7 +706,10 @@ pub fn run(args: &[String]) -> i32 {
             Ok(parsed.head.clone())
         })
         .and_then(|pinned| {
-            let code = timed_review(&parsed)?;
+            let code = timed_review(&ReviewArgs {
+                head: pinned.clone(),
+                ..parsed.clone()
+            })?;
             crate::review_order::finish(
                 &parsed.repo,
                 &pinned,
