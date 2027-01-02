@@ -390,12 +390,14 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
         serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();
     registry["hosts"].as_array_mut().unwrap().truncate(2);
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
-    fixtures::assert_controller_destination_timeout(&controller_report, &sample);
+    fixtures::assert_controller_destination_timeout(&controller_report, &sample, "wsl");
     registry["hosts"][1]
         .as_object_mut()
         .unwrap()
         .remove("wsl_distro");
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    fs::write(&controller_report, "").unwrap();
+    fixtures::assert_controller_destination_timeout(&controller_report, &sample, "posix");
     fs::write(
         &controller_report,
         report("heather", false, json!(["doctor: failed"])).to_string(),

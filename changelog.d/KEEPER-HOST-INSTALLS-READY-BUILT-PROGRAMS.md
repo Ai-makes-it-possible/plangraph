@@ -1,0 +1,1 @@
+A host with `build = "receive"` in the fleet registry compiles no release: it checks the commit, target, C library and checksums of the programs the rollout canary kept, installs them by the usual path, and files one finding when it cannot.

@@ -30,7 +30,7 @@ pub(super) fn protected_rows(
     report: &mut HygieneReport,
     mut candidates: Vec<Candidate>,
     initial: &io::Result<crate::disk_hygiene::HygieneInventory>,
-    scan: &Scan,
+    scan: &mut Scan,
     budget: &Budget<'_>,
     checks: &ReclaimChecks<'_>,
 ) -> (Vec<(Candidate, Ranked)>, bool) {
@@ -39,9 +39,11 @@ pub(super) fn protected_rows(
     let now = budget.clock;
     let ranking_end = budget.start + budget.rank_for;
     let mut usable = true;
-    let mut seen = BTreeSet::new();
-    candidates.retain(|item| seen.insert(item.path.clone()));
-    scan.order(&mut candidates);
+    unique(&mut candidates);
+    scan.order(
+        &mut candidates,
+        initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()),
+    );
     let targets = candidates.iter().take_while(|item| is_target(item)).count();
     let mut rows: Vec<(Candidate, Ranked)> = Vec::with_capacity(candidates.len());
     for (index, item) in candidates.into_iter().enumerate() {
@@ -86,7 +88,7 @@ pub(super) fn protected_rows(
             reason,
             target: index < targets,
             cached: scan.unchanged(&item.path),
-            wrapped: index >= targets && scan.passed(&item.path),
+            wrapped: scan.passed(&item, index < targets),
             ..Ranked::default()
         };
         rows.push((item, row));
@@ -127,7 +129,11 @@ fn freed(report: &HygieneReport) -> u64 {
 }
 
 /// Keep this pass's measurements for the next one.
-pub(super) fn keep(scan: &mut Scan, rows: &[(Candidate, Ranked)], report: &mut HygieneReport) {
+pub(in crate::disk_hygiene::plan) fn keep(
+    scan: &mut Scan,
+    rows: &[(Candidate, Ranked)],
+    report: &mut HygieneReport,
+) {
     if report.summary.dry_run {
         return;
     }
@@ -137,3 +143,66 @@ pub(super) fn keep(scan: &mut Scan, rows: &[(Candidate, Ranked)], report: &mut H
         report.summary.skipped.push(row);
     }
 }
+
+/// Keep the first candidate of each path, a stray target when any finding of the path says so.
+pub(super) fn unique(candidates: &mut Vec<Candidate>) {
+    let stray: BTreeSet<_> = candidates
+        .iter()
+        .filter(|item| item.stray_target)
+        .map(|item| item.path.clone())
+        .collect();
+    let mut seen = BTreeSet::new();
+    candidates.retain(|item| seen.insert(item.path.clone()));
+    for item in candidates
+        .iter_mut()
+        .filter(|item| stray.contains(&item.path))
+    {
+        item.stray_target = true;
+    }
+}
+
+/// The newest file date in the output under `path`, read within the entries and the time of
+/// one candidate: a folder's own date moves only when its direct children do.
+pub(super) fn newest_change(path: &Path, budget: &Budget<'_>) -> Option<std::time::SystemTime> {
+    let end = (budget.clock)() + budget.candidate_for;
+    let mut visits = 0usize;
+    let mut within = |_: u64| {
+        visits += 1;
+        visits <= budget.candidate_entries && (budget.clock)() < end
+    };
+    crate::disk_hygiene::scan_until(path, &mut within)
+        .ok()
+        .map(|(_, newest)| newest)
+}
+
+/// Put the clone targets that are due for removal in the order of their age, oldest first,
+/// keeping every other row where it is.
+pub(super) fn oldest_first(rows: &mut Vec<(Candidate, Ranked)>, budget: &Budget<'_>) {
+    let slots: Vec<usize> = (0..rows.len())
+        .filter(|&n| rows[n].0.idle_clone_target() && rows[n].1.reason.is_none())
+        .collect();
+    if slots.len() < 2 {
+        return;
+    }
+    // A folder whose newest file is not found within the budget goes last.
+    let keys: std::collections::BTreeMap<usize, (bool, Option<std::time::SystemTime>)> = slots
+        .iter()
+        .map(|&n| {
+            let newest = newest_change(&rows[n].0.path, budget);
+            (n, (newest.is_none(), newest))
+        })
+        .collect();
+    let mut by_age = slots.clone();
+    by_age.sort_by_key(|&n| (keys[&n], n));
+    let mut place: Vec<usize> = (0..rows.len()).collect();
+    for (&slot, &n) in slots.iter().zip(&by_age) {
+        place[n] = slot;
+    }
+    let mut tagged: Vec<_> = std::mem::take(rows).into_iter().zip(place).collect();
+    tagged.sort_by_key(|(_, place)| *place);
+    rows.extend(tagged.into_iter().map(|(row, _)| row));
+}
+
+#[cfg(test)]
+#[path = "disk_hygiene_rows_tests.rs"]
+mod tests;

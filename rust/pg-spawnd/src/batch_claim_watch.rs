@@ -742,13 +742,19 @@ mod tests {
                     .insert("demo:TWO".into());
             }
             chain_record::write(state, &admission).unwrap();
+            // The recorded owner is a past process: this PID with another start time, visible where /proc hides other users.
+            let own_pid = std::process::id();
+            let own_start =
+                pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), own_pid)
+                    .unwrap()
+                    + 1;
             if !status.is_empty() {
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
                     "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running" && case != "resume-owner").then_some(std::process::id()),
-                    "supervisor_pid": (case == "resume-owner").then_some(1),
-                    "supervisor_pid_start": (case == "resume-owner").then_some(1),
-                    "registration_starter_pid": (case == "resume-owner").then_some(1),
-                    "registration_starter_start": (case == "resume-owner").then_some(1),
+                    "supervisor_pid": (case == "resume-owner").then_some(own_pid),
+                    "supervisor_pid_start": (case == "resume-owner").then_some(own_start),
+                    "registration_starter_pid": (case == "resume-owner").then_some(own_pid),
+                    "registration_starter_start": (case == "resume-owner").then_some(own_start),
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();

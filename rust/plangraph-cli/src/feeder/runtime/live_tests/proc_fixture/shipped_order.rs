@@ -1,5 +1,5 @@
 //! A writer order with Sonnet as second writer, built from fixtures: Sol first, Sonnet while the
-//! Claude week is below 45 percent used. The shipped policy names only Sol.
+//! Claude week is below 45 percent used, as the shipped policy orders them.
 use super::*;
 
 const SONNET: &str = "claude-sonnet-5-6";
@@ -22,18 +22,18 @@ fn five_hour(remaining: i64) -> Value {
         "created_at":TICK,"next_reset_at":FIVE_HOUR_RESET})
 }
 
-const SONNET_BLOCK: &str = r#"
-[[writer_models]]
-model = "claude-sonnet-5-6"
-quota_provider = "claude"
-remaining_floor_percent = 10.0
-weekly_floor_percent = 55.0
-"#;
-
-/// The deployed policy plus a fixture Sonnet block, the Sonnet route and an independent reviewer.
+/// The deployed policy, the Sonnet route and an independent reviewer.
 fn shipped() -> Live {
+    shipped_with(true)
+}
+
+/// The deployed policy, with the Sonnet block of its writer order kept or dropped.
+fn shipped_with(sonnet: bool) -> Live {
     let text = include_str!("../../../../../../../deploy/feeder/policy.toml");
-    let mut table: toml::Table = format!("{text}{SONNET_BLOCK}").parse().unwrap();
+    let mut table: toml::Table = text.parse().unwrap();
+    if !sonnet {
+        table["writer_models"].as_array_mut().unwrap().truncate(1);
+    }
     // Keep this fixture focused on the deployed model order and quota floors.
     table.remove("landing_backlog_max");
     table.remove("open_pr_bound");
@@ -54,8 +54,22 @@ fn shipped() -> Live {
     live
 }
 
+/// A Sol-only order at its ceiling still names the reset of its window.
 #[test]
-fn the_shipped_policy_still_names_only_sol() {
+fn sol_alone_at_its_ceiling_names_its_reset() {
+    let mut live = shipped_with(false);
+    live.options.local_quota = |_, _| Ok(json!([codex(10)]));
+    let row = live.decide();
+    assert_eq!(row["reason"], "provider_quota", "{row}");
+    assert_eq!(
+        row["limits"]["provider_limit_until"].as_f64(),
+        Some(GPT_RESET as f64),
+        "{row}"
+    );
+}
+
+#[test]
+fn the_shipped_policy_names_sol_then_sonnet() {
     let text = include_str!("../../../../../../../deploy/feeder/policy.toml");
     let policy = crate::feeder::policy::Policy::parse(text).unwrap();
     let models: Vec<_> = policy
@@ -63,7 +77,8 @@ fn the_shipped_policy_still_names_only_sol() {
         .iter()
         .map(|m| m.model.as_str())
         .collect();
-    assert_eq!(models, ["gpt-6.2-sol"]);
+    assert_eq!(models, ["gpt-6.2-sol", SONNET]);
+    assert_eq!(policy.writer_models[1].weekly_floor_percent, Some(55.0));
 }
 
 #[test]

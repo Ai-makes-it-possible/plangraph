@@ -1,9 +1,12 @@
 //! Device-scoped disk hygiene reclamation and its pressure outcomes.
 use super::{display_path, HygieneReport, KeptPath};
 pub use crate::shared_target::Candidate;
+pub use census::count_clone_targets;
 pub use discovery::{FinalProof, Layout, StatedThresholds};
 use rank::{is_target, rank_slices};
 pub use removal::{reclaim, reclaim_in_order, reclaim_with_final_protection, ReclaimChecks};
+#[path = "disk_hygiene_census.rs"]
+mod census;
 #[path = "disk_hygiene_plan_discovery.rs"]
 mod discovery;
 #[path = "disk_hygiene_rank.rs"]

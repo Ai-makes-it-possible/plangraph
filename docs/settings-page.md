@@ -88,6 +88,10 @@ A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME
 The host profile is read as admission reads it: `configuration/hosts/<this computer>.toml` in the checkout
 that the registry's `self` names, else in the published tree.
 
+The setting `hosts.<computer>.build` sits under Builds. With the value `receive` the computer compiles no
+release: host sync installs the programs that a build computer made and kept for that release. Without
+the field the computer builds as before.
+
 ## In force
 
 A running value comes only from a report of a running service:
@@ -140,3 +144,6 @@ the publisher's readable file for that key. Otherwise the comparison is **Not kn
 When a computer stops reporting a key, Settings keeps the row and its last answer time.
 If the private inventory is unavailable, the last published document can supply this history
 for rows that still identify a single computer.
+
+The writer order in the feeder policy lists `writer_models.*.weekly_floor_percent` for each
+model: the share of the weekly quota window that must be left before the model may start a run.

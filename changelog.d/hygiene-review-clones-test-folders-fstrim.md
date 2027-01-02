@@ -1,0 +1,1 @@
+- Count review clones, remove generated test folders after a day and run `fstrim` on the work mounts after a pass that freed more than 5 GiB.

@@ -59,16 +59,27 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
     }
     let snapshot = export.snapshot;
     let mut items = BTreeMap::new();
-    for item in &snapshot.items {
-        if !valid_key(&item.key)
-            || !matches!(
-                item.state.as_str(),
-                "open" | "claimed" | "in_review" | "done" | "cancelled"
-            )
-            || item.depends_on.iter().any(|dep| !valid_key(dep))
-            || items.insert(item.key.as_str(), item).is_some()
-        {
-            return Err("invalid or duplicate Keeper snapshot row".into());
+    let mut findings = Vec::new();
+    for (row, item) in snapshot.items.iter().enumerate() {
+        let known_state = matches!(
+            item.state.as_str(),
+            "open" | "claimed" | "in_review" | "done" | "cancelled"
+        );
+        let bad_dependency = item.depends_on.iter().any(|dep| !valid_key(dep));
+        if !valid_key(&item.key) || !known_state || bad_dependency {
+            // A masked or malformed row is a finding of its own; the rest is still reported.
+            // A key that failed validation may be masked or arbitrary text: name only the row.
+            findings.push(if valid_key(&item.key) {
+                json!({"key": item.key, "reason": "invalid_keeper_row"})
+            } else {
+                json!({"row": row + 1, "reason": "invalid_keeper_row"})
+            });
+            if !valid_key(&item.key) || !known_state {
+                continue;
+            }
+        }
+        if items.insert(item.key.as_str(), item).is_some() {
+            return Err("duplicate Keeper snapshot row".into());
         }
     }
     for (old, new) in &snapshot.aliases {
@@ -80,7 +91,6 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
         }
     }
     let inventory = Inventory::read(repo, rev, Instant::now() + Duration::from_secs(60))?;
-    let mut findings = Vec::new();
     let mut matched = BTreeSet::new();
     let mut legacy = 0;
     let mut active_legacy = 0;

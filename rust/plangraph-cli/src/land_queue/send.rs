@@ -4,6 +4,7 @@ use super::{
     state::{Receipts, Sent},
     Ctx, Entry, World,
 };
+use crate::land::queue_admit;
 use crate::pull_requests::public;
 
 /// How `queue-admit` begins the answer of a deployment guard that refuses.
@@ -88,6 +89,23 @@ pub(super) fn send(
         }
         Err(error) if error.starts_with(REFUSED) => {
             entry.refusals.push("deploy");
+            entry.detail = Some(error);
+        }
+        Err(error) if error.starts_with(queue_admit::NOT_SENT) => {
+            // GitHub refused the mutation for its request limit: nothing was queued, so the receipt
+            // goes back to "checking" and the head is tried again after the reset.
+            sending = false;
+            if ctx.act {
+                if let Err(write) = receipts.set(number, head, ctx.now, Sent::Checking) {
+                    failed(unread, write);
+                    stop = true;
+                }
+            }
+            eprintln!(
+                "land-queue: enqueue #{number}: {}",
+                public(&error, ctx.home)
+            );
+            unread.push("enqueue".into());
             entry.detail = Some(error);
         }
         Err(error) => {

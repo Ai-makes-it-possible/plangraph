@@ -1,0 +1,1 @@
+The timed GitHub readers (land queue tick, ci-watch) send conditional requests with stored ETags, read finished run attempts and commit objects once, compute main's state afresh on every tick, and wait for the stated reset time when GitHub refuses for its request limit.

@@ -137,3 +137,8 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
 `landing.queue` raises one alarm while the last tick names one or `last.json` is older than
 10 minutes, and clears it by itself.
+
+The tick computes main-state afresh each time. Its GitHub reads go through the one client with stored ETags; see `docs/ci-watch.md`,
+"GitHub request budget".
+
+A head that GitHub refused with its request limit before queuing it (the `enqueue` refusal begins `NOT-SENT`) has its receipt set back to `checking` and is tried again after the reset.

@@ -1,0 +1,6 @@
+item = "plangraph:REVIEW-MEDS-FLEET-COLLECT-AND-ADMISSION"
+
+[[point]]
+text = "For each finding: the cited line on main is read first; a finding that still stands gets a failing test and its repair in Rust, a finding that no longer stands gets one sentence of reason in the PR text. The PR text lists every finding with repaired or reason. Rust checks of the touched packages exit 0."
+state = "proved"
+proof = "rust/pg-spawnd/src/place_tests.rs::native_dispatch_logs_subsecond_readiness_expiry, rust/worker-core/src/fleet_collect/shadow_cases.rs::collector_output_preserves_precision_for_both_shadow_readers, rust/worker-core/src/fleet_collect/shadow_cases.rs::malformed_whole_readiness_timestamp_leaves_the_valid_peer_eligible, rust/worker-core/src/fleet_collect/shadow_cases.rs::publication_retains_precision_and_refuses_expiry_during_writes, rust/worker-core/src/fleet_collect/shadow_cases.rs::stale_snapshot_replaces_occupancy_closure_with_policy, rust/worker-core/tests/fleet_collect.rs::sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read, rust/worker-core/src/fleet_collect/route_cases.rs::out_of_range_disk_is_a_schema_error, rust/worker-core/src/host_command_tests.rs::unwrapped_command_failures_are_not_timeouts"

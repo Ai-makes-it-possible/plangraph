@@ -1,7 +1,10 @@
 //! Candidates from standalone writer roots and legacy temporary files.
 use super::{Candidate, HygieneReport};
+#[path = "disk_hygiene_review_roots.rs"]
+mod review;
 use crate::disk_hygiene::HYGIENE_IDLE;
 use crate::{automatic_reap, cleanup_policy::Policy, idle_targets::discovery_probe};
+pub(super) use review::with_review_roots;
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -160,6 +163,15 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
         if automatic_reap::reject_protected(original).is_err() {
             return Some("parked_output_protected");
         }
+        if !original.ends_with("node_modules") {
+            use crate::hand_writer_output::{restore_intact, IntactRecovery};
+            match restore_intact(&item.scope, original, Some(end), false) {
+                Ok(IntactRecovery::Resume | IntactRecovery::Vacant) => (),
+                Ok(IntactRecovery::Occupied) => return Some("parked_output_original_occupied"),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => return Some("run_budget"),
+                Err(_) => return Some("parked_output_unavailable"),
+            }
+        }
         return match crate::cleanup_policy::Policy::load().and_then(|policy| {
             policy.check_relocated(original, &item.path, Some(&item.scope), Some(end))
         }) {
@@ -207,7 +219,8 @@ pub(super) fn scratch_age(path: &Path) -> Option<Duration> {
         })
     };
     if test_scratch_name(name) && path.is_dir() {
-        return test_scratch_layout(path).then_some(HYGIENE_IDLE);
+        return (test_scratch_layout(path) || generated_tempdir(name, path))
+            .then_some(HYGIENE_IDLE);
     }
     if has_prefix(&["pg-", "memgraph-", "native-writer-e2e-", "alphafix-"]) {
         Some(Duration::from_secs(6 * 3600))
@@ -216,6 +229,25 @@ pub(super) fn scratch_age(path: &Path) -> Option<Duration> {
     } else {
         None
     }
+}
+
+/// A folder named like the generated temporary folders of test runs (`.tmp` and six letters or
+/// digits, `tmp` and eight) that holds no checkout.
+pub(super) fn generated_tempdir(name: &str, path: &Path) -> bool {
+    let generated = |rest: &str, len: usize| {
+        rest.len() == len && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    };
+    let named = name
+        .strip_prefix(".tmp")
+        .is_some_and(|rest| generated(rest, 6))
+        || name
+            .strip_prefix("tmp")
+            .is_some_and(|rest| generated(rest, 8));
+    named
+        && path
+            .join(".git")
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
 /// Identify the temporary directory names that require a test producer layout.
@@ -227,6 +259,21 @@ fn test_scratch_name(name: &str) -> bool {
 
 /// Apply the age floor even during pressure and preserve stronger proofs for known caches.
 pub(super) fn legacy_scratch(
+    boundary: &Path,
+    excluded: &[PathBuf],
+    report: &mut HygieneReport,
+    found: &mut Vec<Candidate>,
+    permit: &mut impl FnMut() -> bool,
+    now: SystemTime,
+) -> io::Result<()> {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    legacy_scratch_for(uid, boundary, excluded, report, found, permit, now)
+}
+
+/// [`legacy_scratch`] for the user `uid`: a folder of another user is kept, never a candidate.
+pub(super) fn legacy_scratch_for(
+    uid: u32,
     boundary: &Path,
     excluded: &[PathBuf],
     report: &mut HygieneReport,
@@ -264,6 +311,10 @@ pub(super) fn legacy_scratch(
             }
             continue;
         };
+        if !crate::private_targets::owned_by(&path, uid).unwrap_or(false) {
+            keep(&path, "foreign_owner");
+            continue;
+        }
         let item = Candidate::new(path.clone(), boundary.to_owned(), now - age);
         if let Some(mut item) = discovery_probe(item, &path, &mut keep)? {
             item.legacy_scratch = true;
@@ -328,3 +379,42 @@ fn a_hand_writer_clone_out_of_time_is_kept_for_the_next_pass() {
     let reason = hand_writer_protection(&item, Instant::now());
     assert_eq!(reason, Some("run_budget"));
 }
+
+/// Drive cleanup checks whether an intact receipt's original path is occupied.
+#[test]
+fn drive_cleanup_keeps_intact_parked_cargo_output_with_an_occupied_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let clone = root.join("writer");
+    let original = clone.join("rust/target");
+    fs::create_dir_all(clone.join(".git")).unwrap();
+    fs::create_dir_all(&original).unwrap();
+    let identity = crate::main_target::file_identity(&original.metadata().unwrap());
+    let end = Instant::now() + Duration::from_secs(5);
+    let result = std::panic::catch_unwind(|| {
+        crate::hand_writer_output::reclaim(
+            &clone,
+            &original,
+            identity,
+            false,
+            Some(end),
+            || Ok(()),
+            |_| panic!("interrupted before deletion"),
+        )
+    });
+    assert!(result.is_err());
+    let (_, parked) = crate::hand_writer_output::pending(&clone).unwrap().unwrap();
+    let mut item = Candidate::new(parked, root, SystemTime::now()).unwrap();
+    item.scope = clone;
+    item.hand_writer_original = Some(original.clone());
+    assert_eq!(hand_writer_protection(&item, end), None);
+    fs::create_dir(original).unwrap();
+    assert_eq!(
+        hand_writer_protection(&item, end),
+        Some("parked_output_original_occupied")
+    );
+    assert!(item.path.is_dir());
+}
+#[cfg(test)]
+#[path = "disk_hygiene_scratch_name_tests.rs"]
+mod scratch_name_tests;

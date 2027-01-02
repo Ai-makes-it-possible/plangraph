@@ -1,0 +1,26 @@
+item = "plangraph:SPEC-PREREQUISITES-BECOME-KEEPER-DEPS"
+
+[[point]]
+text = "The spec card validator refuses a card whose prose names a pre-dispatch prerequisite missing from its typed list"
+state = "proved"
+proof = "rust/plangraph-cli/tests/spec_tools/prerequisites.rs::spec_render_checks_dispatch_prerequisites"
+
+[[point]]
+text = "keeper ready excludes an item whose card has an unmet prerequisite or open dispatch question (Rust tests)"
+state = "proved"
+proof = "rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites.rs::ready_excludes_open_spec_prerequisites"
+
+[[point]]
+text = "a back-fill report over docs/specs lists every mismatch and the keeper edits are applied"
+state = "live"
+proof = "a prerequisites-report run on the live Keeper export over docs/specs lists no missing edge and the Keeper edits it named are applied"
+
+[[point]]
+text = "spec docs/specs/SPEC-PREREQUISITES-BECOME-KEEPER-DEPS.md"
+state = "proved"
+proof = "docs/specs/SPEC-PREREQUISITES-BECOME-KEEPER-DEPS.md"
+
+[[point]]
+text = "merged, CI green, deployed with evidence"
+state = "live"
+proof = "merge, CI and the deployed report run on the live export with its evidence"

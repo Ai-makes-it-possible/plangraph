@@ -1,13 +1,15 @@
+use chrono::{DateTime, Utc};
 use pg_spawnd::record_file::read_json;
 use pg_worker_core::{
     admission::{decide, shadow as placement_shadow, Choice, Request},
+    hosts::HostRegistry,
     lockfile,
 };
 use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::Path,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]";
@@ -40,18 +42,19 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
 
 /// When `placement-shadow/<role>.json` supplies a replay request, append to `decisions.jsonl` there.
 pub(crate) fn observe_route(state: &Path, role: &str) {
-    if let Err(error) = observe(state, role) {
+    if let Err(error) = observe(state, role, crate::worker_liveness::registry, Utc::now) {
         eprintln!("placement shadow: {error}");
     }
 }
 
-/// Use the same frozen fleet request as the feeder for a native route observation.
-fn observe(state: &Path, role: &str) -> Result<(), String> {
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_err(|_| "system clock predates epoch")?
-        .as_secs();
-    let request = placement_shadow::read(state, role, now, crate::worker_liveness::registry)?;
+/// Evaluate the frozen fleet request at full readiness precision for the route journal.
+fn observe(
+    state: &Path,
+    role: &str,
+    registry: impl FnOnce() -> Result<HostRegistry, String>,
+    clock: impl FnOnce() -> DateTime<Utc>,
+) -> Result<(), String> {
+    let request = placement_shadow::read_precise(state, role, registry, clock)?;
     if let Some(request) = request {
         let choice = decide(&request)?;
         log_route_decision(
@@ -118,6 +121,10 @@ fn append_decision(path: &Path, line: &str) -> Result<(), String> {
         .write_all(line.as_bytes())
         .map_err(|_| "cannot write the placement log".into())
 }
+
+#[cfg(test)]
+#[path = "place_tests.rs"]
+mod tests;
 
 /// A full automatic route log replaces its previous segment and starts with the new decision.
 #[cfg(test)]
