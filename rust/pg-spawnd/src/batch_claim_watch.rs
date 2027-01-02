@@ -391,12 +391,25 @@ pub(super) fn maintain(
             return Ok(());
         }
         if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
-            if let Err(pending) = queue_exhausted_replan(state, path, owner.as_ref(), &admission) {
-                // The recovery is still pending: the claim stays and its lease is renewed.
-                let grants = admitted_grants(&admission)?;
-                let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
-                service.reconcile_launch_grants(&items, &grants, &admission.detail.claimant)?;
-                return Err(pending);
+            match queue_exhausted_replan(state, path, owner.as_ref(), &admission) {
+                Err(pending) => {
+                    // The replan is wanted or failing inside its limits: the claim stays and its
+                    // lease is renewed.
+                    let grants = admitted_grants(&admission)?;
+                    let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
+                    service.reconcile_launch_grants(&items, &grants, &admission.detail.claimant)?;
+                    return Err(pending);
+                }
+                Ok(Some(incident)) => {
+                    // Released without a replan: the incident keeps the feeder from picking the
+                    // item again until it is planned anew; a refusal is an alarm, never silence.
+                    for item in admission.common.items.iter().map(|item| &item.key) {
+                        if let Err(error) = service.incident(item, &incident) {
+                            eprintln!("batch claim alarm for {run}: {error}: {incident}");
+                        }
+                    }
+                }
+                Ok(None) => {}
             }
             release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
@@ -606,13 +619,48 @@ mod tests {
                 let proof = crate::native_writer::rounds::Proof::Checkpoint(
                     crate::native_writer::rounds::Checkpoint::exhausted(),
                 );
-                queue_round_cap(root.path(), Some(&owner), &admission, &proof).unwrap();
+                let record = root.path().join("record.json");
+                assert_eq!(
+                    queue_round_cap(root.path(), &record, Some(&owner), &admission, &proof),
+                    Ok(None)
+                );
             }
             let jobs = replan_jobs(root.path());
             assert_eq!(jobs.len(), 1, "{owner}");
             assert_eq!(jobs[0]["reason"], "round_cap");
             assert_eq!(jobs[0]["kind"] == "return", kind == "return");
         }
+    }
+
+    /// A replan that cannot be filed holds the claim for four passes and releases it at the fifth
+    /// with an incident; the record says so and a later pass files nothing.
+    #[test]
+    fn a_replan_that_cannot_be_filed_releases_the_claim_with_an_incident() {
+        let admission = claim_of("fixture");
+        let owner = json!({"run_id":"run-fixture", "batch_key":"demo:BATCH",
+            "round_item_key":"demo:ONE", "round_pr":"https://forge/p/1", "round_limit":3});
+        let root = tempfile::tempdir().unwrap();
+        // A file where the job folder belongs: every enqueue fails.
+        fs::write(root.path().join("replans"), b"blocked").unwrap();
+        let proof = crate::native_writer::rounds::Proof::Checkpoint(
+            crate::native_writer::rounds::Checkpoint::exhausted(),
+        );
+        let record = root.path().join("record.json");
+        let mut owner = owner;
+        for pass in 1..=4 {
+            let held = queue_round_cap(root.path(), &record, Some(&owner), &admission, &proof);
+            assert!(held.is_err(), "pass {pass}: {held:?}");
+            owner = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        }
+        let released = queue_round_cap(root.path(), &record, Some(&owner), &admission, &proof)
+            .unwrap()
+            .expect("an incident text");
+        assert!(
+            released.contains("replan not filed, claim released"),
+            "{released}"
+        );
+        let saved: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        assert_eq!(saved["replan_state"]["state"], "impossible");
     }
 
     #[test]

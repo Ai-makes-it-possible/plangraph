@@ -201,7 +201,7 @@ pub(crate) fn stop_receipt(record: &Path) -> Result<crate::native_writer::rounds
         ) {
             return Err("writer supervisor has not finished stopping".into());
         }
-        // A run that has ended is itself the evidence: the resume commands refuse it at the limit.
+        check_stop_receipt(&run, &path)?;
     }
     Ok(crate::native_writer::rounds::Receipt::verified())
 }
@@ -250,5 +250,25 @@ mod tests {
         assert_eq!(resume["session_id"], "fixture-session");
         assert!(!marker.exists());
         assert_eq!(take_resume(&record).unwrap(), resume);
+    }
+
+    #[test]
+    fn the_resume_check_refuses_without_the_stop_marker_of_the_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = tmp.path().join("record.json");
+        let row =
+            json!({"run_id":"run-fixture", "session_id":"fixture-session", "status":"failed"});
+        fs::write(&record, row.to_string()).unwrap();
+        assert!(stop_receipt(&record).is_err());
+        assert!(take_resume(&record).is_err());
+        let other = json!({"run_id":"run-fixture", "session_id":"other", "status":"stopped"});
+        fs::write(marker(&record).unwrap(), other.to_string()).unwrap();
+        assert!(stop_receipt(&record).is_err());
+        fs::write(
+            marker(&record).unwrap(),
+            row.to_string().replace("failed", "stopped"),
+        )
+        .unwrap();
+        assert!(stop_receipt(&record).is_ok());
     }
 }

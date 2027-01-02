@@ -42,30 +42,30 @@ pub(super) fn queue_exhausted_replan(
     path: &Path,
     owner: Option<&Value>,
     admission: &Receipt<Admission>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     use crate::native_writer::rounds::{Checkpoint, Proof};
     use pg_spawnd::step_runner::Outcome;
     // Only a bound, settled step list of a run held to the limit can finish the run; a list the
     // command replay would refuse changes nothing.
     let Some(record) = owner.filter(|record| crate::native_writer::rounds::limited(record)) else {
-        return Ok(());
+        return Ok(None);
     };
     let verified = match pg_spawnd::batch_steps_cli::verified_journal(path.parent().unwrap_or(path))
     {
         Ok(verified) => verified,
         // The replay command settles a step that was in flight; the claim stays until it has.
         Err(reason) if reason.contains("in flight") => return Err(reason),
-        Err(_) => return Ok(()),
+        Err(_) => return Ok(None),
     };
     if !matches!(
         saved_decision(path, verified, admission),
         Some(Outcome::FixRoundsExhausted { .. })
     ) {
-        return Ok(());
+        return Ok(None);
     }
     let proof = Proof::Checkpoint(Checkpoint::exhausted());
     if crate::native_writer::rounds::final_stop(record, &proof).is_err() {
-        return Ok(());
+        return Ok(None);
     }
     if let Some(running) = owner.filter(|record| record["status"] == "running") {
         // The return worker settles only a finished run: save the stop a live supervisor would have.
@@ -80,26 +80,38 @@ pub(super) fn queue_exhausted_replan(
         pg_worker_core::run::lifecycle::publish(state, path, &stopped)
             .map_err(|error| error.to_string())?;
     }
-    queue_round_cap(state, owner, admission, &proof)
+    queue_round_cap(state, path, owner, admission, &proof)
 }
 
-/// Queue the replan of the repair limit for the batch of `admission`.
+/// What the claim does after a step of the replan record: an error holds it, and an incident
+/// text is filed on the items as the claim is released.
+fn claim_outcome(step: crate::replan_state::Step) -> Result<Option<String>, String> {
+    use crate::replan_state::Claim;
+    match step.claim {
+        Claim::Hold => Err("replan not filed yet; claim kept".into()),
+        Claim::Handover => Ok(None),
+        Claim::Release { incident } => Ok(incident),
+    }
+}
+
+/// Step the replan record of the repair limit for the batch of `admission`, saved in the record
+/// at `path`.
 pub(super) fn queue_round_cap(
     state: &Path,
+    path: &Path,
     owner: Option<&Value>,
     admission: &Receipt<Admission>,
     proof: &crate::native_writer::rounds::Proof,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let Some(stopped) =
         owner.filter(|record| crate::native_writer::rounds::final_stop(record, proof).is_ok())
     else {
-        return Ok(());
+        return Ok(None);
     };
     if crate::native_writer::rounds::tracked(stopped) {
-        // A handoff still pending keeps the claim: the next pass retries it.
-        return match crate::native_writer::rounds::stop_claimed(state, stopped, proof)? {
-            Some("pending") => Err("replan handoff pending; claim kept".into()),
-            _ => Ok(()),
+        return match crate::native_writer::rounds::stop_claimed(state, path, stopped, proof)? {
+            Some(step) => claim_outcome(step),
+            None => Ok(None),
         };
     }
     let message = |error: crate::errors::ToolError| error.into_error_data().message.to_string();
@@ -111,20 +123,36 @@ pub(super) fn queue_round_cap(
         .common
         .items
         .first()
-        .ok_or("batch claim has no item")?
+        .ok_or("missing item in the batch claim")?
         .key;
-    let findings =
-        crate::round_replan_ports::last_round_findings(state, batch, None).map_err(message)?;
-    let queued = match owner.and_then(|record| record["run_id"].as_str()) {
-        Some(run) => crate::round_replan::enqueue_native_return(
-            state,
-            batch,
-            item,
-            "round_cap",
-            &findings,
-            run,
-        ),
-        None => crate::round_replan::enqueue_return(state, batch, item, "round_cap", &findings),
-    };
-    queued.map(|_| ()).map_err(message)
+    let mut saved = stopped.clone();
+    saved["round_stop"] = serde_json::json!("round_cap");
+    let step = crate::native_writer::rounds::file_replan(
+        &mut saved,
+        &mut |record| {
+            pg_worker_core::run::lifecycle::publish(state, path, record)
+                .map_err(|error| error.to_string())
+        },
+        // One job per batch and item: a repeat finds the job and creates no second one.
+        &mut |_| {
+            let findings = crate::round_replan_ports::last_round_findings(state, batch, None)
+                .map_err(message)?;
+            match owner.and_then(|record| record["run_id"].as_str()) {
+                Some(run) => crate::round_replan::enqueue_native_return(
+                    state,
+                    batch,
+                    item,
+                    "round_cap",
+                    &findings,
+                    run,
+                ),
+                None => {
+                    crate::round_replan::enqueue_return(state, batch, item, "round_cap", &findings)
+                }
+            }
+            .map(|_| true)
+            .map_err(message)
+        },
+    )?;
+    claim_outcome(step)
 }

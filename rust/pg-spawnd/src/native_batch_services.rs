@@ -415,6 +415,16 @@ impl Services {
         )
     }
 
+    /// Append an incident to an item of the batch.
+    pub(super) fn incident(&self, item: &str, text: &str) -> Result<(), String> {
+        let mut command = self.keeper("incident");
+        command.arg(item).args(["--text", text]);
+        match invoke_keeper(command, 60, None, "incident") {
+            Ok((0, _)) => Ok(()),
+            _ => Err(format!("incident on {item} not filed")),
+        }
+    }
+
     /// Return one fenced epoch and confirm a release that did not report success.
     pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
         let mut command = self.keeper_command("release", grant.run_bound);

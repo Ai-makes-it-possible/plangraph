@@ -188,9 +188,9 @@ pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
         .or_else(|| at_cap(record).then_some("round_cap"))
 }
 
-/// A saved run that meets its limit on a resume keeps the stop: the handoff to planning is
-/// saved `pending` and becomes `queued` only when a job of the same content exists; every later
-/// resume tries again while it is pending. Nothing is changed unless `final_stop` says so.
+/// A saved run that meets its limit on a resume keeps the stop: the replan record (`replan_state`)
+/// is saved `wanted` before the enqueue is tried and `filed` only when a job of the same content
+/// exists; every later resume steps it again. Nothing is changed unless `final_stop` says so.
 pub(crate) fn stop_saved(
     state: &Path,
     record_path: &Path,
@@ -201,42 +201,65 @@ pub(crate) fn stop_saved(
         return Ok(());
     };
     let mut stopped = record.clone();
-    // The stop and a pending handoff are saved first: a busy lock or a failed enqueue leaves the
-    // handoff pending for the next resume, and the refusal is never lost.
-    let queued = stopped["replan"] == "queued";
-    if !queued {
-        stopped["replan"] = json!("pending");
-    }
     stopped["round_stop"] = json!(reason);
-    pg_worker_core::run::lifecycle::publish(state, record_path, &stopped)
-        .map_err(|error| error.to_string())?;
-    if !queued {
-        stopped["replan"] = json!(handoff(state, &stopped, &reason)?);
-        pg_worker_core::run::lifecycle::publish(state, record_path, &stopped)
-            .map_err(|error| error.to_string())?;
+    file_replan(
+        &mut stopped,
+        &mut |saved| {
+            pg_worker_core::run::lifecycle::publish(state, record_path, saved)
+                .map_err(|error| error.to_string())
+        },
+        &mut |saved| queue(state, saved, &reason),
+    )
+    .map(|_| ())
+}
+
+/// One step of the replan record of a finally stopped run. The state is saved before the enqueue
+/// and again after it, so a crash between any two steps replays to the same end; only
+/// `replan_state::next` decides the state, the claim and whether to try the enqueue.
+pub(crate) fn file_replan(
+    record: &mut Value,
+    save: &mut dyn FnMut(&Value) -> Result<(), String>,
+    enqueue: &mut dyn FnMut(&Value) -> Result<bool, String>,
+) -> Result<crate::replan_state::Step, String> {
+    use crate::replan_state::{next, read, write, Event};
+    let now = pg_worker_core::run::finalize::now() as u64;
+    let mut step = next(read(record, now).as_ref(), Event::Due, now);
+    write(record, &step.state);
+    save(record)?;
+    if step.enqueue {
+        let event = match enqueue(record) {
+            Ok(true) => Event::Filed,
+            Ok(false) => Event::Refused("no replan job exists after the enqueue".into()),
+            Err(error) if error.starts_with("missing ") => Event::Impossible(error),
+            Err(error) => Event::Refused(error),
+        };
+        step = next(Some(&step.state), event, now);
+        write(record, &step.state);
+        save(record)?;
     }
-    Ok(())
+    Ok(step)
 }
 
-/// The handoff state a queue attempt leaves in the record.
-fn handoff(state: &Path, record: &Value, reason: &str) -> Result<&'static str, String> {
-    Ok(if queue(state, record, reason)? {
-        "queued"
-    } else {
-        "pending"
-    })
-}
-
-/// Queue the terminal replan of a tracked run the claim watch found stopped at its last review.
+/// Step the replan record of a tracked run the claim watch found stopped at its last review.
 pub(crate) fn stop_claimed(
     state: &Path,
+    record_path: &Path,
     record: &Value,
     proof: &Proof,
-) -> Result<Option<&'static str>, String> {
+) -> Result<Option<crate::replan_state::Step>, String> {
     let Ok(reason) = final_stop(record, proof) else {
         return Ok(None);
     };
-    handoff(state, record, &reason).map(Some)
+    let mut stopped = record.clone();
+    file_replan(
+        &mut stopped,
+        &mut |saved| {
+            pg_worker_core::run::lifecycle::publish(state, record_path, saved)
+                .map_err(|error| error.to_string())
+        },
+        &mut |saved| queue(state, saved, &reason),
+    )
+    .map(Some)
 }
 
 /// Cause of a round that a refused push opened.
@@ -314,19 +337,21 @@ pub(crate) fn observe(
         });
     driver.save(record)?;
     if let Some(reason) = stop {
-        // The stop is saved before the handoff is tried; a handoff that fails stays pending and the
-        // next resume or claim pass retries it.
+        // The stop is saved before the replan is tried; a replan that is not filed is stepped again
+        // by the next resume or claim pass, and the review does not end as a success meanwhile.
         record["round_stop"] = json!(reason);
         let live = final_stop(record, &Proof::Live(reason)).is_ok();
-        if live {
-            record["replan"] = json!("pending");
-        }
-        driver.save(record)?;
-        if let (true, Some(state)) = (live, driver.round_state()) {
-            if let Ok(done) = handoff(state, record, reason) {
-                record["replan"] = json!(done);
-                driver.save(record)?;
+        if let (true, Some(state)) = (live, driver.round_state().map(Path::to_path_buf)) {
+            let step = file_replan(record, &mut |saved| driver.save(saved), &mut |saved| {
+                queue(&state, saved, reason)
+            })?;
+            if step.state != crate::replan_state::Replan::Filed {
+                return Err(format!(
+                    "round_stop: {reason}: review ended, replan not filed yet"
+                ));
             }
+        } else {
+            driver.save(record)?;
         }
     }
     Ok(stop)
@@ -344,7 +369,7 @@ pub(crate) fn review_high_files(round: &Value) -> Value {
 }
 
 /// Use the existing PR stall and PR-less return jobs for a native round stop; a repeat changes
-/// nothing. Returns whether a job of this content exists afterwards. Only `handoff` calls it.
+/// nothing. Returns whether a job of this content exists afterwards. Only `file_replan` callers use it.
 fn queue(state: &Path, record: &Value, reason: &str) -> Result<bool, String> {
     let batch = record["batch_key"]
         .as_str()

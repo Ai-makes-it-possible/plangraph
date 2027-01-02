@@ -221,14 +221,14 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         return refuse_card(record, &record_path, reason);
     }
     // A request saved before the limit keeps the limit it was saved with.
-    if let Err(reason) = native_writer::rounds::limited(&record)
-        .then(|| {
-            pg_spawnd::batch_writer_brief::refuse_new_round_cap(
-                request["prompt"].as_str().unwrap_or(""),
-            )
-        })
-        .unwrap_or(Ok(()))
-    {
+    let capped = if native_writer::rounds::limited(&record) {
+        pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+            request["prompt"].as_str().unwrap_or(""),
+        )
+    } else {
+        Ok(())
+    };
+    if let Err(reason) = capped {
         // A new start above the repair limit is refused before any disk or claim is taken.
         return refuse_card(record, &record_path, reason);
     }
