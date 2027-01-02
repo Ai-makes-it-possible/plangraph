@@ -28,6 +28,7 @@ struct History {
     runs: Vec<Value>,
     jobs: BTreeMap<(u64, u64), Vec<Value>>,
     logs: BTreeMap<u64, String>,
+    failed_logs: BTreeMap<u64, String>,
     statuses: Vec<Value>,
 }
 
@@ -74,11 +75,20 @@ impl Github for History {
             .unwrap()
             .clone();
         row["run_attempt"] = attempt.into();
-        row["conclusion"] = "failure".into();
+        let cancelled = self.jobs[&(run, attempt)]
+            .iter()
+            .all(|job| job["conclusion"] == "cancelled");
+        row["conclusion"] = if cancelled { "cancelled" } else { "failure" }.into();
         Ok(row)
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
         Ok(self.logs[&job].clone())
+    }
+    fn failed_log(&mut self, _: u64, _: u64, job: u64) -> Result<String, String> {
+        self.failed_logs
+            .get(&job)
+            .cloned()
+            .ok_or_else(|| "no failed-step log".into())
     }
     fn rerun(&mut self, _: u64) -> Result<(), String> {
         unreachable!()
@@ -330,6 +340,7 @@ const DOCS_STEP: &str = "Run if [ -n \"$DOCS_ONLY_BASE\" ]; then";
 /// One recorded pair of the item: run, docs job, Linux job, aggregate gate and the two logs.
 struct Delivery {
     run: u64,
+    attempt: u64,
     head: &'static str,
     jobs: [u64; 3],
     docs: &'static str,
@@ -339,6 +350,7 @@ struct Delivery {
 const DELIVERIES: [Delivery; 3] = [
     Delivery {
         run: 52740343833,
+        attempt: 2,
         head: "fab850c06e4472e082badd4cb2b04ac3220f9729",
         jobs: [163240510250, 163240510373, 163272506387],
         docs: replay::tests::RECORDED[0].0,
@@ -346,6 +358,7 @@ const DELIVERIES: [Delivery; 3] = [
     },
     Delivery {
         run: 52707659686,
+        attempt: 1,
         head: "5119b67bbdd486dccfa9990a0f8ad515d73cc43f",
         jobs: [163124946076, 163124946077, 163160025151],
         docs: replay::tests::RECORDED[2].0,
@@ -353,6 +366,7 @@ const DELIVERIES: [Delivery; 3] = [
     },
     Delivery {
         run: 52708512421,
+        attempt: 2,
         head: "eb4b74fd90c2259cc13500e714eb7d2ca91043d8",
         jobs: [163170388548, 163170388815, 163185390237],
         docs: replay::tests::RECORDED[4].0,
@@ -366,32 +380,47 @@ const LINUX_STEP: &str = "Affected Rust tests";
 /// others passed); `linux` replaces the output of the Linux step.
 fn delivery(delivery: &Delivery, linux: &str) -> History {
     let [docs, rust, gate] = delivery.jobs;
-    let steps = |number: u64, name: &str| {
+    let steps = |number: u64, name: &str, conclusion: &str| {
         json!([
             {"number":1,"name":"Set up job","conclusion":"success"},
-            {"number":number,"name":name,"conclusion":"failure"},
+            {"number":number,"name":name,"conclusion":conclusion},
         ])
     };
-    let row = |id: u64, name: &str, steps: Value| json!({"id":id,"name":name,"conclusion":"failure","steps":steps});
+    let row = |id: u64, name: &str, steps: Value, conclusion: &str| json!({"id":id,"name":name,"conclusion":conclusion,"steps":steps});
     let mut forge = History {
         runs: vec![tests_run(delivery.run, "failure")],
         ..Default::default()
     };
     forge.runs[0]["head_sha"] = delivery.head.into();
+    forge.runs[0]["run_attempt"] = delivery.attempt.into();
+    let names = [
+        "Changelog fragment and docs",
+        "Rust workspace on Linux: fmt, clippy, tests",
+        "ci-gate",
+    ];
+    if delivery.attempt == 2 {
+        // the first attempt was cancelled before it ran any step
+        let rows = names
+            .iter()
+            .zip(1..)
+            .map(|(name, id)| row(id, name, steps(1, "Set up job", "cancelled"), "cancelled"))
+            .collect();
+        forge.attempt(delivery.run, 1, rows);
+    }
     forge.attempt(
         delivery.run,
-        1,
+        delivery.attempt,
         vec![
-            row(docs, "Changelog fragment and docs", steps(7, DOCS_STEP)),
-            row(
-                rust,
-                "Rust workspace on Linux: fmt, clippy, tests",
-                steps(18, LINUX_STEP),
-            ),
-            row(gate, "ci-gate", steps(6, "Gate")),
+            row(docs, names[0], steps(7, DOCS_STEP, "failure"), "failure"),
+            row(rust, names[1], steps(18, LINUX_STEP, "failure"), "failure"),
+            row(gate, names[2], steps(6, "Gate", "failure"), "failure"),
         ],
     );
-    for job in forge.jobs.get_mut(&(delivery.run, 1)).unwrap() {
+    for job in forge
+        .jobs
+        .get_mut(&(delivery.run, delivery.attempt))
+        .unwrap()
+    {
         job["head_sha"] = delivery.head.into();
     }
     forge
@@ -492,7 +521,10 @@ fn incomplete_replay_runs_nothing() {
     }
     // a second failed step in the Linux job names nothing either
     let mut forge = delivery_history(recorded);
-    forge.jobs.get_mut(&(recorded.run, 1)).unwrap()[1]["steps"]
+    forge
+        .jobs
+        .get_mut(&(recorded.run, recorded.attempt))
+        .unwrap()[1]["steps"]
         .as_array_mut()
         .unwrap()
         .push(json!({"name":"Contract","conclusion":"failure"}));
@@ -526,6 +558,90 @@ fn service_replay_requires_both_target_identities() {
     for (log, expected) in service.into_iter().zip(expected) {
         assert_eq!(replay::tests::select_in(log, "Step"), expected, "{log}");
     }
+}
+
+/// A full log that cannot attribute its lines to a step falls back to the pinned failed-step
+/// output; a failed step whose name another step shares is never read.
+#[test]
+fn step_attribution_falls_back_and_refuses_ambiguous_names() {
+    let recorded = &DELIVERIES[0];
+    let directory = tempfile::tempdir().unwrap();
+    let mut forge = delivery_history(recorded);
+    let [docs, rust, _] = recorded.jobs;
+    for (job, step, log) in [
+        (docs, DOCS_STEP, recorded.docs),
+        (rust, LINUX_STEP, recorded.linux),
+    ] {
+        forge
+            .logs
+            .insert(job, "2026-12-30T11:57:41.6636063Z unattributed\n".into());
+        forge
+            .failed_logs
+            .insert(job, replay::tests::in_step(log, step));
+    }
+    let (ran, result, stored) = replay_of(&mut forge, &directory.path().join("fallback"));
+    result.unwrap();
+    assert_eq!(ran.len(), 1);
+    assert_eq!(stored["failed"][0]["jobs"], json!(recorded.jobs));
+    // the unattributed log alone proves nothing
+    forge.failed_logs.clear();
+    let (ran, result, stored) = replay_of(&mut forge, &directory.path().join("none"));
+    assert!(result.is_err() && ran.is_empty() && stored.is_null());
+    // a second step with the failed docs step's name makes its early hint ambiguous
+    let mut forge = delivery_history(recorded);
+    forge
+        .jobs
+        .get_mut(&(recorded.run, recorded.attempt))
+        .unwrap()[0]["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"number":19,"name":DOCS_STEP,"conclusion":"success"}));
+    let (ran, result, stored) = replay_of(&mut forge, &directory.path().join("twin"));
+    assert!(result.is_err() && ran.is_empty() && stored.is_null());
+}
+
+/// The historical service red (#1868, run 52703056411) is refused end to end: its libtest log
+/// names no case, so nothing runs and no receipt is stored.
+#[test]
+fn service_red_records_no_receipt() {
+    let mut forge = History {
+        runs: vec![tests_run(52703056411, "failure")],
+        ..Default::default()
+    };
+    forge.runs[0]["head_sha"] = "7e98f806dccc2e939a144f2a159bbd442a64c69c".into();
+    let steps = |number: u64, name: &str| {
+        json!([
+            {"number":1,"name":"Set up job","conclusion":"success"},
+            {"number":number,"name":name,"conclusion":"failure"},
+        ])
+    };
+    let row = |id: u64, name: &str, steps: Value| json!({"id":id,"name":name,"conclusion":"failure","steps":steps});
+    forge.attempt(
+        52703056411,
+        1,
+        vec![
+            row(
+                163110395835,
+                "Rust workspace on Linux: fmt, clippy, tests",
+                steps(18, LINUX_STEP),
+            ),
+            row(163138613239, "ci-gate", steps(6, "Gate")),
+        ],
+    );
+    forge.logs.insert(
+        163110395835,
+        replay::tests::in_step(
+            include_str!("prior_ci/fixtures/service-libtest.log"),
+            LINUX_STEP,
+        ),
+    );
+    forge.logs.insert(163138613239, String::new());
+    let directory = tempfile::tempdir().unwrap();
+    let (ran, result, stored) = replay_of(&mut forge, &directory.path().join("receipt"));
+    assert!(
+        result.is_err() && ran.is_empty() && stored.is_null(),
+        "{result:?}"
+    );
 }
 
 #[path = "prior_ci/coverage_tests.rs"]

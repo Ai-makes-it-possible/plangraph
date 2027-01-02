@@ -127,6 +127,9 @@ fn failed_list(lines: &[&str]) -> Option<Option<Vec<String>>> {
 
 /// The lines the forge attributes to the failed step, each stripped of its job and step prefix.
 fn step_lines(log: &str, step: &str) -> String {
+    if step.is_empty() {
+        return String::new();
+    }
     log.lines()
         .filter_map(|line| {
             let mut fields = line.splitn(3, '\t');
@@ -169,9 +172,9 @@ fn bind_group(log: &str) -> Option<BTreeSet<Check>> {
         {
             return None;
         }
-        // `cargo run` names the command it starts; that is no test program
-        if text.starts_with("Running `") {
-            continue;
+        // another command or guard in the step could account for its failure
+        if text.starts_with("Running `") || text.starts_with("repository guard") {
+            return None;
         }
         if text.starts_with("Running ") || text.starts_with("Doc-tests ") {
             programs.push(Program {

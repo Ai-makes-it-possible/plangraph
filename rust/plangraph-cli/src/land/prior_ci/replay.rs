@@ -196,8 +196,13 @@ pub(super) fn run_with(
         };
         let mut selected = BTreeSet::new();
         if one_failed_step(job) {
-            let step = failed_steps(job)[0]["name"].as_str().unwrap_or_default();
+            let step = unique_failed_step(job);
             selected = select(&failed_log(gh, red, id), step);
+            if selected.is_empty() {
+                // a full log without step boundaries cannot attribute its lines
+                let pinned = gh.failed_log(red.run, red.attempt, id).unwrap_or_default();
+                selected = select(&pinned, step);
+            }
             if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
                 let source = super::git::out(
                     checkout,
@@ -258,6 +263,19 @@ fn one_failed_step(job: &Value) -> bool {
         })
         .collect();
     matches!(unpassed.as_slice(), [step] if step["conclusion"] == "failure")
+}
+
+/// The name of the failed step, or nothing when another step of the job has the same name.
+fn unique_failed_step(job: &Value) -> &str {
+    let name = failed_steps(job)[0]["name"].as_str().unwrap_or_default();
+    let same = job["steps"].as_array().map_or(0, |steps| {
+        steps.iter().filter(|step| step["name"] == name).count()
+    });
+    if same == 1 {
+        name
+    } else {
+        ""
+    }
 }
 
 fn failed_steps(job: &Value) -> Vec<&Value> {

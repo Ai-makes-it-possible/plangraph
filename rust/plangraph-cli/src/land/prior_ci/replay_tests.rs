@@ -155,18 +155,18 @@ fn cargo_hints_bind_only_inside_one_target() {
             assert!(select(log, STEP).is_empty(), "{log}");
         }
     }
-    // the whole job log: a tolerated failure and a `cargo run` in other steps or before the
-    // program do not matter
+    // the whole job log: a tolerated failure and a `cargo run` in other steps do not matter
     let early = RECORDED[0].0;
     let job = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         in_step(
             "error[E0432]: tolerated\nerror: could not compile `x` (lib)\n",
             "Build"
         ),
+        in_step(early, STEP),
         in_step(
-            &format!("     Running `rust/target/debug/pg-policy --check`\n{early}"),
-            STEP
+            "     Running `rust/target/debug/pg-policy --check`\n",
+            "Guard"
         ),
         in_step(
             "     Running tests/late.rs (target/debug/deps/late-1a2b)\n",
@@ -174,6 +174,14 @@ fn cargo_hints_bind_only_inside_one_target() {
         ),
     );
     assert_eq!(select(&job, STEP), expected, "{job}");
+    // another command or guard in the failed step could account for its failure
+    for other in [
+        "     Running `rust/target/debug/pg-policy --check`\n",
+        "repository guard: changelog_fragment\n",
+    ] {
+        assert!(sel(&format!("{other}{early}")).is_empty(), "{other}");
+        assert!(sel(&format!("{early}{other}")).is_empty(), "{other}");
+    }
     // a passing program before the failing one, and a hint between the case and the summary
     let passing = "     Running tests/other.rs (target/debug/deps/other-1a2b)\ntest result: ok. 3 passed; 0 failed; 0 ignored\n";
     assert_eq!(sel(&format!("{passing}{early}")), expected);
