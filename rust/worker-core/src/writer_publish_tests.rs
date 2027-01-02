@@ -446,9 +446,9 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     {
         let counts = fixture.join("builds");
         let policy = fixture.join("cached-policy");
-        fs::write(&policy, b"cached policy").unwrap();
+        crate::executable_test_support::write_executable(&policy, b"cached policy");
         let ci_cli = fixture.join("cached-ci-cli");
-        fs::write(&ci_cli, b"cached ci cli").unwrap();
+        crate::executable_test_support::write_executable(&ci_cli, b"cached ci cli");
         let script = crate::executable_test_support::write_script(
             fixture,
             "cargo-stub",

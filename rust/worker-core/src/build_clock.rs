@@ -13,6 +13,9 @@ pub const IDLE: Duration = Duration::from_secs(900);
 /// No build runs longer than this, whatever it still does.
 pub const HARD: Duration = Duration::from_secs(3_600);
 const POLL: Duration = Duration::from_millis(200);
+/// How long a group gets to end after SIGTERM before it is killed.
+const TERM_WAIT: Duration = Duration::from_secs(2);
+
 /// The most of each output stream that is read back.
 const OUTPUT_CAP: u64 = 64 * 1024 * 1024;
 
@@ -20,7 +23,9 @@ const OUTPUT_CAP: u64 = 64 * 1024 * 1024;
 /// its own process group and in a compiler that works outside it for this build (the compiler
 /// cache service runs rustc there): one whose `--out-dir` lies under the build's
 /// `CARGO_TARGET_DIR`. The command is stopped after `idle` without progress, and at the latest
-/// after `hard`. Whatever the command left running in its group is stopped when it ends.
+/// after `hard`. Whatever the command left running in its group is stopped when it ends. At a
+/// limit the group gets SIGTERM and, after a short wait, SIGKILL; nothing outside the group is
+/// ended, and a process that left the group (setsid) is left alone.
 pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<Output> {
     host_command::isolate_git(command);
     let mut stdout = tempfile::tempfile()?;
@@ -48,7 +53,7 @@ pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<
             }
             Ok(false) => {}
             Err(error) => {
-                stop(&mut child, &target);
+                stop(&mut child);
                 return Err(error);
             }
         }
@@ -66,7 +71,7 @@ pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<
             None
         };
         if let Some(reason) = stopped {
-            stop(&mut child, &target);
+            stop(&mut child);
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("command timed out: {reason}"),
@@ -244,97 +249,22 @@ fn exited(child: &mut Child) -> io::Result<bool> {
     child.try_wait().map(|status| status.is_some())
 }
 
-/// Stop the command, its group and the compilers that work outside the group for its folders:
-/// nothing of the build still runs when this returns.
-fn stop(child: &mut Child, target: &[PathBuf]) {
+fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        // SAFETY: this process placed its child in a group of its own.
+        unsafe {
+            libc::killpg(child.id() as i32, libc::SIGTERM);
+        }
+        let until = Instant::now() + TERM_WAIT;
+        while Instant::now() < until && !exited(child).unwrap_or(true) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     stop_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
-    stop_outside(target);
 }
-
-/// Kill every compiler of this user that writes under `target`, and wait until each has ended.
-#[cfg(target_os = "linux")]
-fn stop_outside(target: &[PathBuf]) {
-    let signal = |pid: u32, signal: i32| {
-        // SAFETY: `compiles_into` found the first of these as one of this user's compilers; the
-        // others are its descendants (a linker it started).
-        unsafe {
-            libc::kill(pid as i32, signal);
-        }
-    };
-    // Every process found is stopped first, and the search repeats until it finds no new one: a
-    // stopped process starts nothing, so nothing can escape the kill that follows.
-    let mut pids: Vec<u32> = Vec::new();
-    for _ in 0..20 {
-        let found: Vec<u32> = std::fs::read_dir("/proc")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
-                target
-                    .iter()
-                    .any(|folder| compiles_into(&entry.path(), folder))
-                    .then_some(pid)
-            })
-            .chain(pids.iter().copied())
-            .collect();
-        let all = with_descendants(found);
-        let fresh: Vec<u32> = all.iter().copied().filter(|p| !pids.contains(p)).collect();
-        if fresh.is_empty() {
-            break;
-        }
-        for pid in &fresh {
-            signal(*pid, libc::SIGSTOP);
-        }
-        pids.extend(fresh);
-    }
-    for pid in &pids {
-        signal(*pid, libc::SIGKILL);
-    }
-    let running = |pid: &u32| {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|text| {
-            !text
-                .rsplit_once(") ")
-                .is_some_and(|rest| rest.1.starts_with('Z'))
-        })
-    };
-    let until = Instant::now() + Duration::from_secs(5);
-    while pids.iter().any(running) && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// `pids` and every process below them, by parent.
-#[cfg(target_os = "linux")]
-fn with_descendants(mut pids: Vec<u32>) -> Vec<u32> {
-    let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
-            let text = std::fs::read_to_string(entry.path().join("stat")).ok()?;
-            let parent = text.rsplit_once(')')?.1.split_whitespace().nth(1)?;
-            Some((pid, parent.parse().ok()?))
-        })
-        .collect();
-    let mut seen = 0;
-    while seen < pids.len() {
-        let parent = pids[seen];
-        seen += 1;
-        for (pid, _) in parents.iter().filter(|(_, up)| *up == parent) {
-            if !pids.contains(pid) {
-                pids.push(*pid);
-            }
-        }
-    }
-    pids
-}
-
-#[cfg(not(target_os = "linux"))]
-fn stop_outside(_target: &[PathBuf]) {}
 
 fn read(file: &mut std::fs::File) -> io::Result<Vec<u8>> {
     file.rewind()?;

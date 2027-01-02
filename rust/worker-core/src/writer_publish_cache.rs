@@ -73,7 +73,17 @@ impl Cache {
     fn ensure_root(&self) -> Option<()> {
         match fs::symlink_metadata(&self.root) {
             Ok(meta) => own_folder(&meta).then_some(()),
-            Err(_) => create_private_dir(&self.root).ok(),
+            Err(_) => match create_private_dir(&self.root) {
+                Ok(()) => Some(()),
+                // Another writer made it first: it is used when it passes the same checks.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    fs::symlink_metadata(&self.root)
+                        .ok()
+                        .filter(own_folder)
+                        .map(|_| ())
+                }
+                Err(_) => None,
+            },
         }
     }
 
@@ -130,6 +140,10 @@ impl Cache {
                 .map(|_| entry.join(file))
         };
         let listed = fs::symlink_metadata(private(name)?).ok()?;
+        // A program that lost its execute bit is no entry: reuse would stage a file that cannot run.
+        if listed.mode() & 0o100 == 0 {
+            return None;
+        }
         let key = fs::read_to_string(private("key")?).ok()?;
         if key.trim() != self.key.as_deref()? {
             return None;
@@ -343,6 +357,18 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
         .find_map(|name| settings.get(std::ffi::OsStr::new(name)).cloned())
         .unwrap_or_else(|| "rustc".into());
     add("rustc", &version(&rustc)?);
+    // Wrappers run in place of, or before, the compiler: their programs are part of the key.
+    let mut wrappers: Vec<std::ffi::OsString> = [
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+    ]
+    .into_iter()
+    .filter_map(|name| settings.get(std::ffi::OsStr::new(name)))
+    .filter(|value| !value.is_empty())
+    .cloned()
+    .collect();
     let home = settings
         .get(std::ffi::OsStr::new("CARGO_HOME"))
         .map(PathBuf::from)
@@ -385,6 +411,13 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
             {
                 return None;
             }
+            for name in ["rustc-wrapper", "rustc-workspace-wrapper"] {
+                match value.get("build").and_then(|build| build.get(name)) {
+                    Some(toml::Value::String(program)) => wrappers.push(program.into()),
+                    Some(_) => return None,
+                    None => {}
+                }
+            }
             let folder = file.parent()?;
             let listed = match value.get("include") {
                 Some(toml::Value::Array(items)) => items.clone(),
@@ -406,7 +439,29 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
             return None;
         }
     }
+    for wrapper in &wrappers {
+        let program = wrapper_program(wrapper, settings.get(std::ffi::OsStr::new("PATH")))?;
+        add(
+            &format!("wrapper:{}", wrapper.to_string_lossy()),
+            &Sha256::digest(fs::read(program).ok()?),
+        );
+    }
     Some((key, stamp))
+}
+
+/// The file a wrapper names, looked up on `path` when it names no folder.
+#[cfg(unix)]
+fn wrapper_program(
+    program: &std::ffi::OsStr,
+    path: Option<&std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let program = Path::new(program);
+    if program.components().count() > 1 {
+        return program.is_file().then(|| program.to_owned());
+    }
+    std::env::split_paths(path?)
+        .map(|folder| folder.join(program))
+        .find(|candidate| candidate.is_file())
 }
 
 /// The key alone.

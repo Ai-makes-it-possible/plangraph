@@ -1,5 +1,5 @@
 use super::*;
-use crate::executable_test_support::write_script;
+use crate::executable_test_support::{write_executable, write_script};
 use std::os::unix::fs::symlink;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -12,7 +12,7 @@ fn cache_in(parent: &Path, key: &[u8]) -> Cache {
 
 fn built(parent: &Path, content: &[u8]) -> PathBuf {
     let path = parent.join("built");
-    fs::write(&path, content).unwrap();
+    write_executable(&path, content);
     path
 }
 
@@ -89,7 +89,7 @@ fn a_publication_waits_for_the_lock_of_replacements() {
     // A writer that holds the lock has found the entry invalid and not yet removed it.
     let lock = cache.lock().unwrap();
     let second = parent.path().join("second");
-    fs::write(&second, b"second").unwrap();
+    write_executable(&second, b"second");
     std::thread::scope(|scope| {
         let writer = scope.spawn(|| cache.keep("tool", &second));
         std::thread::sleep(Duration::from_millis(300));
@@ -242,7 +242,6 @@ fn the_key_holds_the_flags_the_compilers_and_every_config_file() {
     for (name, value) in [
         ("RUSTFLAGS", "-C target-cpu=native"),
         ("CARGO_BUILD_TARGET", "other"),
-        ("RUSTC_WRAPPER", "/wrapper"),
         ("FIXTURE_CARGO", "1.1"),
         ("FIXTURE_RUSTC", "2.1"),
     ] {
@@ -331,7 +330,7 @@ fn overlapping_writers_of_an_invalid_entry_leave_one_valid_entry() {
         for (index, content) in contents.iter().enumerate() {
             let (cache, start) = (&cache, &start);
             let source = parent.path().join(format!("built-{index}"));
-            fs::write(&source, content).unwrap();
+            write_executable(&source, content);
             scope.spawn(move || {
                 start.wait();
                 cache.keep("tool", &source);
@@ -345,6 +344,64 @@ fn overlapping_writers_of_an_invalid_entry_leave_one_valid_entry() {
         .filter(|name| name != ".lock")
         .collect();
     assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[test]
+fn a_wrapper_replaced_in_place_changes_the_key_and_a_missing_one_gives_none() {
+    let parent = tempfile::tempdir().unwrap();
+    let tools = toolchain(parent.path());
+    let root = parent.path().join("checkout");
+    fs::create_dir_all(&root).unwrap();
+    let wrapper = parent.path().join("wrapper");
+    write_executable(&wrapper, "#!/bin/sh\nexec \"$@\"\n");
+    let key = || {
+        key_of(
+            &with(&tools, "RUSTC_WRAPPER", wrapper.to_str().unwrap()),
+            &root,
+        )
+    };
+    let before = key().unwrap();
+    write_executable(&wrapper, "#!/bin/sh\nexec \"$@\" # changed\n");
+    assert_ne!(before, key().unwrap());
+    assert!(key_of(
+        &with(&tools, "RUSTC_WRAPPER", "/nonexistent/wrapper"),
+        &root
+    )
+    .is_none());
+}
+
+#[test]
+fn a_program_without_the_execute_bit_is_no_entry() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = cache_in(parent.path(), b"one");
+    cache.keep("tool", &built(parent.path(), b"program"));
+    assert!(bytes(&cache).is_some());
+    let plain = parent.path().join("plain");
+    fs::write(&plain, b"x").unwrap();
+    let mode = fs::metadata(&plain).unwrap().permissions();
+    fs::set_permissions(cache.entry("tool").unwrap().join("tool"), mode).unwrap();
+    assert_eq!(bytes(&cache), None);
+    cache.keep("tool", &built(parent.path(), b"program"));
+    assert!(bytes(&cache).is_some());
+}
+
+#[test]
+fn writers_that_meet_a_missing_cache_folder_all_use_the_one_made() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = cache_in(parent.path(), b"one");
+    let start = std::sync::Barrier::new(8);
+    let made: Vec<bool> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    cache.build_dir().is_some()
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    assert!(made.iter().all(|made| *made), "{made:?}");
 }
 
 #[test]

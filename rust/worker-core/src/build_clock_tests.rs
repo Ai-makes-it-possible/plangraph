@@ -97,99 +97,31 @@ fn a_compiler_outside_the_group_for_another_target_is_not_progress() {
     assert!(waited < Duration::from_secs(6), "{waited:?}");
 }
 
-/// A build stopped at its limit leaves no compiler running for its folders.
+/// A build stopped at its limit ends what its own group started; a compiler of another group
+/// that writes to the same folder is another build's and is left alone.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_timeout_stops_the_compiler_outside_the_group_for_this_target() {
+fn a_timeout_ends_the_own_group_and_leaves_another_group_alone() {
     let target = tempfile::tempdir().unwrap();
-    let mut outside = compiler_outside(&target.path().join("deps"), 60);
-    let mut command = shell("sleep 30");
+    let pid_file = target.path().join("child-pid");
+    let mut other = compiler_outside(&target.path().join("deps"), 20);
+    let script = format!("sleep 60 & echo $! > {}; sleep 30", pid_file.display());
+    let mut command = shell(&script);
     command.env("CARGO_TARGET_DIR", target.path());
     let error = run(&mut command, FAR, SECOND * 2).unwrap_err();
-    let ended = outside.try_wait().unwrap();
-    let _ = outside.kill();
-    let _ = outside.wait();
+    let other_runs = other.try_wait().unwrap().is_none();
+    let _ = other.kill();
+    let _ = other.wait();
     assert_eq!(error.kind(), ErrorKind::TimedOut);
-    assert!(ended.is_some(), "the compiler still runs");
-}
-
-/// A linker the outside compiler started does not outlive the stopped build.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_timeout_stops_what_the_outside_compiler_started() {
-    use std::os::unix::process::CommandExt;
-    let target = tempfile::tempdir().unwrap();
-    let pid_file = target.path().join("linker-pid");
-    let script = format!(
-        "sleep 60 & echo $! > {}; end=$(( $(date +%s) + 60 )); while [ $(date +%s) -lt $end ]; do :; done",
-        pid_file.display()
-    );
-    let mut outside = Command::new("sh");
-    outside
-        .args(["-c", &script, "rustc", "--out-dir"])
-        .arg(target.path().join("deps"))
-        .process_group(0);
-    let mut outside = outside.spawn().unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
-    while !pid_file.exists() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let linker = std::fs::read_to_string(&pid_file)
+    assert!(other_runs, "the compiler of another group was ended");
+    let pid = std::fs::read_to_string(&pid_file)
         .unwrap()
         .trim()
         .to_owned();
-    let mut command = shell("sleep 30");
-    command.env("CARGO_TARGET_DIR", target.path());
-    let error = run(&mut command, FAR, SECOND * 2).unwrap_err();
-    let _ = outside.kill();
-    let _ = outside.wait();
-    assert_eq!(error.kind(), ErrorKind::TimedOut);
-    let gone = std::fs::read_to_string(format!("/proc/{linker}/stat")).map_or(true, |text| {
+    let gone = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |text| {
         text.rsplit_once(") ").is_some_and(|r| r.1.starts_with('Z'))
     });
-    assert!(gone, "the linker {linker} still runs");
-}
-
-/// A compiler that keeps starting children while the build is being stopped leaves none alive.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_timeout_leaves_no_child_started_during_the_stop() {
-    use std::os::unix::process::CommandExt;
-    let target = tempfile::tempdir().unwrap();
-    let pids = target.path().join("pids");
-    let script = format!(
-        "end=$(( $(date +%s) + 60 )); while [ $(date +%s) -lt $end ]; do sleep 60 & echo $! >> {}; done",
-        pids.display()
-    );
-    let mut outside = Command::new("sh");
-    outside
-        .args(["-c", &script, "rustc", "--out-dir"])
-        .arg(target.path().join("deps"))
-        .process_group(0);
-    let mut outside = outside.spawn().unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
-    while !pids.exists() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let mut command = shell("sleep 30");
-    command.env("CARGO_TARGET_DIR", target.path());
-    let error = run(&mut command, FAR, SECOND * 2).unwrap_err();
-    let _ = outside.kill();
-    let _ = outside.wait();
-    assert_eq!(error.kind(), ErrorKind::TimedOut);
-    let alive: Vec<String> = std::fs::read_to_string(&pids)
-        .unwrap()
-        .lines()
-        .filter(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|text| {
-                !text
-                    .rsplit_once(") ")
-                    .is_some_and(|rest| rest.1.starts_with('Z'))
-            })
-        })
-        .map(str::to_owned)
-        .collect();
-    assert!(alive.is_empty(), "children still run: {alive:?}");
+    assert!(gone, "the child {pid} of the group still runs");
 }
 
 /// The separate build folder counts like the target, and a relative folder is taken from the
