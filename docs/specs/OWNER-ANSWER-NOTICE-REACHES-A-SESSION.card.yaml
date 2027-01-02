@@ -8,18 +8,31 @@
   ],
   "cards": {
     "OWNER-ANSWER-NOTICE-REACHES-A-SESSION": {
-      "outcome": "Deliver a saved owner answer only to a registered listener and retry while none is registered.",
+      "outcome": "Report owner answer notice readiness from the service settings while continuing saves and delivery.",
       "read_set": [
-        "rust/plangraph-cli/src/pass/wait.rs",
-        "rust/plangraph-cli/src/owner_web/config.rs"
+        "rust/plangraph-cli/src/pass/folder.rs",
+        "rust/plangraph-cli/src/owner_web/deliver.rs",
+        "deploy/systemd/pg-owner-web.service"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/owner_web/deliver.rs",
-        "rust/plangraph-cli/tests/owner_web/deliver.rs",
+        "rust/plangraph-cli/src/owner_web/config.rs",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
         "docs/owner-web.md",
+        "deploy/systemd/owner-web.toml.example",
+        "rust/plangraph-cli/src/owner_web/notice.rs",
         "changelog.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.md",
+        "done.d/plangraph/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.toml",
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/plangraph-cli/tests/owner_web/notice.rs",
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/tests/setup_components.rs",
+        "rust/plangraph-cli/tests/setup_components/fixture.rs",
+        "docs/setup-components.md",
+        "rust/plangraph-cli/tests/setup_components/owner_web.rs",
         "capabilities.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.toml",
-        "rust/plangraph-cli/src/pass/folder.rs"
+        "docs-map.d/0fd80228a0942a526f8158b1184584abbd492832764ce8bccde4f9f54ceb15b7.map",
+        "docs-map.d/a8c87b6a95b0f3ff98abc673958dc75ad33879ef43907c4c645e8efc57331c10.map"
       ],
       "exports": [],
       "forbid_paths": [
@@ -28,7 +41,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web deliver::",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_components --test owner_web owner_web_",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [],

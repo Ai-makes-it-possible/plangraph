@@ -1,10 +1,10 @@
 # OWNER-ANSWER-NOTICE-REACHES-A-SESSION
 
-- plan_source. Operator-supplied item plangraph:OWNER-ANSWER-NOTICE-REACHES-A-SESSION in the spec-af-2 brief (priority 9, high review). SHA-256 76da436e191eae4d1fec541b9265030b8d2a718953aaf86dd2444025a9223093 (exact supplied title text).
-- base commit. 61caf028cf076d466becc73344529453840f04ec
-- card SHA-256. 9bc2a88ba93308b7a09fafe2e92704ecc950f327dfc8a8df91f544ee4a534f2f
-- tree SHA-256. f33e76c24db963d10206d4feab7004e5a1b51341e1d10cb720bc365a5dc59b24
-- evidence_after_deploy. Observe one saved answer reaching its waiting session under the deployed pass-folder settings.
+- plan_source. Operator-supplied item plangraph:OWNER-ANSWER-NOTICE-REACHES-A-SESSION in the spec-af-2 brief (priority 9, high review). SHA-256 76da436e191eae4d1fec541b9265030b8d2a718953aaf86dd2444025a9223093 (exact supplied title text). The narrower implementation follows the operator's split notice brief.
+- base commit. 1861e3e92fc92db0e068ffddf90a865e74af7e19
+- card SHA-256. 7389d93f4808253ef42fd4a19ac618fe47f032ffda6077558d29f23b125061f3
+- tree SHA-256. 5322904f82696e1c5abe03af3d8e6e308c3e338c9ddf46090cd18079c4dd77b4
+- evidence_after_deploy. On coding-vm, observe readiness and one newly saved answer reaching a session's events.
 
 ## Dispatch prerequisites
 
@@ -12,37 +12,38 @@
 
 ## Objective
 
-Deliver a saved owner answer only to a registered listener and retry while none is registered.
+Show when the owner's write service has settings that can address a session. Continue saving and delivering answers independently of the readiness finding.
 
 ## Decision sources
 
-owner_web/deliver.rs::Delivery::send uses pass/folder.rs::Folder::knows, which accepts a bare events or lock file. pass/wait.rs::wait holds ROLE.lock during the wait and writes ROLE.seen after it ends.
+`owner_web/mod.rs::start` supplies the default pass folder for delivery. `pass/folder.rs::Folder::knows` defines when delivery recognizes a role. The installed unit invokes `plangraph owner serve` with its default settings path.
 
 ## State and ownership
 
-Use a separate Folder listener predicate. Registration is a valid nonnegative integer in a regular ROLE.seen file, including zero, or a held ROLE.lock. Open existing files with folder::open, without create or symlink following. Probe the lock nonblocking with the same exclusive lock API as wait. WouldBlock proves the lock is held. A successfully acquired lock is dropped immediately and contributes no witness. An invalid marker, bare events file, unheld lock or unrelated open error contributes no witness.
-
-In Delivery::send prefer the registered asker. Otherwise send to the configured fallback only if registered. If neither has a witness, leave the answer saved and due, with no event, urgent line or sent record. Use the existing per-key log for pending delivery. In follow_up, defer escalation until the fallback registers while preserving already-sent state. Keep the normal grace, append-once and acknowledgement semantics. A later tick retries the same save and appends exactly one line.
+The probe reads the explicit `pass_dir` and the configured or default `overseer_role`. Its ordered results are unset folder, missing or unreadable folder, no known role, unknown overseer role, and ready. It reads directory entries and uses the same file predicate as delivery. The service logs the startup result and transitions after each round. Setup prints one line under `pg-owner-web` with the status or a settings error. The probe has no stored state.
 
 ## Call paths
 
-- E1. owner_web/deliver.rs::Delivery::tick → send or follow_up → the new pass/folder.rs listener predicate.
+- E1. `plangraph owner serve` → service startup and the delivery worker → notice readiness.
+- E2. `plangraph setup check --component pg-owner-web` → installed settings loader → notice readiness.
 
 ## Reuse
 
-Reuse the waiter lock, regular-file reader and append-once behavior. Update the existing delivery fixtures so a fallback expected to receive an event has a real witness.
+Keep the service's fallback folder and use the installed settings path, config validation and `Folder::knows` in both callers.
 
 ## Tests
 
-- X1. E1, changed. cargo target owner_web::deliver::a_first_wait_lock_routes_the_answer_to_its_asker. Asserts B1's result. Hold the lock through a first wait without a seen marker, register a fallback, and assert delivery to the asker. Cover an unheld lock and events-only file.
-- X2. E1, changed. cargo target owner_web::deliver::a_saved_answer_waits_for_a_registered_destination. Asserts B1's result. Save with no registered listener, show no fabricated event or sent row, then register and retry. Exercise follow-up waiting for fallback registration and assert deduplication on later ticks.
+- X1. E2, changed. cargo target setup_components::owner_web::owner_web_setup_checks_notice_destination_without_writing. Asserts B1's five outcomes, effective config root and unchanged filesystem.
+- X2. E2, changed. cargo target setup_components::owner_web::owner_web_setup_reports_settings_errors_without_values. Asserts B1's file and validation errors without disclosure.
+- X3. E1, changed. cargo target owner_web::notice::owner_web_saves_with_each_notice_destination. Asserts B2's durable Keeper save through the service socket with no role, an unknown overseer, and a known overseer.
 
 ## Non-goals
 
-Setup diagnostics and the owner's live configuration change follow separately.
+Delivery routing, the waiter, and the ledger and seen mark formats are outside the scope.
 
 ## Acceptance
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | First-wait listeners receive answers and saved answers remain pending until a listener is registered. | X1 X2 |
+| B1 | E2 | Setup reports the relevant setting or ready without writes or value disclosure. | X1 X2 |
+| B2 | E1 | The service saves answers in all three folder states. | X3 |

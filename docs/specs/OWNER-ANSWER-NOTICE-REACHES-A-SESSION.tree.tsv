@@ -1,9 +1,22 @@
 path	disposition	required	row IDs	label
-rust/plangraph-cli/src/owner_web/deliver.rs	write	yes	E1	implementation (changed)
-rust/plangraph-cli/tests/owner_web/deliver.rs	write	yes	E1	implementation (changed)
-docs/owner-web.md	write	yes	E1	implementation (changed)
-changelog.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.md	write	yes	E1	change record (new)
-capabilities.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.toml	write	yes	E1	capability and documentation (new)
-rust/plangraph-cli/src/pass/folder.rs	write	yes	E1	implementation (changed)
-rust/plangraph-cli/src/pass/wait.rs	read	yes	E1	base
-rust/plangraph-cli/src/owner_web/config.rs	read	yes	E1	base
+rust/plangraph-cli/src/owner_web/config.rs	write	yes	E1 E2	changed
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E1 E2	changed
+docs/owner-web.md	write	yes	E1 E2	changed
+deploy/systemd/owner-web.toml.example	write	yes	E1 E2	changed
+rust/plangraph-cli/src/owner_web/notice.rs	write	yes	E1 E2	new
+changelog.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.md	write	yes	E1 E2	new
+done.d/plangraph/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.toml	write	yes	E1 E2	new
+rust/plangraph-cli/src/owner_web/serve.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/owner_web.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/owner_web/notice.rs	write	yes	E1	new
+rust/plangraph-cli/src/setup.rs	write	yes	E2	changed
+rust/plangraph-cli/tests/setup_components.rs	write	yes	E2	changed
+rust/plangraph-cli/tests/setup_components/fixture.rs	write	yes	E2	changed
+docs/setup-components.md	write	yes	E2	changed
+rust/plangraph-cli/tests/setup_components/owner_web.rs	write	yes	E2	new
+capabilities.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.toml	write	yes	E2	new
+docs-map.d/0fd80228a0942a526f8158b1184584abbd492832764ce8bccde4f9f54ceb15b7.map	write	yes	E2	new
+docs-map.d/a8c87b6a95b0f3ff98abc673958dc75ad33879ef43907c4c645e8efc57331c10.map	write	yes	E2	new
+rust/plangraph-cli/src/pass/folder.rs	read	yes	E1 E2	base
+rust/plangraph-cli/src/owner_web/deliver.rs	read	yes	E1 E2	base
+deploy/systemd/pg-owner-web.service	read	yes	E1 E2	base

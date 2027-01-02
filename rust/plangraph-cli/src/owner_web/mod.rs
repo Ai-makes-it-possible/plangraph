@@ -4,6 +4,7 @@ mod config;
 mod deliver;
 mod history;
 mod lists;
+mod notice;
 mod profile;
 pub(crate) mod progress;
 mod requests;
@@ -14,6 +15,7 @@ mod store;
 
 pub use config::Config;
 pub use deliver::Delivery;
+pub(crate) use notice::{check_notices, NOTICE_COMPONENT};
 pub(crate) use rights::check_readers;
 pub use serve::{bind, serve};
 #[doc(hidden)]
@@ -50,6 +52,7 @@ fn usage() -> Failure {
     Failure::Refused(USAGE.into())
 }
 
+/// Dispatch owner subcommands using the effective command environment.
 fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Result<(), Failure> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!("{USAGE}");
@@ -59,11 +62,11 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
     match name.as_str() {
         "serve" => {
             let file = match flags {
-                [] => crate::paths::config_from_env(home, env).join("owner-web.toml"),
+                [] => Config::settings_path(home, env),
                 [flag, file] if flag == "--config" => PathBuf::from(file),
                 _ => return Err(usage()),
             };
-            start(home, &file).map_err(Failure::Refused)
+            serve::start(home, &file).map_err(Failure::Refused)
         }
         "answers" => {
             let flags = Flags::parse(flags)?;
@@ -93,21 +96,6 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
         }
         _ => Err(usage()),
     }
-}
-
-/// The binary admits the proxy's user only, and that may not be its own user.
-fn start(home: &Path, file: &Path) -> Result<(), String> {
-    let mut config = Config::load(file, home)?;
-    config
-        .pass_dir
-        .get_or_insert_with(|| crate::pass::default_folder(home));
-    // SAFETY: getuid cannot fail and has no preconditions.
-    if config.proxy_uid == unsafe { libc::getuid() } {
-        return Err("proxy_uid is the user of this service; name the user of the proxy".into());
-    }
-    let proxy = config.proxy_uid;
-    let listener = bind(&config)?;
-    serve(listener, config, move |uid| uid == proxy)
 }
 
 /// The caller's own keeper profile.

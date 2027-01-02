@@ -43,11 +43,32 @@ fn overseer() -> String {
 }
 
 impl Config {
+    /// The installed settings path for owner serve and setup check.
+    pub(super) fn settings_path(home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+        crate::paths::config_from_env(home, env).join("owner-web.toml")
+    }
+
     /// Read and check the file and the token file it names. No refusal shows the token.
     pub fn load(path: &Path, home: &Path) -> Result<Self, String> {
+        Self::load_with_diagnostics(path, home, true)
+    }
+
+    /// Read the installed settings for setup with value-free diagnostics.
+    pub(super) fn load_for_setup(home: &Path) -> Result<Self, String> {
+        let env = crate::env::configured_process()?;
+        Self::load_with_diagnostics(&Self::settings_path(home, &env), home, false)
+    }
+
+    /// Validate once, keeping detailed file diagnostics for owner serve.
+    fn load_with_diagnostics(path: &Path, home: &Path, detailed: bool) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|_| "cannot read owner-web.toml")?;
-        let mut config: Self = toml::from_str(&text)
-            .map_err(|error| format!("owner-web.toml: {}", error.message()))?;
+        let mut config: Self = toml::from_str(&text).map_err(|error| {
+            if detailed {
+                format!("owner-web.toml: {}", error.message())
+            } else {
+                "owner-web.toml cannot be parsed".into()
+            }
+        })?;
         let invalid = |field: &str| Err(format!("owner-web.toml: {field} is not usable"));
         if let Err(field) = config.check_rights() {
             return invalid(field);
@@ -88,9 +109,13 @@ impl Config {
         let file = std::fs::metadata(&config.token_file).map_err(|_| unread)?;
         // SAFETY: getuid cannot fail and has no preconditions.
         if !is_private(file.mode(), file.uid(), unsafe { libc::getuid() }) {
+            let name = if detailed {
+                config.token_file.display().to_string()
+            } else {
+                "of owner-web.toml".into()
+            };
             return Err(format!(
-                "the token file {} must belong to the user of the service, with mode 0600",
-                config.token_file.display()
+                "the token file {name} must belong to the user of the service, with mode 0600"
             ));
         }
         config.token = std::fs::read_to_string(&config.token_file)
@@ -100,6 +125,15 @@ impl Config {
             return invalid("token_file");
         }
         Ok(config)
+    }
+
+    /// Require the proxy peer to run as a different user from the service.
+    pub(super) fn check_proxy_uid(&self) -> Result<(), String> {
+        // SAFETY: getuid cannot fail and has no preconditions.
+        if self.proxy_uid == unsafe { libc::getuid() } {
+            return Err("proxy_uid is the user of this service; name the user of the proxy".into());
+        }
+        Ok(())
     }
 
     /// The `Host` header of the page: the origin without its scheme.

@@ -11,6 +11,8 @@ use std::{
 
 #[path = "setup_components/fixture.rs"]
 mod fixture;
+#[path = "setup_components/owner_web.rs"]
+mod owner_web;
 use fixture::Fixture;
 
 const DEPLOY: &str = include_str!("../../../deploy/manifest.toml");

@@ -68,6 +68,15 @@ credentials and dump paths stay local. Report rows use component IDs, logical
 requirement names and static statuses. A component outside the host's scope
 reports `out-of-scope`.
 
+## Owner answer notices
+
+Run `plangraph setup check --component pg-owner-web` as the service user. The
+check reads the installed `owner-web.toml` resolved by `plangraph owner serve`.
+Exit 0 means the configured pass folder is readable and knows the overseer role.
+Exit 1 names the notice setting that needs attention. Exit 2 names a settings
+file or validation problem. The check leaves the pass folder untouched and
+omits setting values from its output.
+
 ## Work places
 
 Run `plangraph setup check --component work-places` to check [the site's work
