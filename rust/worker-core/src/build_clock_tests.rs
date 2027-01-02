@@ -97,6 +97,22 @@ fn a_compiler_outside_the_group_for_another_target_is_not_progress() {
     assert!(waited < Duration::from_secs(6), "{waited:?}");
 }
 
+/// A build stopped at its limit leaves no compiler running for its folders.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_timeout_stops_the_compiler_outside_the_group_for_this_target() {
+    let target = tempfile::tempdir().unwrap();
+    let mut outside = compiler_outside(&target.path().join("deps"), 60);
+    let mut command = shell("sleep 30");
+    command.env("CARGO_TARGET_DIR", target.path());
+    let error = run(&mut command, FAR, SECOND * 2).unwrap_err();
+    let ended = outside.try_wait().unwrap();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+    assert!(ended.is_some(), "the compiler still runs");
+}
+
 /// The separate build folder counts like the target, and a relative folder is taken from the
 /// command's own working folder even when that is relative itself.
 #[cfg(target_os = "linux")]

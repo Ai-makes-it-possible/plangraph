@@ -196,18 +196,39 @@ impl Cache {
             fs::set_permissions(folder.path().join(file), fs::Permissions::from_mode(0o600))
                 .ok()?;
         }
-        for attempt in 0..2 {
-            if fs::rename(folder.path(), &entry).is_ok() {
-                return Some(());
-            }
-            if attempt == 0 && self.copy_checked(name, &mut std::io::sink()).is_some() {
-                return Some(());
-            }
-            if attempt == 0 {
-                let _ = fs::remove_dir_all(&entry);
-            }
+        if fs::rename(folder.path(), &entry).is_ok() || self.valid(name) {
+            return Some(());
         }
-        None
+        // An entry that fails its checks is replaced by one writer at a time, and only after the
+        // checks are repeated under the lock: an entry published meanwhile is never removed.
+        let _lock = self.lock()?;
+        if self.valid(name) {
+            return Some(());
+        }
+        let _ = fs::remove_dir_all(&entry);
+        fs::rename(folder.path(), &entry).ok()
+    }
+
+    /// Whether the entry of `name` passes every check.
+    #[cfg(unix)]
+    fn valid(&self, name: &str) -> bool {
+        self.copy_checked(name, &mut std::io::sink()).is_some()
+    }
+
+    /// The lock that orders the replacement of invalid entries, held until the file is dropped.
+    #[cfg(unix)]
+    fn lock(&self) -> Option<fs::File> {
+        use std::os::fd::AsRawFd;
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(0o600)
+            .open(self.root.join(".lock"))
+            .ok()?;
+        // SAFETY: `flock` only takes the open descriptor this function owns.
+        (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0).then_some(file)
     }
 
     /// Remove every entry beyond the `KEEP` most recently used, every one not used within
@@ -314,9 +335,9 @@ pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
         (output.status.success() && !text.is_empty()).then_some(text)
     };
     add("cargo", &version(cargo.get_program())?);
-    let rustc = settings
-        .get(std::ffi::OsStr::new("RUSTC"))
-        .cloned()
+    let rustc = ["RUSTC", "CARGO_BUILD_RUSTC"]
+        .into_iter()
+        .find_map(|name| settings.get(std::ffi::OsStr::new(name)).cloned())
         .unwrap_or_else(|| "rustc".into());
     add("rustc", &version(&rustc)?);
     let home = settings
@@ -342,9 +363,23 @@ pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => return None,
         };
-        add(&file.to_string_lossy(), &Sha256::digest(&bytes));
+        // A file inside the checkout is named by its place in it: the checkout's own folder
+        // is new on every preparation.
+        let label = match file.strip_prefix(root) {
+            Ok(inside) => format!("checkout:{}", inside.display()),
+            Err(_) => file.to_string_lossy().into_owned(),
+        };
+        add(&label, &Sha256::digest(&bytes));
         // A configuration file can include others, relative to its own folder.
         if let Ok(value) = std::str::from_utf8(&bytes).ok()?.parse::<toml::Table>() {
+            // A compiler named by the configuration is not the one probed: no reuse.
+            if value
+                .get("build")
+                .and_then(|build| build.get("rustc"))
+                .is_some()
+            {
+                return None;
+            }
             let folder = file.parent()?;
             let listed = match value.get("include") {
                 Some(toml::Value::Array(items)) => items.clone(),

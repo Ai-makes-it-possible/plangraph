@@ -296,7 +296,9 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
         br#"#!/bin/sh
 set -eu
 [ "$CARGO_BUILD_BUILD_DIR" = "$CARGO_TARGET_DIR" ]
-[ "$CARGO_TARGET_DIR" != "$PG_FIXTURE_TARGET" ]
+[ "${CARGO_TARGET_DIR%/*}" = "${PG_FIXTURE_TARGET%/*}/writer-publication-programs" ]
+case "${CARGO_TARGET_DIR##*/}" in .build-*) ;; *) exit 1 ;; esac
+case "$(ls -ld "$CARGO_TARGET_DIR")" in drwx------*) ;; *) exit 1 ;; esac
 [ "$PWD" != "$PG_FIXTURE_REPO" ]
 PG_FIXTURE_BUILD_TARGET="$PG_FIXTURE_TARGET" \
     "$PG_FIXTURE_TEST" --exact writer_provenance_managed_hook_prepares_policy_before_delegation --nocapture >&2

@@ -48,7 +48,7 @@ pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<
             }
             Ok(false) => {}
             Err(error) => {
-                stop(&mut child);
+                stop(&mut child, &target);
                 return Err(error);
             }
         }
@@ -66,7 +66,7 @@ pub fn run(command: &mut Command, idle: Duration, hard: Duration) -> io::Result<
             None
         };
         if let Some(reason) = stopped {
-            stop(&mut child);
+            stop(&mut child, &target);
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("command timed out: {reason}"),
@@ -244,11 +244,51 @@ fn exited(child: &mut Child) -> io::Result<bool> {
     child.try_wait().map(|status| status.is_some())
 }
 
-fn stop(child: &mut Child) {
+/// Stop the command, its group and the compilers that work outside the group for its folders:
+/// nothing of the build still runs when this returns.
+fn stop(child: &mut Child, target: &[PathBuf]) {
     stop_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
+    stop_outside(target);
 }
+
+/// Kill every compiler of this user that writes under `target`, and wait until each has ended.
+#[cfg(target_os = "linux")]
+fn stop_outside(target: &[PathBuf]) {
+    let pids: Vec<u32> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
+            target
+                .iter()
+                .any(|folder| compiles_into(&entry.path(), folder))
+                .then_some(pid)
+        })
+        .collect();
+    for pid in &pids {
+        // SAFETY: `compiles_into` found this process as one of this user's compilers.
+        unsafe {
+            libc::kill(*pid as i32, libc::SIGKILL);
+        }
+    }
+    let running = |pid: &u32| {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|text| {
+            !text
+                .rsplit_once(") ")
+                .is_some_and(|rest| rest.1.starts_with('Z'))
+        })
+    };
+    let until = Instant::now() + Duration::from_secs(5);
+    while pids.iter().any(running) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stop_outside(_target: &[PathBuf]) {}
 
 fn read(file: &mut std::fs::File) -> io::Result<Vec<u8>> {
     file.rewind()?;

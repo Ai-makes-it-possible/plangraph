@@ -431,15 +431,23 @@ fn prepare_in(
     let wants_ci = with_ci_cli && root.join(CI_MANIFEST).is_file();
     // A program built from this very commit under these very settings is reused. The target the
     // caller leased only names the drive: nothing is built in it.
-    let cache = setting(&cargo, "CARGO_TARGET_DIR").and_then(|target| {
+    let probe = setting(&cargo, "CARGO_TARGET_DIR").map(|target| {
         let mut probe = duplicate(&cargo);
         crate::rust_build::configure_policy_probe(&mut probe);
-        cache::Cache::beside(
-            Path::new(&target),
-            base,
-            cache::key_of(&probe, root).as_deref(),
-        )
+        (target, probe)
     });
+    let key = probe
+        .as_ref()
+        .and_then(|(_, probe)| cache::key_of(probe, root));
+    let cache = probe
+        .as_ref()
+        .and_then(|(target, _)| cache::Cache::beside(Path::new(target), base, key.as_deref()));
+    // What a build produced is kept only when what decides it is still what the key named.
+    let unchanged = || {
+        probe
+            .as_ref()
+            .is_some_and(|(_, probe)| cache::key_of(probe, root) == key)
+    };
     let kept_policy = cache
         .as_ref()
         .and_then(|cache| cache.take(POLICY, stage.as_deref()));
@@ -466,7 +474,7 @@ fn prepare_in(
             let built = build_policy(&mut cargo, root, stage.as_deref()).map_err(|error| {
                 format!("writer publication: {}", crate::redact::redact(&error))
             })?;
-            if let Some(cache) = &cache {
+            if let Some(cache) = cache.as_ref().filter(|_| unchanged()) {
                 cache.keep(POLICY, &built);
             }
             built
@@ -477,7 +485,7 @@ fn prepare_in(
             let built = build_bin(builder, root, CI_MANIFEST, CI_CLI, stage.as_deref()).map_err(
                 |error| format!("writer publication: {}", crate::redact::redact(&error)),
             )?;
-            if let Some(cache) = &cache {
+            if let Some(cache) = cache.as_ref().filter(|_| unchanged()) {
                 cache.keep(CI_CLI, &built);
             }
             Some(built)

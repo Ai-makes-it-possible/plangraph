@@ -227,6 +227,78 @@ fn with(tools: &Toolchain, name: &str, value: &str) -> Command {
 }
 
 #[test]
+fn a_committed_config_gives_the_same_key_in_every_fresh_checkout() {
+    let parent = tempfile::tempdir().unwrap();
+    let tools = toolchain(parent.path());
+    let keys: Vec<_> = ["first", "second"]
+        .into_iter()
+        .map(|name| {
+            let root = parent.path().join(name);
+            fs::create_dir_all(root.join(".cargo")).unwrap();
+            fs::write(
+                root.join(".cargo/config.toml"),
+                "include = [\"more.toml\"]\n",
+            )
+            .unwrap();
+            fs::write(root.join(".cargo/more.toml"), "[build]\njobs = 2\n").unwrap();
+            key_of(&command(&tools), &root).unwrap()
+        })
+        .collect();
+    assert_eq!(keys[0], keys[1]);
+}
+
+#[test]
+fn the_compiler_cargo_selects_is_the_one_probed_or_there_is_no_key() {
+    let parent = tempfile::tempdir().unwrap();
+    let tools = toolchain(parent.path());
+    let root = parent.path().join("checkout");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    let by_setting = |version: &str| {
+        let mut cargo = command(&tools);
+        cargo
+            .env_remove("RUSTC")
+            .env("CARGO_BUILD_RUSTC", &tools.rustc)
+            .env("FIXTURE_RUSTC", version);
+        key_of(&cargo, &root).unwrap()
+    };
+    assert_ne!(by_setting("2.0"), by_setting("2.1"));
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[build]\nrustc = \"other\"\n",
+    )
+    .unwrap();
+    assert!(key_of(&command(&tools), &root).is_none());
+}
+
+#[test]
+fn overlapping_writers_of_an_invalid_entry_leave_one_valid_entry() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = cache_in(parent.path(), b"one");
+    cache.keep("tool", &built(parent.path(), b"first"));
+    fs::write(cache.entry("tool").unwrap().join("tool"), b"changed").unwrap();
+    let contents: Vec<Vec<u8>> = (0..6).map(|n| format!("writer {n}").into_bytes()).collect();
+    let start = std::sync::Barrier::new(contents.len());
+    std::thread::scope(|scope| {
+        for (index, content) in contents.iter().enumerate() {
+            let (cache, start) = (&cache, &start);
+            let source = parent.path().join(format!("built-{index}"));
+            fs::write(&source, content).unwrap();
+            scope.spawn(move || {
+                start.wait();
+                cache.keep("tool", &source);
+            });
+        }
+    });
+    let kept = bytes(&cache).expect("a valid entry");
+    assert!(contents.contains(&kept), "{kept:?}");
+    let left: Vec<String> = names(&cache.root)
+        .into_iter()
+        .filter(|name| name != ".lock")
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[test]
 fn what_cannot_be_read_gives_no_key() {
     let parent = tempfile::tempdir().unwrap();
     let tools = toolchain(parent.path());

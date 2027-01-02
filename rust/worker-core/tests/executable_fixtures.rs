@@ -85,12 +85,17 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "pg-spawnd/src/session/storage.rs" => line.trim() == ".mode(0o700)",
         // The publication cache makes private folders and files (owner only) for the programs it
         // keeps; its tests make the folders a reuse must find. No fixture executable is written.
-        "worker-core/src/writer_publish_cache.rs"
-        | "worker-core/src/writer_publish_cache_tests.rs" => {
-            line.contains("mode(0o700)")
-                || line.contains("from_mode(0o700)")
-                || line.contains("from_mode(0o600)")
-        }
+        "worker-core/src/writer_publish_cache.rs" => matches!(
+            line.trim(),
+            ".permissions(fs::Permissions::from_mode(0o700))"
+                | "Err(_) => fs::DirBuilder::new().mode(0o700).create(&self.root).ok(),"
+                | "fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o700)).ok()?;"
+                | "output.write(true).create_new(true).mode(0o700);"
+        ),
+        "worker-core/src/writer_publish_cache_tests.rs" => matches!(
+            line.trim(),
+            ".mode(0o700)" | "fs::DirBuilder::new().mode(0o700).create(folder).unwrap();"
+        ),
         // The oversight inbox creates private directories, not executables.
         "plangraph-cli/src/oversight/inbox.rs" => line.trim() == "builder.mode(0o700);",
         // OpenHands repairs directory permissions and exercises that repair on an exposed directory.
@@ -338,6 +343,27 @@ fn writes_executable_mode(line: &str) -> bool {
     mode_arguments(line)
         .iter()
         .any(|argument| matches!(argument, Argument::Literal(mode) if mode & 0o111 != 0))
+}
+
+#[test]
+fn the_cache_exemptions_cover_only_their_own_lines() {
+    for file in [
+        "worker-core/src/writer_publish_cache.rs",
+        "worker-core/src/writer_publish_cache_tests.rs",
+    ] {
+        for fixture in [
+            "fs::write(&script, body).unwrap(); fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();",
+            "fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();",
+            "OpenOptions::new().write(true).create_new(true).mode(0o700).open(&script)",
+            ".permissions(fs::Permissions::from_mode(0o700)); // .mode(0o700)",
+        ] {
+            assert!(!mode_is_not_a_fixture_write(file, fixture), "{file}: {fixture}");
+        }
+    }
+    assert!(mode_is_not_a_fixture_write(
+        "worker-core/src/writer_publish_cache.rs",
+        "            .permissions(fs::Permissions::from_mode(0o700))"
+    ));
 }
 
 #[test]
