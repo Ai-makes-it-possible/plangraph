@@ -113,9 +113,15 @@ the caller has pinned to one revision, and it fetches and writes nothing.
 at `·`, at the next named field (such as `Waives:`) or at the end of the cell, and holds
 nothing else. Write one field per `host` and `unit` pair. The row counts only when the
 header of its own table has `decision` as its third column and as many columns as the row;
-the table ends at the first line that does not start with `|`. Prose, a quoted field, a
-field with any other word and a row inside a code block give no hold. A hold ends when its day passes or when a later row
+the table ends at the first line that does not start with `|`. Prose, a quoted field and a
+field with any other word give no hold. The standalone Rust hold reader uses rows
+visible to either the historical or validated interpretation and returns an
+unreadable result if a fence lacks a closing marker of the same character and
+sufficient length. Deployment settlement has no production caller for this reader
+yet. The reader keeps a hold if the interpretations disagree about its retirement.
+A hold ends when its day passes or when a later row
 supersedes, corrects, withdraws or replaces its decision, written with the number directly
-after the verb (`Supersedes D-12`). The same list rule applies to GO approvals
+after the verb (`Supersedes D-12`). Decision authority also honors the
+frozen Keeper reader's decimal digit spellings. The same list rule applies to GO approvals
 (`Withdraws D-12 and D-14` retires both earlier decisions). Other wording, such
 as "lifts the hold", ends nothing.

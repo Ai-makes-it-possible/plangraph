@@ -27,6 +27,7 @@ mod lift;
 pub(super) mod merged_open;
 mod moved;
 pub(super) mod named_close;
+pub(super) mod oversight;
 mod part_reconcile;
 pub(super) mod pr_list;
 mod project_access;

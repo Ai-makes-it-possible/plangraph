@@ -63,13 +63,27 @@ impl Kind {
     }
 
     /// Return whether this source contains the ID, or None if the source cannot be read.
-    fn lookup(self, source: &Path, reference: &str) -> Option<bool> {
-        match self {
-            Self::Decision | Self::Question => fs::read(source)
-                .ok()
-                .map(|data| contains_id(&String::from_utf8_lossy(&data), reference)),
+    fn lookup(self, source: &Path, reference: &str) -> Result<Option<bool>, String> {
+        Ok(match self {
+            Self::Decision | Self::Question => {
+                let Ok(data) = fs::read(source) else {
+                    return Ok(None);
+                };
+                let text = String::from_utf8_lossy(&data);
+                if matches!(self, Self::Decision) {
+                    Some(
+                        crate::decision_ledger::DecisionLog::parse(&text)?
+                            .lines()
+                            .any(|line| contains_id(line, reference)),
+                    )
+                } else {
+                    Some(contains_id(&text, reference))
+                }
+            }
             Self::Run => {
-                fs::read_dir(source).ok()?;
+                if fs::read_dir(source).is_err() {
+                    return Ok(None);
+                }
                 let record = source.join(format!("{reference}.json"));
                 let session = source.join(reference);
                 Some(
@@ -77,7 +91,7 @@ impl Kind {
                         || fs::symlink_metadata(session).is_ok_and(|meta| meta.is_dir()),
                 )
             }
-        }
+        })
     }
 
     fn name(self) -> &'static str {
@@ -169,11 +183,15 @@ fn verify(args: &[String]) -> Result<String, String> {
     }
     let sources = kind.sources(Path::new(root));
     let mut readable = false;
+    let mut unreadable = None;
     for source in &sources {
         match kind.lookup(source, reference) {
-            Some(true) => return Ok("GO-VERIFIED".into()),
-            Some(false) => readable = true,
-            None => {}
+            Ok(Some(true)) => return Ok("GO-VERIFIED".into()),
+            Ok(Some(false)) => readable = true,
+            Ok(None) => {}
+            Err(reason) => {
+                unreadable.get_or_insert(reason);
+            }
         }
     }
     let detail = if readable {
@@ -186,8 +204,9 @@ fn verify(args: &[String]) -> Result<String, String> {
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
+    let diagnostic = unreadable.map_or_else(String::new, |reason| format!("\n  {reason}"));
     Err(format!(
-        "{tool}: {flag} {reference:?} {detail} (fleet rule D-825).\n  searched: {searched}\n  If this machine cannot read the approving artefact, pass {offline_flag} to log it as unverified."
+        "{tool}: {flag} {reference:?} {detail} (fleet rule D-825).\n  searched: {searched}{diagnostic}\n  If this machine cannot read the approving artefact, pass {offline_flag} to log it as unverified."
     ))
 }
 

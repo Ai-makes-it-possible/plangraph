@@ -76,6 +76,8 @@ Background Jev observers open a separate connection to the same PostgreSQL schem
 
 ## Schema and migrations
 
+Decision-backed schema changes require a readable [decision source](decision-record.md#read-decision-text).
+
 Migration 7 adds the five exec ownership columns. Migration 8 adds the scoped oversight token and append-only op audit tables.
 
 `schema_pg.py` holds a versioned migration list. Version 1 creates the baseline tables, indexes and locking triggers.

@@ -2,7 +2,7 @@
 use super::store::{self, document, head, select};
 use super::{refused, Object, Python, Result};
 use crate::{
-    decision_ledger::digest,
+    decision_ledger::{digest, DecisionLog},
     keeper_policy::claim_activity::{hold_fields, seconds},
     land::{decision_go_statement, finish_row, go_statement},
 };
@@ -137,7 +137,7 @@ fn scoped_effects(
     conn: &Object<'_>,
     row: &Row,
     projects: &[String],
-    log: &str,
+    log: &DecisionLog<'_>,
 ) -> Result<Option<&'static str>> {
     let runs = py.module("plangraph.keeper.store_runs")?;
     if privileged_by(py, &runs, &row.by)? {
@@ -260,7 +260,10 @@ pub(super) fn append<'py>(
     let request = [project, by, identity, why, kind].join("\n");
     let mut hash = digest(request.as_bytes());
     let position = head(py, conn)?;
-    let log = document(py, conn, &position)?;
+    let text_log = document(py, conn, &position)?;
+    let Some(log) = super::checked_log(py, &text_log)? else {
+        return Ok(None);
+    };
     if !router {
         if let Some(effect) = scoped_effects(py, conn, &row, projects, &log)? {
             return refused(
@@ -294,7 +297,10 @@ pub(super) fn append<'py>(
                 "a different finished GO is already recorded for this train head",
             );
         }
-        if position.import_id.is_none() || !prose_table(py, &log)? {
+        if position.import_id.is_none()
+            || !store::append_table_headers(&log)
+                .is_some_and(|headers| headers.into_iter().all(append_header))
+        {
             return refused(
                 py,
                 "conflict",
@@ -336,7 +342,12 @@ pub(super) fn append<'py>(
 }
 
 /// Check for an active finished GO with the same train binding.
-fn finished_go_exists(log: &str, project: &str, text: &str, replaced: Option<u64>) -> bool {
+fn finished_go_exists(
+    log: &DecisionLog<'_>,
+    project: &str,
+    text: &str,
+    replaced: Option<u64>,
+) -> bool {
     let binding = |cell: &str| {
         let statement = go_statement::statement(cell)?;
         if !statement.starts_with("GO #") || !statement.contains(" merged as ") {
@@ -347,11 +358,18 @@ fn finished_go_exists(log: &str, project: &str, text: &str, replaced: Option<u64
     let Some(wanted) = binding(text) else {
         return false;
     };
-    let retired = crate::decision_ledger::retired_ids(log);
-    let mut active = crate::decision_ledger::active_lines(log, &retired);
-    active.any(|line| {
+    let retired = log.retired();
+    let historical = log.legacy_retired();
+    // This is a duplicate restriction, so even quoted physical rows reserve the binding.
+    let physical = log.raw().lines();
+    let logical = pg_worker_core::review_split::decision_segments(log.raw()).map(|(line, _)| line);
+    physical.chain(logical).any(|line| {
         crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
-            scope == project && !replaced.is_some_and(|prior| id.parse::<u64>() == Ok(prior))
+            let number = id.parse::<u64>().ok();
+            scope == project
+                && number.is_none_or(|id| {
+                    Some(id) != replaced && !(retired.contains(&id) && historical.contains(&id))
+                })
         }) && line
             .split('|')
             .nth(3)
@@ -359,23 +377,6 @@ fn finished_go_exists(log: &str, project: &str, text: &str, replaced: Option<u64
             .and_then(binding)
             .is_some_and(|found| found == wanted)
     })
-}
-
-/// The first separator must place an appended row where the frozen readers can see it.
-fn prose_table(py: &Python, log: &str) -> Result<bool> {
-    let mut prefix = String::new();
-    for line in log.split_inclusive('\n') {
-        prefix.push_str(line);
-        if let Some(separator) = line
-            .strip_suffix('\n')
-            .filter(|line| line.starts_with("|---"))
-        {
-            let lines = super::prose(py, &prefix)?;
-            return Ok(matches!(lines.as_slice(), [.., header, last]
-                if last == separator && append_header(header)));
-        }
-    }
-    Ok(false)
 }
 
 /// When named fields can read new rows, their author must come from the By cell.

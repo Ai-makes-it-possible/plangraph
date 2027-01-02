@@ -83,7 +83,7 @@ fn keeper_grant_overrides_the_log_and_can_be_withdrawn() {
                 line.clear();
                 reader.read_line(&mut line).unwrap();
             }
-            let body = serde_json::json!({"source":"keeper", "withheld":0, "document":document});
+            let body = serde_json::json!({"source":"keeper", "partial":false, "withheld":0, "document":document});
             let body = body.to_string();
             write!(
                 stream,

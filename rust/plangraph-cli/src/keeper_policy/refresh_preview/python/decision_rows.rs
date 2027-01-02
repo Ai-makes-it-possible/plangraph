@@ -6,18 +6,37 @@ pub(in crate::keeper_policy::refresh_preview) mod store;
 mod tests;
 
 use self::store::{document, head, installed, select, since, transaction};
+use super::super::decision_row::DecisionRowViews;
 use super::{
     batch::{invoke, keywords, method},
     claim::spec_gate::{bind_write_route, keeper},
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::decision_ledger::row_cells;
+use crate::decision_ledger::{physical_body, row_cells, DecisionLog};
 use serde_json::{json, Value};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 static IMPORT: MethodDef = method(c"native_decision_import", import::receive);
 static WRITE: MethodDef = method(c"native_decision_append", append);
 static READ: MethodDef = keywords(c"native_decision_export", read);
+
+struct ValidatedPage {
+    namespace: String,
+    head: store::Head,
+    can_extend: bool,
+    hidden: Option<Arc<BTreeSet<i64>>>,
+}
+
+struct DecisionPage {
+    rows: Vec<store::Entry>,
+    hidden: Option<Arc<BTreeSet<i64>>>,
+}
+
+static VALIDATED_PAGE: Mutex<Option<ValidatedPage>> = Mutex::new(None);
 
 /// Install the ledger routes on the same authentication boundary as existing native verbs.
 pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
@@ -111,13 +130,15 @@ fn scoped_row(line: &str, projects: &[String]) -> bool {
     ]) && row_cells(line).is_some_and(|(_, project)| visible(project, projects))
 }
 
-/// Use the same prose boundaries as the Keeper's decision parser.
-fn prose(py: &Python, text: &str) -> Result<Vec<String>> {
-    let adapter = py.module("plangraph.keeper.evidence_decisions")?;
-    let lines = adapter.method("_prose_lines", &[&py.text(text)?])?;
-    py.module("builtins")?
-        .method("list", &[&lines])?
-        .decode_json()
+/// Report a broken document through the Keeper refusal contract.
+fn checked_log<'a>(py: &Python, text: &'a str) -> Result<Option<DecisionLog<'a>>> {
+    match DecisionLog::parse(text) {
+        Ok(log) => Ok(Some(log)),
+        Err(reason) => {
+            refused(py, "unavailable", &reason)?;
+            Ok(None)
+        }
+    }
 }
 
 /// Call into the Keeper's own role gate without replacing its exception.
@@ -217,11 +238,53 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             let full = role != "l1" || all_projects(py, &config, &conn, &projects)?;
             let mut result = json!({"source":source(py,&config)?, "import_id":position.import_id,
             "seq":position.seq, "withheld":0, "partial":!full});
+            let archive = handler.method("_one", &[&query, &py.text("verified_receipt")?])?;
+            if archive.truth()? {
+                if role != "router" || !full {
+                    return refused(
+                        py,
+                        "forbidden",
+                        "only the router can archive a verified decision receipt",
+                    );
+                }
+                let Some(import_id) = position.import_id else {
+                    return refused(py, "not_found", "there is no verified decision receipt");
+                };
+                let receipt = store::import_receipt(py, &conn, import_id)?;
+                let at = store::Head {
+                    import_id: Some(import_id),
+                    seq: receipt.highest_seq,
+                };
+                let bytes = document(py, &conn, &at)?;
+                if crate::decision_ledger::digest(bytes.as_bytes()) != receipt.blob_sha256
+                    || crate::decision_ledger::log_text(bytes.as_bytes()).is_err()
+                {
+                    return refused(
+                        py,
+                        "conflict",
+                        "archived bytes differ from the verified decision receipt",
+                    );
+                }
+                result["archived_document"] = json!(bytes);
+                result["blob_sha256"] = json!(receipt.blob_sha256);
+                result["seq"] = json!(at.seq);
+                return Ok(Some(py.arguments(&[
+                    &py.json(&result)?,
+                    &py.module("builtins")?.attr("False")?,
+                ])?));
+            }
             let router_ref = handler.method("_one", &[&query, &py.text("router_decision")?])?;
             if router_ref.truth()? {
                 let reference = py.decode(&router_ref)?;
-                result["router_decision"] =
-                    json!(full && protected_decision(py, &conn, &position, &reference)?);
+                let permitted = if full {
+                    let Some(found) = protected_decision(py, &conn, &position, &reference)? else {
+                        return Ok(None);
+                    };
+                    found
+                } else {
+                    false
+                };
+                result["router_decision"] = json!(permitted);
                 return Ok(Some(py.arguments(&[
                     &py.json(&result)?,
                     &py.module("builtins")?.attr("False")?,
@@ -265,11 +328,11 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 if full {
                     return true;
                 }
-                if is_prose && scoped_row(line, &projects) {
-                    return true;
+                if !is_prose || !scoped_row(line, &projects) {
+                    withheld += usize::from(line.starts_with("| D-"));
+                    return false;
                 }
-                withheld += usize::from(line.starts_with("| D-"));
-                false
+                true
             };
             if since_seq.truth()? {
                 let Ok(first) = py.decode(&since_seq)?.parse::<i64>() else {
@@ -286,31 +349,29 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                         "since must be a nonnegative decision sequence",
                     );
                 }
-                let mut rows = since(py, &conn, first, position.seq)?;
-                rows.retain(|row| allowed(&row.line, true));
-                result["rows"] = json!(rows);
+                let Some(mut page) = validated_since(py, &config, &conn, &position, first, !full)?
+                else {
+                    return Ok(None);
+                };
+                page.rows.retain(|row| {
+                    let visible = page
+                        .hidden
+                        .as_ref()
+                        .is_none_or(|hidden| !hidden.contains(&row.seq));
+                    allowed(&row.line, visible)
+                });
+                result["rows"] = json!(page.rows);
             } else if !full || !head_only.truth()? {
                 let whole = document(py, &conn, &position)?;
+                let Some(log) = checked_log(py, &whole)? else {
+                    return Ok(None);
+                };
                 let scoped = if full {
                     whole
                 } else {
-                    let mut counts = std::collections::BTreeMap::<String, usize>::new();
-                    for line in prose(py, &whole)?
-                        .into_iter()
-                        .filter(|line| line.starts_with("| D-"))
-                    {
-                        *counts.entry(line).or_default() += 1;
-                    }
-                    whole
-                        .split_inclusive('\n')
-                        .filter(|line| {
-                            let bare = line.strip_suffix('\n').unwrap_or(line);
-                            let is_prose = counts.get_mut(bare).is_some_and(|count| {
-                                let found = *count > 0;
-                                *count = count.saturating_sub(1);
-                                found
-                            });
-                            allowed(bare, is_prose)
+                    log.shared_physical_lines()
+                        .filter_map(|(segment, prose)| {
+                            allowed(physical_body(segment), prose).then_some(segment)
                         })
                         .collect()
                 };
@@ -328,33 +389,100 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     })
 }
 
+/// Reuse committed validation for the same import and single-line appends at its fixed boundary.
+fn validated_since(
+    py: &Python,
+    config: &Object<'_>,
+    conn: &Object<'_>,
+    position: &store::Head,
+    first: i64,
+    scoped: bool,
+) -> Result<Option<DecisionPage>> {
+    let path = config.attr("path")?;
+    let namespace = py.decode(&py.module("builtins")?.method("str", &[&path])?)?;
+    let cached = VALIDATED_PAGE
+        .lock()
+        .map_err(|_| "decision page cache poisoned")?
+        .as_ref()
+        .filter(|cached| {
+            cached.namespace == namespace
+                && cached.head.import_id == position.import_id
+                && (!scoped || cached.hidden.is_some())
+        })
+        .map(|cached| (cached.head.seq, cached.can_extend, cached.hidden.clone()));
+    let start = match &cached {
+        Some((seq, true, _)) if *seq < position.seq => first.min(*seq),
+        _ => first,
+    };
+    let mut rows = since(py, conn, start, position.seq)?;
+    let (can_extend, hidden) = match cached {
+        Some((seq, can_extend, hidden)) if seq == position.seq => (can_extend, hidden),
+        Some((seq, true, hidden))
+            if seq < position.seq
+                && rows.iter().filter(|row| row.seq > seq).all(|row| {
+                    row_cells(&row.line).is_some()
+                        && pg_worker_core::review_split::decision_segments(&row.line).next()
+                            == Some((&row.line[..], &row.line[..]))
+                }) =>
+        {
+            (true, hidden)
+        }
+        _ => {
+            let (whole, boundary) = store::document_with_boundary(py, conn, position)?;
+            let Some(log) = checked_log(py, &whole)? else {
+                return Ok(None);
+            };
+            let hidden = if scoped {
+                let all = since(py, conn, 0, position.seq)?;
+                Some(Arc::new(store::hidden_appends(&log, boundary, &all)))
+            } else {
+                None
+            };
+            (store::append_table_headers(&log).is_some(), hidden)
+        }
+    };
+    *VALIDATED_PAGE
+        .lock()
+        .map_err(|_| "decision page cache poisoned")? = Some(ValidatedPage {
+        namespace,
+        head: position.clone(),
+        can_extend,
+        hidden: hidden.clone(),
+    });
+    rows.retain(|row| row.seq > first);
+    Ok(Some(DecisionPage { rows, hidden }))
+}
+
 /// A live gate that uses bare decision IDs needs a protected or router-authored row.
 fn protected_decision(
     py: &Python,
     conn: &Object<'_>,
     at: &store::Head,
     reference: &str,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let Some(id) = reference
         .strip_prefix("D-")
         .and_then(|digits| digits.parse::<i64>().ok())
     else {
-        return Ok(false);
+        return Ok(Some(false));
     };
-    let log = document(py, conn, at)?;
-    if crate::decision_ledger::is_retired(&crate::decision_ledger::retired_ids(&log), reference) {
-        return Ok(false);
+    let text = document(py, conn, at)?;
+    let Some(log) = checked_log(py, &text)? else {
+        return Ok(None);
+    };
+    if crate::decision_ledger::is_retired(&log.authorization_retired(), reference) {
+        return Ok(Some(false));
     }
     let adapter = py.module("plangraph.keeper.evidence_decisions")?;
-    let rows: std::collections::BTreeMap<String, Vec<String>> = adapter
-        .method("parse_rows", &[&py.text(&log)?])?
-        .decode_json()?;
-    let Some([line]) = rows.get(&format!("D-{id}")).map(Vec::as_slice) else {
-        return Ok(false);
+    let views = DecisionRowViews::parse(py, &adapter, &log)?;
+    let Ok(line) = views.unique(&format!("D-{id}")) else {
+        return Ok(Some(false));
     };
     if line.split('|').nth(1).map(str::trim) != Some(reference) {
-        return Ok(false);
+        return Ok(Some(false));
     }
-    Ok(store::provenance(py, conn, id, line)?
-        .is_none_or(|(kind, router)| router || kind == "carried"))
+    Ok(Some(
+        store::provenance(py, conn, id, line)?
+            .is_none_or(|(kind, router)| router || kind == "carried"),
+    ))
 }

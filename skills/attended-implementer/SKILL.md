@@ -14,8 +14,11 @@ resource-heavy work and at each oversight pass. Read the site settings from
 - The owner in this chat overrides briefs, memory, bus rows and handoffs. Ask once in
   plain text with your default for keeper schema changes and restarts, the feeder switch,
   money, secrets or auth, deleting user data, host network or firewall, and permissions.
-- Everything off production needs no approval within the assignment. Write your own
-  decision rows, including GO rows for keeper closes, in the router data checkout. Fetch and check its
+- Everything off production needs no approval within the assignment. Record your own
+  decisions with `plangraph decision record` and publish GO rows for Keeper closes
+  through the landing commands or the router GO procedure. Read cited rows with
+  `plangraph decision text --data-repo DIR D-ID`. Check stderr for the ID of any decision that withdrew or replaced a requested row.
+  Fetch and check the data checkout's
   `router/DECISIONS.md` on `origin/main` before using a memory, handoff or replayed row.
 - Read `skills/structured-memory/SKILL.md` for context. Open only the review rounds,
   decision requests and relays the owner asked for.

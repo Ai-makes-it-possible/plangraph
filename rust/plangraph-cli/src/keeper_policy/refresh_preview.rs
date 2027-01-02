@@ -372,4 +372,5 @@ pub fn bind_embedded_snapshot_cache(_python: pyo3::Python<'_>) -> Result<()> {
     python::bind_embedded_snapshot_cache()
 }
 
+pub(crate) use python::oversight::mint as mint_local_oversight;
 pub use python::run_keeper_daemon;

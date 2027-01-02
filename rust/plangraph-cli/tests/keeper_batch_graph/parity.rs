@@ -206,9 +206,7 @@ fn record(py: Python<'_>) -> PyResult<String> {
         ("plangraph.keeper.store_oversight.secrets.token_urlsafe",),
         Some(&patch_options),
     )?;
-    let oversight = super::in_context(&patch, || {
-        fixture::oversight(&case.raw, &case.store, &case.router)
-    })?;
+    let oversight = super::in_context(&patch, || fixture::oversight(&case.raw, &case.store))?;
     let oversight_op = json!({
         "op":"priority", "key":"demo:K0002", "priority":5,
         "reason":"Fixture priority", "finding":"fixture-1"

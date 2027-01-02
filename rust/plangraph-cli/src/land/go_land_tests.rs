@@ -2,6 +2,31 @@ use super::go_land::{step, Mode};
 use super::go_verify::Computed;
 use super::go_verify_tests::{green, pins};
 
+/// Projecting a Git migration approval cannot remove the previous green-main refusal.
+#[test]
+fn git_migration_go_retains_the_original_green_main_check() {
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("go.md");
+    let evidence = green();
+    let head = "b".repeat(40);
+    let row = format!(
+        "| D-42 | name | GO #45 GO-HEAD {head}; MIGRATION {} | router | |",
+        evidence.keeper_schema.head
+    );
+    let land =
+        serde_json::from_value(json!({"batch":"fixture","approval":"approval.md","go_row":file}))
+            .unwrap();
+    let env = BTreeMap::new();
+    let read = || super::go_land::migration_row(dir.path(), &env, &land, &evidence, 45, &head);
+    std::fs::write(&file, format!("{row}\r\n")).unwrap();
+    assert_eq!(read().unwrap(), row);
+    std::fs::write(&file, format!("{row}\n~~~\nEXCEPTION:main-red-fix\n~~~\n")).unwrap();
+    assert_eq!(read().unwrap_err(), "computed landing requires green main");
+}
+
 /// The Keeper's migration approval must belong to this batch rather than a train or foreign scope.
 #[test]
 fn keeper_migration_go_matches_only_the_batch_head_and_project() {
@@ -36,6 +61,11 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
             .unwrap_err()
             .contains("multiple")
     );
+    let quoted = approval(5, "name", 45, &batch_head);
+    assert!(select(&format!("{batch}~~~\n```\n{quoted}```\n~~~\n"))
+        .unwrap_err()
+        .contains("multiple"));
+    assert!(select(&format!("~~~\n{quoted}~~~\n")).is_err());
     let retired = format!("{batch}| D-6 | name | Withdraws D-1 and D-4. | router | |\n");
     assert!(select(&retired)
         .unwrap_err()
@@ -44,6 +74,41 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
     assert_eq!(
         select(&(retired + &corrected)).unwrap(),
         corrected.trim_end()
+    );
+}
+
+/// A migration GO requires the whole decision source to be readable.
+#[test]
+fn keeper_migration_go_fails_closed_on_unclosed_fences() {
+    let evidence = green();
+    let head = "b".repeat(40);
+    let approval = format!(
+        "| D-40 | name | GO #45 GO-HEAD {head}; MIGRATION {}; GO-KEYS [name:ITEM] | router | |\n",
+        evidence.keeper_schema.head
+    );
+    let withdrawal = "| D-41 | name | Withdraws D-40 | router | |\n";
+    let router_gos = ["D-40".to_owned()].into();
+    let select =
+        |text: &str| super::go_land::ledger_migration_row(text, &router_gos, &evidence, 45, &head);
+
+    for fence in ["~~~\n", "~~~\n```\n", "````\n```\n", "```\n``` text\n"] {
+        let error = select(&format!("{approval}{fence}{withdrawal}")).unwrap_err();
+        assert_eq!(error, "unclosed code fence in decision log at line 2");
+        assert_eq!(
+            select(&format!("{fence}{approval}")).unwrap_err(),
+            "unclosed code fence in decision log at line 1"
+        );
+    }
+    for (line, log) in crate::decision_ledger::open_fence_positions(approval.trim_end()) {
+        assert_eq!(
+            select(&log).unwrap_err(),
+            format!("unclosed code fence in decision log at line {line}")
+        );
+    }
+    assert!(select(&format!("{approval}~~~\n```\n{withdrawal}~~~\n")).is_err());
+    assert_eq!(
+        select(&format!("{approval}~~~\n{withdrawal}~~~\n")).unwrap(),
+        approval.trim_end()
     );
 }
 

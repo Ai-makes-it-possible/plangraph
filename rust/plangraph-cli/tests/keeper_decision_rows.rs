@@ -390,3 +390,57 @@ fn a_scoped_reader_sees_only_its_projects() {
         "| D-9 | other | visible | holder | why |\n"
     );
 }
+
+/// A second byte-identical physical row must be withheld when only the strict view sees it.
+#[test]
+fn a_scoped_reader_withholds_the_exact_legacy_hidden_occurrence() {
+    let row = "| D-9 | other | shared row | holder | why |\n";
+    let log = format!("{HEADER}{row}~~~\n```\n~~~\n{row}");
+    let (root, commit) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &log))) else {
+        return;
+    };
+    let mut reply = keeper.call("decision_document", None, None, true);
+    assert_eq!(reply.status(), 200);
+    let value: Value = reply.body_mut().read_json().unwrap();
+    assert_eq!(value["partial"], true);
+    assert_eq!(value["withheld"], 1);
+    assert_eq!(value["document"], row);
+}
+
+/// An old append that the full scoped export hides cannot leak through its sequence.
+#[test]
+fn a_scoped_reader_withholds_a_hidden_historical_append_from_since() {
+    let log = format!("~~~\n```\n{HEADER}~~~\n");
+    let (root, commit) = log_repo(log.as_bytes());
+    let Some(mut keeper) = ledger(root.path(), "keeper", Some((&commit, &log))) else {
+        return;
+    };
+    let row = "| D-9001 | other | hidden historical append | holder | why |";
+    let seq: i64 = keeper
+        .admin
+        .query_one(
+            "INSERT INTO decision_rows(id,project,line,kind,recorded_by)
+         VALUES (9001,'other',$1,'decision','fixture-router') RETURNING seq",
+            &[&row],
+        )
+        .unwrap()
+        .get(0);
+    let mut full = keeper.call("decision_document", None, None, true);
+    let full: Value = full.body_mut().read_json().unwrap();
+    assert_eq!(full["document"], "");
+    assert_eq!(full["withheld"], 1);
+    assert_eq!(
+        keeper.json("decision_document?since=0", None)["rows"][0]["line"],
+        row
+    );
+    for _ in 0..2 {
+        let mut reply = keeper.call("decision_document?since=0", None, None, true);
+        assert_eq!(reply.status(), 200);
+        let value: Value = reply.body_mut().read_json().unwrap();
+        assert_eq!(value["seq"], seq);
+        assert_eq!(value["partial"], true);
+        assert_eq!(value["withheld"], 1);
+        assert_eq!(value["rows"], json!([]));
+    }
+}

@@ -223,6 +223,102 @@ fn windows_spawner_tests_prepare_pytest_and_a_staged_policy() {
     }
 }
 
+/// The native admission successor must run even when only the spawner is selected on Windows.
+#[test]
+fn decision_admission_regressions_keep_windows_and_postgres_selection() {
+    let workflow = workflow();
+    let windows = &workflow["jobs"]["rust-windows"];
+    let admission = steps(windows)
+        .into_iter()
+        .find(|step| step["name"] == "Protected decision admission on Windows")
+        .expect("missing Windows admission selection");
+    assert!(admission["if"].is_null());
+    let command = admission["run"].as_str().unwrap();
+    assert!(command.contains("cargo test --locked -p plangraph-cli --test decision_text"));
+    assert!(command.contains(
+        "--exact spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver"
+    ));
+    assert!(command.contains("grep -Fx 'running 1 test'"));
+
+    let fixtures = &workflow["jobs"]["postgres-fixtures"];
+    assert_eq!(
+        fixtures["env"]["FIXTURE_TARGETS"],
+        workflow["jobs"]["postgres-fixtures-build"]["env"]["FIXTURE_TARGETS"]
+    );
+    let targets = fixtures["env"]["FIXTURE_TARGETS"].as_str().unwrap();
+    for target in [
+        "decision_text",
+        "keeper_decision_rows",
+        "keeper_decision_reads",
+        "owner_web",
+    ] {
+        assert!(targets.contains(&format!("--test {target}")), "{target}");
+    }
+}
+
+/// Native selection leaves windows-required empty. Exercise the projection and both downstream gates.
+#[cfg(unix)]
+#[test]
+fn native_decision_admission_adds_windows_and_preserves_pytest_coverage() {
+    use super::shared_helper::condition::holds;
+    use std::collections::BTreeMap;
+
+    let workflow = workflow();
+    let jobs = &workflow["jobs"];
+    let select = &jobs["select"];
+    assert_eq!(
+        select["outputs"]["decision-admission"],
+        "${{ steps.decision-regressions.outputs.required }}"
+    );
+    let step = steps(select)
+        .into_iter()
+        .find(|step| step["id"] == "decision-regressions")
+        .unwrap();
+    let run = step["run"].as_str().unwrap();
+    let windows = jobs["rust-windows"]["if"].as_str().unwrap();
+    let fixture = jobs["postgres-fixtures"]["if"].as_str().unwrap();
+    assert!(fixture.contains("needs.select.outputs.pytest-postgres == 'true'"));
+    let gate = steps(&jobs["ci-gate"])
+        .into_iter()
+        .find(|step| step["name"] == "Gate (jobs added beside the suites)")
+        .unwrap();
+    assert!(gate["run"]
+        .as_str()
+        .unwrap()
+        .contains(r#"if [ "$DECISION_ADMISSION" = true ]; then require rust-windows; fi"#));
+    assert!(gate["run"]
+        .as_str()
+        .unwrap()
+        .contains(r#"if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi"#));
+    for (rust, pytest, affected, expected) in [
+        ("true", "false", "src/plangraph/spawner/base_fresh.py", true),
+        ("false", "true", "", true),
+        ("true", "false", "", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("output");
+        let command = format!("{}\n{run}", r#"git() { printf '%s' "$FIXTURE_DIFF"; }"#);
+        let result = Command::new("bash")
+            .args(["-ec", &command])
+            .env("BASE_SHA", "a".repeat(40))
+            .env("HEAD_SHA", "b".repeat(40))
+            .env("PYTEST_PG", pytest)
+            .env("FIXTURE_DIFF", affected)
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let selected = std::fs::read_to_string(&output).unwrap_or_default();
+        assert_eq!(selected.trim(), if expected { "required=true" } else { "" });
+        let values = BTreeMap::from([
+            ("windows-required".to_owned(), String::new()),
+            ("rust".to_owned(), rust.to_owned()),
+            ("decision-admission".to_owned(), expected.to_string()),
+        ]);
+        assert_eq!(holds(windows, &values), expected);
+    }
+}
+
 /// Check setup and cache rules for each Rust job with both placement tiers.
 #[test]
 fn self_hosted_rust_jobs_use_local_target_and_skip_cache() {

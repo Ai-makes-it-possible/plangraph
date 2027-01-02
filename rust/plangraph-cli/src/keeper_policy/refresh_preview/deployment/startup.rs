@@ -67,6 +67,7 @@ pub(in super::super) fn verify_decisions(
             let text = store::document(py, &conn, &store::Head {
                 import_id: Some(id), seq: receipt.highest_seq,
             })?;
+            crate::decision_ledger::DecisionLog::parse(&text)?;
             let matches = protected.log == text
                 && crate::decision_ledger::digest(text.as_bytes()) == receipt.blob_sha256;
             report(&format!("receipt {id}"), matches);

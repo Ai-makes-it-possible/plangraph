@@ -53,7 +53,8 @@ leaves its eligibility unreadable. The release rechecks the live claim and
 repository refs after the external reads. Keeper fetches and parses the
 protected decisions at a pinned origin commit outside the request lock. The
 release transaction checks origin's main head with a five-second budget. If
-the head changed or cannot be confirmed, the claim stays with its current
+the head changed, cannot be confirmed or the [decision log is broken](../decision-record.md#read-decision-text),
+the claim stays with its current
 holder and the observation is reported as `hold_unreadable`.
 Keeper records the incident, release, and any release notice in one transaction
 using the ordinary release's project and track floors.

@@ -314,7 +314,10 @@ fn settle<'py>(
         }
         Some(Ok(_)) if !effects.release => return Ok(Some("would_release")),
         Some(Ok(hold)) => hold,
-        Some(Err(_)) => return Ok(Some("hold_unreadable")),
+        Some(Err(reason)) => {
+            eprintln!("claim hold: {}", pg_worker_core::redact::redact(reason));
+            return Ok(Some("hold_unreadable"));
+        }
         None => return Ok(Some("idle")),
     };
     if !hold.document.is_current()? {

@@ -8,8 +8,25 @@ use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) const CAP: u64 = 8 * 1024 * 1024;
+pub(super) const OUTPUT_LIMIT: &str = "source output exceeds limit";
 
-pub(super) fn command(mut command: Command, deadline: Instant) -> Result<String> {
+/// Read ordinary source commands with the shared source limit.
+pub(super) fn command(command: Command, deadline: Instant) -> Result<String> {
+    command_bounded(command, deadline, CAP)
+}
+
+/// Read a source command with its own output limit.
+pub(super) fn command_bounded(command: Command, deadline: Instant, limit: u64) -> Result<String> {
+    String::from_utf8(command_bytes_bounded(command, deadline, limit)?)
+        .map_err(|_| "invalid source output".into())
+}
+
+/// Read original bytes when only parts of a historical source can be decoded.
+pub(super) fn command_bytes_bounded(
+    mut command: Command,
+    deadline: Instant,
+    limit: u64,
+) -> Result<Vec<u8>> {
     let buffer = tempfile::tempfile().map_err(|_| "cannot create source buffer")?;
     let mut read = buffer
         .try_clone()
@@ -24,6 +41,11 @@ pub(super) fn command(mut command: Command, deadline: Instant) -> Result<String>
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
             Ok(Some(_)) => return Err("source command failed".into()),
+            _ if read.metadata().is_ok_and(|meta| meta.len() > limit) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(OUTPUT_LIMIT.into());
+            }
             _ if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -34,14 +56,14 @@ pub(super) fn command(mut command: Command, deadline: Instant) -> Result<String>
     }
     read.seek(SeekFrom::Start(0))
         .map_err(|_| "source seek failed")?;
-    let mut text = String::new();
-    read.take(CAP + 1)
-        .read_to_string(&mut text)
+    let mut bytes = Vec::new();
+    read.take(limit + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| "invalid source output")?;
-    if text.len() as u64 > CAP {
-        return Err("source output exceeds limit".into());
+    if bytes.len() as u64 > limit {
+        return Err(OUTPUT_LIMIT.into());
     }
-    Ok(text)
+    Ok(bytes)
 }
 
 #[derive(Deserialize)]

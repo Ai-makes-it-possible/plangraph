@@ -221,7 +221,7 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
     if evidence.keeper_schema.migration().is_some() {
         let env = crate::env::configured_process()?;
         let row = migration_row(home, &env, land, evidence, batch_pr, batch_head)?;
-        if row.contains("EXCEPTION:main-red-fix") {
+        if row.contains(MAIN_RED_FIX) {
             return Err("computed landing requires green main".into());
         }
         let path = scratch.path().join("migration-go.txt");
@@ -244,6 +244,8 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
     Ok(())
 }
 
+const MAIN_RED_FIX: &str = "EXCEPTION:main-red-fix";
+
 /// Find the approved batch binding in the selected decision source.
 pub(super) fn migration_row(
     home: &Path,
@@ -256,7 +258,12 @@ pub(super) fn migration_row(
     use crate::decision_ledger::{self, Source};
     if decision_ledger::source(home, env)? == Source::Log {
         let path = land.go_row.as_ref().ok_or("missing migration GO row")?;
-        return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
+        let text = std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"))?;
+        if text.contains(MAIN_RED_FIX) {
+            return Err("computed landing requires green main".into());
+        }
+        let log = crate::decision_ledger::DecisionLog::parse(&text)?;
+        return Ok(log.visible_physical().collect::<Vec<_>>().join("\n"));
     }
     let (text, router_gos) = decision_ledger::read_go_document(home, env)?;
     ledger_migration_row(&text, &router_gos, evidence, batch_pr, batch_head)
@@ -270,8 +277,9 @@ pub(super) fn ledger_migration_row(
     batch_pr: u64,
     batch_head: &str,
 ) -> Result<String, String> {
-    let retired = crate::decision_ledger::retired_ids(text);
-    let mut matching = crate::decision_ledger::active_lines(text, &retired).filter(|line| {
+    let log = crate::decision_ledger::DecisionLog::parse(text)?;
+    let retired = log.legacy_retired();
+    let mut matching = log.physical_unretired(&retired).filter(|(line, _)| {
         let project = evidence.repo.rsplit('/').next().unwrap_or(&evidence.repo);
         if !crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
             (scope == project || scope == evidence.repo) && router_gos.contains(&format!("D-{id}"))
@@ -291,13 +299,18 @@ pub(super) fn ledger_migration_row(
             && super::go_statement::migration_field(statement)
                 == Ok(Some(evidence.keeper_schema.head))
     });
-    let row = matching
-        .next()
-        .ok_or("Keeper document does not hold a migration GO bound to the batch PR and head; record that approval in the Keeper")?;
+    let row = matching.next();
     if matching.next().is_some() {
         return Err("Keeper document holds multiple approved migration GO rows".into());
     }
-    Ok(row.to_owned())
+    let retired = log.authorization_retired();
+    row.filter(|(line, visible)| {
+        *visible && crate::decision_ledger::row_cells(line)
+            .and_then(|(id, _)| id.parse().ok())
+            .is_some_and(|id| !retired.contains(&id))
+    })
+    .map(|(line, _)| line.to_owned())
+        .ok_or_else(|| "Keeper document does not hold a migration GO bound to the batch PR and head; record that approval in the Keeper".into())
 }
 
 /// Bind the computed train as a recorded part of the pushed batch with the tested tree.

@@ -151,19 +151,8 @@ def fresh_worktree_base(repo, *, base='origin/main', default='main', fetch=True)
 
 def _decision_waives(decision, check):
     """Read a scoped operator waiver from the configured, fetched decisions authority."""
-    path = os.environ.get('PLANGRAPH_BASE_DECISIONS_FILE')
-    if not path or not isinstance(decision, str) or not re.fullmatch(r'D-[0-9]+', decision):
-        return False
-    from plangraph.keeper.evidence_decisions import DecisionsAdapter, _decision_cell
     try:
-        rows = DecisionsAdapter(path, from_origin=True)._rows_strict().get(
-            DecisionsAdapter._canonical(decision), [])
-        if len(rows) != 1:
-            return False
-        cell = _decision_cell(rows[0])
-        return (re.search(r'(?<![\w-])Source: operator(?=\s|$)', cell) is not None
-                and re.search(r'(?<![\w-])Waives: spawn-base:' + re.escape(check['base_sha']) + r'(?=\s|$)', cell) is not None
-                and re.search(r'(?<![\w-])Origin: ' + re.escape(check['origin_sha']) + r'(?=\s|$)', cell) is not None)
+        return subprocess.run(['plangraph', 'decision', 'check-spawn-base', decision, check['base_sha'], check['origin_sha']], check=True, timeout=130)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         return False
 

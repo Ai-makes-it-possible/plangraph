@@ -81,6 +81,24 @@ fn named_close_hold_requires_authority_for_exact_scope() {
     }
     assert!(verify(&["demo:B", "demo:A"], Some("D-42")).is_ok());
     assert!(verify(&["demo:B"], Some("D-42")).is_ok());
+    fs::write(
+        &decisions,
+        "| D-42 | fixture | Closes: demo:A |\n~~~\n```\n| D-44 | fixture | Withdraws D-42 |\n~~~\n",
+    )
+    .unwrap();
+    assert_eq!(
+        verify(&["demo:A"], Some("D-42")).unwrap_err(),
+        "merge_close_decision_superseded"
+    );
+    fs::write(
+        &decisions,
+        "~~~\n```\n~~~\n| D-42 | fixture | Closes: demo:A |\n",
+    )
+    .unwrap();
+    assert_eq!(
+        verify(&["demo:A"], Some("D-42")).unwrap_err(),
+        "merge_close_decision_unrecorded"
+    );
     assert!(marker.symlink_metadata().is_ok());
     fs::remove_file(decisions).unwrap();
     assert!(verify(&["demo:A"], Some("D-42"))

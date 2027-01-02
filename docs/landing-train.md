@@ -201,7 +201,8 @@ read the GO for the exact PR and head. The Rust batch landing fixture puts the C
 on `PATH` so it exercises this parser with an isolated home and forge.
 
 `plangraph go-statement --document` reads an entire decisions log on standard input and
-writes a JSON object keyed by canonical decision ID. It omits duplicate IDs and rows
+writes a JSON object keyed by canonical decision ID. A [broken decision log](decision-record.md#read-decision-text)
+causes the command to exit with an error. It omits duplicate IDs and rows
 without an unambiguous GO. Each record includes the selected statement, optional timestamp
 prefix, GO-KEYS scope, optional PR number and repository qualifier, and the full GO-HEAD
 when exactly one is present. An absent GO-KEYS block yields a null scope. A malformed block
@@ -219,6 +220,8 @@ arguments, `--pr`, `--ci-run`, `--attempt`, `--data-repo`, `--accept-dir`,
 the open item keys, the accepted delta, and the exact full CI attempt from
 live sources. With the log source, reads of protected main and of pending or stale row
 branches use the caller's noninteractive Git login and a 60-second deadline per call.
+The spawn-base waiver uses the same protected-main snapshot reader with its
+configured log path.
 By default it prints the proposed row. With `--apply yes`, it opens a row-only PR,
 rechecks evidence before merging, and confirms the exact row on decisions main.
 A retry reuses an active row. The Keeper source refuses retired receipts even on replay.
@@ -229,9 +232,10 @@ those bindings changes.
 
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
-train checkout's origin. The data checkout supplies the decisions log at its forge's current main
-commit. The collector fetches the pinned object if the local checkout lacks it and rechecks the
-forge tip after reading. With `--item KEY --review-run ID`, the collector
+train checkout's origin. With the log source, the collector reads the protected
+log at the forge's current main commit, fetching the object as needed, and
+rechecks the tip after reading. With the Keeper source, it reads the authoritative
+document and authenticated GO IDs together. With `--item KEY --review-run ID`, the collector
 checks the delta seat with the same verifier as `land-train admit`. Without a review run it records
 the missing admission so failed or pending CI can still be inspected.
 
@@ -404,15 +408,16 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    twin contributes only the qualified key. A surviving bare key without a twin refuses the close
    and names the commit to inspect.
 2. It writes the GO row `GO #<pr> GO-HEAD <head> merged as <merge> (CI <run> green[; note])
-   GO-KEYS [...]` with the next free `D-<n>` (the highest in the data repository's decisions log
-   and changelog, plus one) and checks the cell with the keeper's `go-row check --repo --head
+   GO-KEYS [...]` and checks the cell with the keeper's `go-row check --repo --head
    --exclude <previous main>`, which must answer `accept`.
-3. With `--apply` and the default source, it commits the row and changelog on `land/d<n>-go-<pr>`
+3. With `--apply` and the default source, it assigns the highest ID in the
+   decision log and changelog plus one, then commits the row and changelog on `land/d<n>-go-<pr>`
    in a temporary data worktree and merges the pull request after `--data-workflow` turns green.
    With the Keeper source, it confirms the active row or appends it and reads it back.
    A later withdrawal or supersession removes the earlier GO from finish selection in either source.
    The [decision source configuration](decision-record.md) also controls `decision record`
-   and the computed GO publisher.
+   and the computed GO publisher. With the log source, the publisher refuses a non-fast-forward
+   update to the protected decisions `main`.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.

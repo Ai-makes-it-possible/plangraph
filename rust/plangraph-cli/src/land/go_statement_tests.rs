@@ -25,7 +25,7 @@ fn go_statement_uses_the_keeper_prefix_grammar() {
 fn repeated_spaces_in_a_timestamp_keep_the_ruling() {
     for cell in ["(18:30Z,  date -u) GO #12", "(18:30Z, date  -u)  GO #12"] {
         assert_eq!(statement(cell), Some("GO #12"), "{cell}");
-        let rows = super::go_document::rows(&format!("| D-1 | demo | {cell} |\n"));
+        let rows = super::go_document::rows(&format!("| D-1 | demo | {cell} |\n")).unwrap();
         assert!(rows.contains_key("D-1"), "{cell}");
     }
 }

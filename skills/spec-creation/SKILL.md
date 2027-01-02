@@ -20,6 +20,8 @@ which the gate never refuses (the ordinary claim checks still apply;
    lane and sha.
 2. **Read the item digest.** `pg-ctx context <key>`, until it exists `pg show <key>` plus the
    rules it names in `router/DECISIONS.md` on origin/main. The item's Why/How/done is the plan.
+   Read any cited decision rows with `plangraph decision text --data-repo DIR D-ID`.
+   Check stderr for the ID of any decision that withdrew or replaced a requested row.
    Write the spec in the planning pass while the plan context is loaded, not later.
 3. **Read only the code the item names**, at the base commit you record.
 

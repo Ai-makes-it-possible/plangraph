@@ -398,3 +398,67 @@ pub fn row<'a>(snapshot: &'a Value, key: &str) -> &'a Value {
         .find(|row| row["key"] == key)
         .unwrap()
 }
+
+impl Keeper {
+    /// The private, synthetic configuration used only by this test daemon.
+    #[allow(dead_code)]
+    pub(super) fn oversight_fixture_config(&self) -> std::path::PathBuf {
+        self.dir.path().join("keeper.json")
+    }
+
+    /// Prepare the real oversight CLI with this disposable fixture's config.
+    #[allow(dead_code)] // Shared by the prerequisites and decision ledger tests.
+    pub(super) fn oversight_fixture_command(&self, decision: &str, output: &Path) -> Command {
+        let mut command = Command::new(self.postgres.get_program());
+        copy_command_env(&self.postgres, &mut command);
+        let inherited = self
+            .postgres
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
+            .unwrap();
+        let bin = Path::new(env!("CARGO_BIN_EXE_plangraph")).parent().unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin.to_owned()).chain(std::env::split_paths(inherited)),
+        )
+        .unwrap();
+        command
+            .env("PATH", path)
+            .env("HOME", self.dir.path())
+            .env("PG_OVERSIGHT_LIVE", "1")
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("PG_DATA_DIR", self.dir.path().join("unusable"))
+            .env(
+                "PLANGRAPH_SITE_CONFIG",
+                self.dir.path().join("unusable-site.toml"),
+            )
+            .env_remove("PG_URL")
+            .env_remove("PG_TOKEN_FILE")
+            .args(["-m", "plangraph.keeper.cli", "--config"])
+            .arg(self.dir.path().join("keeper.json"))
+            .args([
+                "admin",
+                "mint-oversight-token",
+                "fixture-oversight",
+                "--go",
+                decision,
+                "--token-out",
+            ])
+            .arg(output);
+        command
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn mint_oversight_fixture(
+        &self,
+        decision: &str,
+        output: &Path,
+    ) -> std::process::Output {
+        test_process::execute(
+            &self.oversight_fixture_command(decision, output),
+            Instant::now() + Duration::from_secs(60),
+            Streams::Capture,
+        )
+        .unwrap()
+    }
+}

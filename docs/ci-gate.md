@@ -808,6 +808,18 @@ directory so Rust and Python tests can use it during concurrent Cargo relinks.
 Affected merge-build tests use the same checkout-built spawner helper as fleet
 snapshot tests to launch the landing journal.
 
+The legacy `rust-windows` selection requires both `windows-required` and
+`rust`. The decision admission selection also requires the job when
+`pytest-postgres` is selected or a selected Rust run changes the decision
+reader, admission code, fixtures, or workflow. The gate requires the Windows
+job for that selection. Inside the job, the protected decision admission step runs the
+`plangraph-cli` target `decision_text` with
+`--exact spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver`
+and requires the output line `running 1 test`.
+The PostgreSQL fixture jobs require `pytest-postgres` to be `true`. Their shared
+`FIXTURE_TARGETS` list includes `keeper_decision_rows` and `decision_text`
+in both fixture build paths and the Keeper integration run.
+
 ## Python dependencies
 
 GitHub Actions and the Dell jobs install wheels from `requirements-ci.txt`

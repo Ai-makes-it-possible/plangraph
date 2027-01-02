@@ -228,7 +228,9 @@ opening parenthesis. Findings and quoted examples retain their verdicts.
 Inline quotation and backtick marks apply to their own line. Markdown block
 quotes and fenced examples can span lines. The latest spare refusal is retained
 for each scope until it starts or produces a verdict. Canonical CLI review metadata
-such as `TEST_GAMING` is read outside Markdown quotes and fences.
+such as `TEST_GAMING` is read outside Markdown quotes and fences. A fence closes
+with the same marker character, at least the opening length and only optional
+trailing spaces or tabs. An unclosed fence quotes the rest of the review.
 The [split review invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
 define the join and fallback outcomes.
 A saved route without a `routed_at` time of the last six hours reserves no seat,

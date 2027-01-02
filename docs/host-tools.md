@@ -739,9 +739,9 @@ The keeper host sends `retirement.overdue` findings to
 `PG_OVERSIGHT_DECISIONS_LOG` for an explicit table with a `By` column, or configure the
 [Keeper decision source](decision-record.md) and use its full document.
 `PG_ALPHA_REPO` selects the checkout whose committed `configuration/retired.toml`
-and source are inspected. The check reports remaining matches after seven UTC
-days and items with a verified operator decision and no recorded start after
-48 hours. If either source fails, the other source still contributes its findings.
+and source are inspected. The check reports matches after seven UTC days and verified
+operator orders with no recorded start after 48 hours. Both readers must find the same unique row and operator author.
+Findings from the other source still appear if [decision reading](decision-record.md#read-decision-text) or source inspection fails.
 
 ### Keeper dumps on several hosts
 

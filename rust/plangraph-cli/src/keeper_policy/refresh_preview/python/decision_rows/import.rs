@@ -2,13 +2,15 @@
 use super::super::decision_reads::head::{configured_origin, ProofMode};
 use super::store::{self, document, execute, head, select};
 use super::{all_projects, gate, invoke, refused, Object, Python, Raw, Result};
-use crate::decision_ledger::{digest, log_text, Import, Part};
+use crate::decision_ledger::{digest, log_text, DecisionLog, Import, Part};
 use crate::land::{
     chain::{full_sha, lowercase_hex},
     finish_row,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+mod repair;
 
 const VALID: &str = "invalid decision import metadata";
 
@@ -209,7 +211,7 @@ fn prepare(py: &Python, conn: &Object<'_>, input: Value) -> Result<Option<Prepar
     if digest(log.as_bytes()) != request.blob_sha256 {
         return refusal("decision import SHA-256 differs from the joined parts");
     }
-    if let Err(reason) = log_text(log.as_bytes()) {
+    if let Err(reason) = log_text(log.as_bytes()).and_then(DecisionLog::parse) {
         return refusal(&reason);
     }
     Ok(Some(Prepared {
@@ -276,8 +278,8 @@ fn publish<'py>(
         }
     }
 
-    let (base_id, highest_seq) = if old.seq == 0 {
-        (None, 0)
+    let (base_id, highest_seq, new_base) = if old.seq == 0 {
+        (None, 0, None)
     } else {
         let base = prior
             .ok_or("cannot carry decision rows without a full base")?
@@ -287,11 +289,41 @@ fn publish<'py>(
             Ok(rows) => rows,
             Err(reason) => return refused(py, "conflict", &reason),
         };
+        let base_text = document(
+            py,
+            conn,
+            &store::Head {
+                import_id: Some(base),
+                seq: 0,
+            },
+        )?;
+        let repair_prefix = pg_worker_core::review_split::decision_repair_prefix(&base_text);
+        let (base_id, new_base) = if let Some(repair_prefix) = repair_prefix {
+            if !router {
+                return refused(
+                    py,
+                    "forbidden",
+                    "only router may repair a malformed decision base with saved rows",
+                );
+            }
+            let saved = store::since(py, conn, 0, old.seq)?;
+            let expected_rows = carried
+                .iter()
+                .rev()
+                .map(|row| row.line)
+                .chain(saved.iter().rev().map(|row| row.line.as_str()));
+            match repair::base(&base_text, repair_prefix, log, expected_rows) {
+                Ok(repaired) => (None, Some(repaired)),
+                Err(reason) => return refused(py, "conflict", &reason),
+            }
+        } else {
+            (Some(base), None)
+        };
         let mut seq = old.seq;
         for row in carried {
             seq = store::insert(py, conn, row, actor)?;
         }
-        (Some(base), seq)
+        (base_id, seq, new_base)
     };
     let id: i64 = select(
         py,
@@ -310,7 +342,11 @@ fn publish<'py>(
         ],
     )?;
     if base_id.is_none() {
-        let base: Vec<_> = log.split_inclusive('\n').collect();
+        let base: Vec<_> = new_base
+            .as_deref()
+            .unwrap_or(log)
+            .split_inclusive('\n')
+            .collect();
         let encoded = serde_json::to_string(&base).map_err(|error| error.to_string())?;
         execute(
             py,

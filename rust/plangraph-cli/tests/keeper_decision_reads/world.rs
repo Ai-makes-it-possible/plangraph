@@ -88,6 +88,10 @@ pub const LANES: [&str; 12] = [
 impl World {
     /// Start a daemon, native or without the hooks, or skip without a test database.
     pub fn start(plain: bool) -> Option<Self> {
+        Self::start_at(plain, "refs/heads/main")
+    }
+
+    pub fn start_at(plain: bool, reference: &str) -> Option<Self> {
         let root = tempfile::tempdir().unwrap();
         let base = fs::canonicalize(root.path()).unwrap();
         for dir in ["demo", "author", "ctl/moves", "bin", "batches"] {
@@ -119,7 +123,7 @@ impl World {
             path: Some(base.join("bin")),
             plain,
         };
-        let keeper = Keeper::start_with(&demo, "refs/heads/main", &setup)?;
+        let keeper = Keeper::start_with(&demo, reference, &setup)?;
         Some(Self { keeper, root })
     }
 

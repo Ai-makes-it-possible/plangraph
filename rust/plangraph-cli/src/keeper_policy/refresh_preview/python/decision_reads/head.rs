@@ -3,7 +3,7 @@ use super::{
     super::{batch::invoke, delivery::refused, MethodCall, MethodDef, Object, Python, Raw, Result},
     ledger, scoped,
 };
-use std::ptr;
+use std::{collections::BTreeMap, ptr, sync::LazyLock};
 mod fence;
 mod protected;
 pub(in crate::keeper_policy::refresh_preview) use protected::{configured_origin, ProofMode};
@@ -11,6 +11,9 @@ pub(in crate::keeper_policy::refresh_preview) use protected::{configured_origin,
 static COMMIT: MethodDef = keywords(c"native_decision_commit", fence::commit);
 static DOCUMENT: MethodDef = keywords(c"native_decision_document", document);
 static TAKEN: MethodDef = keywords(c"native_decision_taken", taken);
+static ROWS: MethodDef = keywords(c"native_decision_rows", rows);
+static FIELDS: MethodDef = keywords(c"native_decision_fields", fields);
+static CUTOFF: MethodDef = keywords(c"native_decision_cutoff", cutoff);
 
 const FETCH_FAILED: &str = "DecisionsFetchFailed";
 const UNREAD: &str = "DecisionsOriginUnreadable";
@@ -41,6 +44,9 @@ pub(super) fn install(py: &Python) -> Result<()> {
     let adapter = adapters.attr("DecisionsAdapter")?;
     super::wrap(py, &adapter, "_read_document", &DOCUMENT)?;
     super::wrap(py, &adapter, "_document", &TAKEN)?;
+    super::wrap(py, &adapter, "_rows", &ROWS)?;
+    super::wrap(py, &adapter, "fields", &FIELDS)?;
+    super::wrap(py, &adapter, "seat_waiver_cutoff", &CUTOFF)?;
     let database = py.module("plangraph.keeper.db_pg")?;
     let builtins = py.module("builtins")?;
     // Not an `Exception`: it passes every handler and only rolls back.
@@ -59,9 +65,23 @@ pub(super) fn moved_signal(py: &Python) -> Result<Object<'_>> {
 unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let adapter = args.tuple_at(0)?;
+        let check_rows = checks_rows(&adapter);
+        let decision = scoped(|scope| {
+            if scope.adapter == adapter.value as usize {
+                scope.decision.clone()
+            } else {
+                None
+            }
+        })
+        .flatten();
         if let Some(config) = ledger::config(&adapter)? {
             return match ledger::document(py, &config) {
                 Ok((head, text)) => {
+                    let Some(text) =
+                        decision_prose_for(py, &text, decision.as_deref(), check_rows)?
+                    else {
+                        return Ok(None);
+                    };
                     scoped(|scope| {
                         scope.head.get_or_insert(head);
                         scope.used |= scope.armed;
@@ -88,6 +108,11 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
         }
         match read_at_a_commit(py, &adapter)? {
             Ok(Document { head, text, .. }) => {
+                let Some(text) = decision_prose_for(py, &text, decision.as_deref(), check_rows)?
+                else {
+                    scoped(|scope| scope.failed = strict.then_some(UNREAD));
+                    return Ok(None);
+                };
                 // The first commit stays: a later read of a newer one counts as moved.
                 scoped(|scope| {
                     scope.head.get_or_insert(head);
@@ -99,6 +124,148 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
                 unreadable(py, class)
             }
         }
+    })
+}
+
+/// Preserve frozen row and header interpretation after validating the same pinned bytes.
+fn decision_prose_for<'py>(
+    py: &'py Python,
+    text: &Object<'py>,
+    decision: Option<&str>,
+    check_rows: bool,
+) -> Result<Option<Object<'py>>> {
+    let text = py.decode(text)?;
+    let log = match crate::decision_ledger::DecisionLog::parse(&text) {
+        Ok(log) => log,
+        Err(reason) => {
+            eprintln!("keeper: {reason}");
+            return unreadable(py, UNREAD);
+        }
+    };
+    let agreed = if let Some(id) = decision {
+        decision_agrees(py, &log, id)?
+    } else {
+        check_rows || (log.same_authority_tables() && log.retired() == log.legacy_retired())
+    };
+    if !agreed {
+        eprintln!("keeper: historical and validated decisions disagree or lack active authority");
+        return unreadable(py, UNREAD);
+    }
+    py.text(&text).map(Some)
+}
+
+/// Preserve the named row, its historical fields and its retirement in both readers.
+fn decision_agrees(
+    py: &Python,
+    log: &crate::decision_ledger::DecisionLog<'_>,
+    id: &str,
+) -> Result<bool> {
+    use crate::decision_ledger::{is_retired, self_retired};
+    use crate::keeper_policy::refresh_preview::decision_row::{named_fields, DecisionRowViews};
+    let module = py.module("plangraph.keeper.evidence_decisions")?;
+    let canonical = module
+        .attr("DecisionsAdapter")?
+        .method("_canonical", &[&py.text(id)?])?;
+    let Some(id): Option<String> = canonical.decode_json()? else {
+        return Ok(false);
+    };
+    let views = DecisionRowViews::parse(py, &module, log)?;
+    let Ok(line) = views.unique(&id) else {
+        return Ok(false);
+    };
+    if is_retired(&log.authorization_retired(), &id)
+        || self_retired(line.split('|').nth(3).unwrap_or_default())
+        || views.frozen_retired(py, &module, &canonical)?
+    {
+        return Ok(false);
+    }
+    Ok(named_fields(py, &module, log.raw(), &canonical)?
+        == named_fields(py, &module, &log.adapter_prose(), &canonical)?)
+}
+
+/// The wrappers apply only to the adapter pinned by this request.
+fn checks_rows(adapter: &Object<'_>) -> bool {
+    scoped(|scope| scope.check_rows && scope.adapter == adapter.value as usize).unwrap_or(false)
+}
+
+fn pinned_text(py: &Python, adapter: &Object<'_>) -> Result<String> {
+    let yes = py.module("builtins")?.attr("True")?;
+    let text = adapter.attr("_document")?.call(&[], &[("_strict", &yes)])?;
+    py.decode(&text)
+}
+
+/// Filter each historical row before a predicate can consume it as evidence.
+unsafe extern "C" fn rows(original: Raw, args: Raw, keywords: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let reply = original.forward_keywords(&args, keywords)?;
+        let adapter = args.tuple_at(0)?;
+        if !checks_rows(&adapter) {
+            return Ok(reply);
+        }
+        let Some(rows) = reply else {
+            return Ok(None);
+        };
+        checked_rows(py, &rows, &pinned_text(py, &adapter)?).map(Some)
+    })
+}
+
+fn checked_rows<'py>(py: &'py Python, rows: &Object<'py>, text: &str) -> Result<Object<'py>> {
+    use crate::decision_ledger::{is_retired, self_retired, DecisionLog};
+    use crate::keeper_policy::refresh_preview::decision_row::DecisionRowViews;
+
+    let log = DecisionLog::parse(text)?;
+    let module = py.module("plangraph.keeper.evidence_decisions")?;
+    let views = DecisionRowViews::parse(py, &module, &log)?;
+    let retired = log.authorization_retired();
+    let historic: BTreeMap<String, Vec<String>> = rows.decode_json()?;
+    let filtered = rows.method("copy", &[])?;
+    for id in historic.keys() {
+        let safe = views.unique(id).is_ok_and(|line| {
+            !is_retired(&retired, id) && !self_retired(line.split('|').nth(3).unwrap_or_default())
+        });
+        if !safe {
+            filtered.method("pop", &[&py.text(id)?])?;
+        }
+    }
+    Ok(filtered)
+}
+
+/// Named fields must agree when they are read for the actual evidence ID.
+unsafe extern "C" fn fields(original: Raw, args: Raw, keywords: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let adapter = args.tuple_at(0)?;
+        if checks_rows(&adapter) {
+            let text = pinned_text(py, &adapter)?;
+            let log = crate::decision_ledger::DecisionLog::parse(&text)?;
+            let id = py.decode(&args.tuple_at(1)?)?;
+            if !decision_agrees(py, &log, &id)? {
+                return Ok(Some(py.dict()?));
+            }
+        }
+        original.forward_keywords(&args, keywords)
+    })
+}
+
+/// Compare only the cutoff rule when a merged-seat waiver actually reads it.
+unsafe extern "C" fn cutoff(original: Raw, args: Raw, keywords: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let adapter = args.tuple_at(0)?;
+        if checks_rows(&adapter) {
+            static RULE: LazyLock<regex::Regex> =
+                LazyLock::new(|| regex::Regex::new(r"^\s*\|\s*`?3\.37`?\s*\|").unwrap());
+            let text = pinned_text(py, &adapter)?;
+            let log = crate::decision_ledger::DecisionLog::parse(&text)?;
+            let range = |line: &str| line.as_bytes().as_ptr_range();
+            if !log
+                .legacy_lines()
+                .filter(|line| RULE.is_match(line))
+                .map(range)
+                .eq(log.lines().filter(|line| RULE.is_match(line)).map(range))
+            {
+                return unreadable(py, UNREAD);
+            }
+        }
+        original.forward_keywords(&args, keywords)
     })
 }
 
@@ -129,13 +296,21 @@ struct Beside<'py> {
     py: &'py Python,
     directory: String,
     name: String,
-    environment: Object<'py>,
+    environment: Option<Object<'py>>,
 }
 
 impl<'py> Beside<'py> {
     fn new(py: &'py Python, adapter: &Object<'py>) -> Result<Self> {
-        let adapters = py.module("plangraph.keeper.evidence_decisions")?;
-        let environment = adapters.method("_origin_git_env", &[])?;
+        Self::configured(py, adapter, false)
+    }
+
+    fn configured(py: &'py Python, adapter: &Object<'py>, native: bool) -> Result<Self> {
+        let environment = if native {
+            None
+        } else {
+            let adapters = py.module("plangraph.keeper.evidence_decisions")?;
+            Some(adapters.method("_origin_git_env", &[])?)
+        };
         let path = adapter.attr("_path")?.method("resolve", &[])?;
         let builtins = py.module("builtins")?;
         let parent = builtins.method("str", &[&path.attr("parent")?])?;
@@ -156,6 +331,21 @@ impl<'py> Beside<'py> {
             .collect();
         let timing = py.module("plangraph.keeper.timing")?;
         let timeout = timing.method("io_timeout", &[&py.json(&seconds)?])?;
+        let Some(environment) = &self.environment else {
+            let deadline = std::time::Duration::try_from_secs_f64(timeout.decode_json::<f64>()?)
+                .map_err(|error| error.to_string())?;
+            let global = std::env::var("GIT_CONFIG_GLOBAL").ok();
+            return crate::decision_ledger::transfer::isolated_data_origin_bytes(
+                std::path::Path::new(&self.directory),
+                args,
+                deadline,
+                global.as_deref(),
+            )
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map(|text| py.text(&text))
+            .transpose();
+        };
         let yes = py.module("builtins")?.attr("True")?;
         let run = py.module("subprocess")?.attr("run")?;
         let done = run.call_with_keywords_preserving(
@@ -163,7 +353,7 @@ impl<'py> Beside<'py> {
             &[
                 ("check", &yes),
                 ("capture_output", &yes),
-                ("env", &self.environment),
+                ("env", environment),
                 ("timeout", &timeout),
             ],
         )?;

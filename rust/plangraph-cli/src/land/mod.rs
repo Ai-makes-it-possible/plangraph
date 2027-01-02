@@ -80,6 +80,7 @@ mod go_land;
 #[cfg(test)]
 mod go_land_tests;
 mod go_publish;
+pub(crate) mod go_publish_snapshot;
 pub(crate) mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;

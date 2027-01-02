@@ -1,9 +1,15 @@
 //! Split, transfer and export immutable decision log bytes.
-use super::{digest, home, log_text, login, row_cells, Import, Part, DOCUMENT_LIMIT};
+use super::{digest, home, log_text, login, row_cells, DecisionLog, Import, Part, DOCUMENT_LIMIT};
 use crate::land::finish_row;
 use pg_worker_core::{host_command, remote_auth};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, io::Write, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 pub(super) const PART_LIMIT: usize = 900 * 1024;
 
@@ -76,7 +82,69 @@ pub(crate) fn remote_floor(repo: &Path, timeout: Duration) -> Result<u64, String
 
 /// Read the data origin with the caller's credential helpers and bounded, private diagnostics.
 pub(crate) fn data_origin(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    String::from_utf8(data_origin_bytes(repo, args, timeout)?)
+        .map(|stdout| stdout.trim().to_owned())
+        .map_err(|_| "data origin returned an unreadable answer".into())
+}
+
+/// Read exact bytes through the same bounded Git command used for origin metadata.
+pub(crate) fn data_origin_bytes(
+    repo: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     let mut git = remote_auth::git_command(repo, None);
+    host_command::isolate_git(&mut git);
+    if let Ok(global) = std::env::var("GIT_CONFIG_GLOBAL") {
+        let helpers = super::spawn_base::global_credentials(Some(&global));
+        git.env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_COUNT", helpers.len().to_string());
+        for (index, (key, value)) in helpers.iter().enumerate() {
+            git.env(format!("GIT_CONFIG_KEY_{index}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
+    }
+    if let Some(protocol) = std::env::var_os("GIT_ALLOW_PROTOCOL") {
+        git.env("GIT_ALLOW_PROTOCOL", protocol);
+    }
+    capture_origin(&mut git, args, timeout)
+}
+
+/// A protected reader uses the configured origin without global Git rewrites.
+pub(crate) fn isolated_data_origin_bytes(
+    repo: &Path,
+    args: &[&str],
+    timeout: Duration,
+    config_global: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let credentials = super::spawn_base::global_credentials(config_global);
+    let mut git = remote_auth::git_command(repo, None);
+    host_command::isolate_git(&mut git);
+    git.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_COUNT", credentials.len().to_string());
+    for (index, (key, value)) in credentials.iter().enumerate() {
+        git.env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    if let Some(protocol) = std::env::var_os("GIT_ALLOW_PROTOCOL") {
+        git.env("GIT_ALLOW_PROTOCOL", protocol);
+    }
+    capture_origin(&mut git, args, timeout)
+}
+
+/// Run a prepared Git command with bounded output and private transport diagnostics.
+pub(crate) fn capture_origin(
+    git: &mut Command,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     git.env("LC_ALL", "C")
         .env_remove("SSH_ASKPASS")
         .args([
@@ -89,23 +157,20 @@ pub(crate) fn data_origin(repo: &Path, args: &[&str], timeout: Duration) -> Resu
             "fetch.recurseSubmodules=false",
         ])
         .args(args);
-    // The bounded runner removes inherited GIT_* overrides, including repository paths,
-    // and turns off terminal prompts. HOME and the credential configuration stay available.
-    let output =
-        host_command::capture_with_stdout_limit(&mut git, timeout, DOCUMENT_LIMIT as usize)
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::TimedOut => "data origin timed out",
-                _ if error.to_string() == "command output too large" => {
-                    "data origin answer is too large"
-                }
-                _ => "could not run Git for the data origin",
-            })?;
+    let output = host_command::capture_with_environment_limit_until(
+        git,
+        Instant::now() + timeout,
+        DOCUMENT_LIMIT as usize,
+    )
+    .map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => "data origin timed out",
+        _ if error.to_string() == "command output too large" => "data origin answer is too large",
+        _ => "could not run Git for the data origin",
+    })?;
     if !output.status.success() {
         return Err(origin_failure(output.status.code(), &output.stderr).into());
     }
-    String::from_utf8(output.stdout)
-        .map(|stdout| stdout.trim().to_owned())
-        .map_err(|_| "data origin returned an unreadable answer".into())
+    Ok(output.stdout)
 }
 
 /// Translate Git's transport diagnostics without returning server text, URLs or credentials.
@@ -260,6 +325,7 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
         ],
     )?;
     let log = log_text(&bytes)?;
+    let parsed = DecisionLog::parse(log)?;
     let next: u64 = options
         .get("--next")
         .map(|n| n.parse())
@@ -271,7 +337,10 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
         .max(remote_floor(repo, Duration::from_secs(20))?);
     let blob_sha256 = digest(&bytes);
     let chunks = parts(log, &blob_sha256)?;
-    let rows = log.lines().filter(|line| row_cells(line).is_some()).count();
+    let rows = parsed
+        .physical_lines()
+        .filter(|(line, prose)| *prose && row_cells(line).is_some())
+        .count();
     let next_id =
         i64::try_from(next).map_err(|_| "next decision ID exceeds the supported range")?;
     if !options.contains_key("--apply") {
@@ -299,21 +368,45 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
 
 /// Export the ledger document without any formatting or appended newline.
 pub(super) fn export(env: &BTreeMap<String, String>, args: &[String]) -> Result<(), String> {
-    let options = flags(args, &["--out"], &["--partial"])?;
+    let options = flags(args, &["--out"], &["--partial", "--verified-receipt"])?;
+    let archive = options.contains_key("--verified-receipt");
+    if archive && options.contains_key("--partial") {
+        return Err("--verified-receipt requires a complete export".into());
+    }
     let (client, _) = login(&home(env), env)?;
-    let response: Value = client.get_bounded("v1/decision_document", DOCUMENT_LIMIT)?;
+    let resource = if archive {
+        "v1/decision_document?verified_receipt=1"
+    } else {
+        "v1/decision_document"
+    };
+    let response: Value = client.get_bounded(resource, DOCUMENT_LIMIT)?;
     let withheld = response["withheld"]
         .as_u64()
         .ok_or("Keeper decision export lacks a visibility count")?;
     if (withheld > 0 || response["partial"] == true) && !options.contains_key("--partial") {
         return Err(format!("Keeper profile received a partial document ({withheld} decision rows withheld); use --partial to export the visible rows"));
     }
-    let document = response["document"]
-        .as_str()
-        .ok_or("Keeper response does not contain a decision document")?;
+    if !options.contains_key("--partial") && response["partial"].as_bool() != Some(false) {
+        return Err("Keeper decision document is missing visibility information".into());
+    }
     if response["import_id"].is_null() {
         return Err("Keeper has no decision import to export".into());
     }
+    let document = if archive {
+        let bytes = response["archived_document"]
+            .as_str()
+            .ok_or("Keeper response does not contain a verified receipt")?;
+        if withheld != 0 || response["blob_sha256"] != digest(bytes.as_bytes()) {
+            return Err("Keeper archived bytes do not match a complete verified receipt".into());
+        }
+        log_text(bytes.as_bytes())?
+    } else {
+        let document = response["document"]
+            .as_str()
+            .ok_or("Keeper response does not contain a decision document")?;
+        DecisionLog::parse(document)?;
+        document
+    };
     match options.get("--out") {
         Some(path) => {
             crate::atomic::write_keeping_permissions(Path::new(path), document.as_bytes())

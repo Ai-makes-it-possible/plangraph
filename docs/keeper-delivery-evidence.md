@@ -3,6 +3,11 @@
 The [Keeper batch graph](keeper-operations.md#batch-graph-reads) validates
 delivery changes against PostgreSQL rows before committing a batch.
 Native daemon startup installs the graph hooks before the first HTTP request can arrive.
+Decision-backed batch closes and merged closes check cited and discovered rows
+against both views of the pinned decision document before using them as evidence.
+A claimed Keeper close checks the historical decision token and records the
+digest of the complete stored row. Premise reconfirmation checks its cited
+row in the same pinned decision view.
 
 For [question references](keeper/question-parts.md#batch-rehomes), Keeper
 collects Git evidence for possible destination projects before the batch runs.

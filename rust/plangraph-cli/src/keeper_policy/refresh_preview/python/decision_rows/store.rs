@@ -1,7 +1,8 @@
 //! Decision ledger storage and document assembly on the caller's transaction.
 use super::super::{Object, Python, Result};
 use super::keeper;
-use crate::decision_ledger::row_cells;
+use crate::decision_ledger::{physical_body, row_cells, DecisionLog};
+use pg_worker_core::review_split::decision_segments;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +23,7 @@ pub(super) struct NewRow<'a> {
 }
 
 /// The import and append positions of one committed document.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 pub(in crate::keeper_policy::refresh_preview) struct Head {
     pub import_id: Option<i64>,
     pub seq: i64,
@@ -241,23 +242,89 @@ pub(in crate::keeper_policy::refresh_preview) fn document(
     conn: &Object<'_>,
     at: &Head,
 ) -> Result<String> {
+    document_with_boundary(py, conn, at).map(|(document, _)| document)
+}
+
+/// Return the immutable document and byte offset of the sequence-ordered append block.
+pub(super) fn document_with_boundary(
+    py: &Python,
+    conn: &Object<'_>,
+    at: &Head,
+) -> Result<(String, usize)> {
     let sql = "WITH base AS (
         SELECT line_no,line FROM decision_import_lines WHERE import_id=(
             SELECT COALESCE(base_import_id,id) FROM decision_imports WHERE id=?)
     ), boundary AS (
         SELECT COALESCE(MIN(line_no) FILTER (WHERE left(line,4)='|---'),MAX(line_no),0) AS line_no FROM base
+    ), front AS (
+        SELECT COALESCE(string_agg(line,'' ORDER BY b.line_no),'') AS prefix
+        FROM base b,boundary a WHERE b.line_no<=a.line_no
     )
-    SELECT to_json(
-        COALESCE((SELECT string_agg(line,'' ORDER BY b.line_no) FROM base b,boundary a WHERE b.line_no<=a.line_no),'')
+    SELECT json_build_array(
+        prefix
         || COALESCE((SELECT string_agg(line || E'\\n','' ORDER BY seq DESC) FROM decision_rows WHERE seq<=?),'')
-        || COALESCE((SELECT string_agg(line,'' ORDER BY b.line_no) FROM base b,boundary a WHERE b.line_no>a.line_no),'')
-    )::text";
+        || COALESCE((SELECT string_agg(line,'' ORDER BY b.line_no) FROM base b,boundary a WHERE b.line_no>a.line_no),''),
+        octet_length(prefix)
+    )::text FROM front";
     select(
         py,
         conn,
         sql,
         &[&py.int(at.import_id.unwrap_or(0))?, &py.int(at.seq)?],
     )
+}
+
+/// Associate hidden occurrences with their stored sequence at the exact render offset.
+pub(super) fn hidden_appends(
+    log: &DecisionLog<'_>,
+    mut at: usize,
+    rows: &[Entry],
+) -> BTreeSet<i64> {
+    let mut physical = log
+        .shared_physical_lines()
+        .scan(0, |offset, (line, visible)| {
+            let start = *offset;
+            *offset += line.len();
+            Some((start, line, visible))
+        })
+        .peekable();
+    let mut hidden = BTreeSet::new();
+    for row in rows.iter().rev() {
+        while physical.peek().is_some_and(|(start, _, _)| *start < at) {
+            physical.next();
+        }
+        if !physical.peek().is_some_and(|(start, line, visible)| {
+            *visible && *start == at && line.strip_suffix('\n') == Some(row.line.as_str())
+        }) {
+            hidden.insert(row.seq);
+        }
+        at += row.line.len() + 1;
+    }
+    hidden
+}
+
+/// Require the physical insertion point to be in a visible decision table.
+pub(super) fn append_table_headers<'a>(log: &DecisionLog<'a>) -> Option<[&'a str; 2]> {
+    use pg_worker_core::review_split::{decision_segments, legacy_decision_prose};
+    let mut header = "";
+    let mut end = 0;
+    for (raw, prose) in log.physical_lines() {
+        end += raw.len();
+        if raw.starts_with("|---") {
+            let separator = (raw.ends_with('\n') && prose).then(|| physical_body(raw))?;
+            let lines = decision_segments(&log.raw()[..end]).map(|(line, _)| line);
+            let [historical_header, historical_separator] = legacy_decision_prose(lines)
+                .fold([None, None], |[_, last], line| [last, Some(line)]);
+            return historical_separator
+                .is_some_and(|line| std::ptr::eq(line, separator))
+                .then_some([header, historical_header?]);
+        }
+        let line = if prose { physical_body(raw) } else { "" };
+        if !line.starts_with("    ") && !line.starts_with('\t') {
+            header = line;
+        }
+    }
+    None
 }
 
 /// Return the ordered append-only changes following a bookmark.
@@ -271,14 +338,12 @@ pub(super) fn since(py: &Python, conn: &Object<'_>, first: i64, last: i64) -> Re
     )
 }
 
-/// Index legacy row spellings by the id normalized by evidence readers.
-pub(super) fn indexed(log: &str) -> BTreeMap<String, Vec<&str>> {
+/// Index physical occurrences, including examples and rows in an unclosed historical fence.
+fn indexed(log: &str) -> BTreeMap<String, Vec<&str>> {
     let mut rows = BTreeMap::<_, Vec<_>>::new();
-    for line in log.split_inclusive('\n') {
+    for line in log.split_terminator('\n') {
         if let Some((id, _)) = row_cells(line) {
-            rows.entry(canonical(id))
-                .or_default()
-                .push(line.strip_suffix('\n').unwrap_or(line));
+            rows.entry(canonical(id)).or_default().push(line);
         }
     }
     rows
@@ -299,10 +364,18 @@ pub(in crate::keeper_policy::refresh_preview) fn missing(
     expected: &str,
     candidate: &str,
 ) -> Vec<String> {
-    let candidate = indexed(candidate);
-    indexed(expected)
-        .into_iter()
-        .filter_map(|(id, lines)| (candidate.get(&id) != Some(&lines)).then(|| format!("D-{id}")))
+    differing_ids(&indexed(expected), &indexed(candidate))
+}
+
+/// Compare exact bytes and multiplicity using already indexed documents.
+fn differing_ids(
+    expected: &BTreeMap<String, Vec<&str>>,
+    candidate: &BTreeMap<String, Vec<&str>>,
+) -> Vec<String> {
+    expected
+        .iter()
+        .filter(|(id, lines)| candidate.get(*id) != Some(*lines))
+        .map(|(id, _)| format!("D-{id}"))
         .collect()
 }
 
@@ -311,17 +384,24 @@ pub(super) fn carried_rows<'a>(
     before: &str,
     log: &'a str,
 ) -> std::result::Result<Vec<NewRow<'a>>, String> {
-    let missing = missing(before, log);
+    let visible = DecisionLog::parse(log)?;
+    let existing = indexed(before);
+    let physical = indexed(log);
+    let missing = differing_ids(&existing, &physical);
     if !missing.is_empty() {
         return Err(format!(
             "decision import conflicts with {}",
             missing.join(", ")
         ));
     }
-    let existing = indexed(before);
     let mut carried = Vec::new();
-    let mut carried_ids = BTreeSet::new();
-    for line in log.split_inclusive('\n') {
+    let mut logical_counts = BTreeMap::new();
+    for (line, _) in decision_segments(log) {
+        if let Some((id, _)) = row_cells(line) {
+            *logical_counts.entry(canonical(id)).or_insert(0) += 1;
+        }
+    }
+    for line in visible.lines() {
         let Some((id, project)) = row_cells(line) else {
             continue;
         };
@@ -329,7 +409,11 @@ pub(super) fn carried_rows<'a>(
         if existing.contains_key(&key) {
             continue;
         }
-        if key == "0" || !carried_ids.insert(key) {
+        let Some([stored]) = physical.get(&key).map(Vec::as_slice) else {
+            return Err(format!("invalid or repeated carried row D-{id}"));
+        };
+        if key == "0" || logical_counts[&key] != 1 || !std::ptr::eq(stored.as_ptr(), line.as_ptr())
+        {
             return Err(format!("invalid or repeated carried row D-{id}"));
         }
         let id = if id.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -343,7 +427,7 @@ pub(super) fn carried_rows<'a>(
         carried.push(NewRow {
             id,
             project,
-            line: line.strip_suffix('\n').unwrap_or(line),
+            line: stored,
             kind: "carried",
             digest: None,
         });
@@ -377,4 +461,60 @@ pub(super) fn insert(py: &Python, conn: &Object<'_>, row: NewRow<'_>, actor: &st
             &py.text(actor)?,
         ],
     )
+}
+
+#[cfg(test)]
+mod occurrence_tests {
+    use super::*;
+
+    /// Logical line boundaries cannot discard bytes or introduce another archived occurrence.
+    #[test]
+    fn carry_forward_keeps_a_complete_row_with_a_unicode_separator() {
+        let row = "| D-42 | demo | First sentence.\u{2028}Second sentence. | operator | |";
+        let input = format!("{row}\n");
+        let carried = carried_rows("", &input).unwrap();
+        assert_eq!((carried[0].id, carried[0].line), (Some(42), row));
+        let duplicate = format!("{input}~~~\nexample\u{2028}| D-042 | demo | example |\n~~~\n");
+        assert_eq!(
+            carried_rows("", &duplicate).err().as_deref(),
+            Some("invalid or repeated carried row D-42")
+        );
+        let fragment = "example\u{2028}| D-43 | demo | not a physical row |\n";
+        assert!(carried_rows("", fragment).is_err());
+    }
+
+    /// The stored sequence refers to its own rendered occurrence, even if the bytes repeat.
+    #[test]
+    fn hidden_append_mapping_uses_the_exact_render_offset() {
+        let row = "| D-42 | other | fixture | holder | why |";
+        let entries = [Entry {
+            seq: 1,
+            line: row.into(),
+        }];
+        let prefix = "~~~\r\n```\r\n|---|---|---|---|---|\r\n";
+        let text = format!("{prefix}{row}\n```\r\n~~~\r\n{row}\r\n");
+        let log = DecisionLog::parse(&text).unwrap();
+        assert_eq!(
+            hidden_appends(&log, prefix.len(), &entries),
+            BTreeSet::from([1])
+        );
+        let prefix = "|---|---|---|---|---|\n";
+        let text = format!("{prefix}{row}\n~~~\n```\n{row}\n```\n~~~\n");
+        let log = DecisionLog::parse(&text).unwrap();
+        assert!(hidden_appends(&log, prefix.len(), &entries).is_empty());
+    }
+
+    /// A fenced occurrence reserves its ID even when the historical base cannot be parsed.
+    #[test]
+    fn physical_import_ids_include_quoted_and_unclosed_rows() {
+        let old = "~~~\n| D-42 | demo | Old example. |\n";
+        let repaired = format!("{old}~~~\n");
+        assert!(carried_rows(old, &repaired).unwrap().is_empty());
+        let reused = format!("| D-042 | demo | New decision. |\n{repaired}");
+        assert_eq!(missing(old, &reused), ["D-42"]);
+        assert_eq!(
+            carried_rows(old, &reused).err().as_deref(),
+            Some("decision import conflicts with D-42")
+        );
+    }
 }

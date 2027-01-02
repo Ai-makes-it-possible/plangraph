@@ -2,6 +2,7 @@
 use super::accept::{self, AcceptGate};
 use super::finish::{self, Finish, Host, RealHost};
 use super::finish_row::{self as rows, DECISIONS_LOG};
+use super::go_publish_snapshot::{decision_snapshot, decision_tip, DATA_GIT_TIMEOUT};
 use super::go_verify::{self, Computed, Evidence, Pins, Replay};
 use super::tick_forge::{Forge, LandingForge};
 use super::train::{Manifest, PartIn};
@@ -12,13 +13,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
-
-const DATA_GIT_TIMEOUT: Duration = Duration::from_secs(60);
-
-#[path = "go_publish_snapshot.rs"]
-mod snapshot;
-use snapshot::{decision_snapshot, decision_tip};
 
 /// Collect actual READY, replay, CI and item evidence and publish through the existing data PR path.
 pub(super) fn run(
@@ -157,8 +151,7 @@ pub(super) fn run(
                 evidence.pr, evidence.head
             ));
         }
-        let decision = rows::next_decision(&[&text]);
-        let table_row = rows::table_row(decision, project, &cell);
+        let (decision, table_row) = new_log_row(&text, project, &cell);
         let branch = row_branch(decision, evidence.pr, &tip, &table_row);
         let mut revalidate = |host: &mut dyn Host| {
             if decision_tip(&f.data_repo)? != tip {
@@ -202,6 +195,12 @@ pub(super) fn run(
         }
     }
     Err("go-publish: decisions main moved during three publications".into())
+}
+
+/// Allocate a GO row from the complete protected log, including quoted IDs.
+fn new_log_row(log: &str, project: &str, cell: &str) -> (u64, String) {
+    let decision = rows::next_decision(&[log]);
+    (decision, rows::table_row(decision, project, cell))
 }
 
 /// Format the exact authorization identity with the canonical GO key block.

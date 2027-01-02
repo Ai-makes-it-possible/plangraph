@@ -16,7 +16,7 @@ keeper item and lane handoff to identify the build L1.
 3. **Write** `QUESTIONS.md` Q-NNN: question, research pointer, options, default, what it blocks, deadline (about 12 h), reversible yes or no.
 4. **Ask interactively** (operator order 2026-09-28): AskUserQuestion with the default first, marked "(Recommended)". Batch all open questions into one call (4 or fewer). Heartbeats pause while it is open (D-031), so ask only while the operator is active; otherwise use the digest and one PushNotification if it blocks work.
 5. **Answer**:
-   - Log it in docs/decisions-log.md (`by operator`), update the matching rule in DECISIONS.md and remove the Q from QUESTIONS.md.
+   - Run `plangraph decision record --data-repo "$ROUTER_HOME/.." --project PROJECT --by operator --text DECISION --why EVIDENCE`, update the matching rule in DECISIONS.md and remove the Q from QUESTIONS.md.
    - SendMessage the answer to the asking agent (and to the build L1 named in the lane handoff if it changes lanes).
    - Commit and push.
 6. **Unanswered at the deadline**: if reversible, accept the default and log it. If not, keep asking.

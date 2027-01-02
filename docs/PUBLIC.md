@@ -49,7 +49,7 @@ repo and point the keeper at it; every site-specific path is a field of that fil
 | `snapshot` | where `plan.snapshot.json` is rewritten after every write |
 | `repos` | `{project: working-tree path}` for the git verifier |
 | `runs_dir` | `run-record` job directories |
-| `decisions_file` | the `DECISIONS.md` the `decision` verifier reads |
+| `decisions_file` | the protected decision log for log-source verification, import and Keeper startup proof |
 | `ci` | `{project: "owner/repo" or "none"}` |
 | `batch_roots` | directories `close_on_decision` may read batch files from |
 | `bind`, `default_lease` | listen address, claim lease seconds |

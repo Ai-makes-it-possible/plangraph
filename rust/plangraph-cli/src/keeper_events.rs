@@ -131,8 +131,24 @@ impl Client {
         path: &str,
         limit: u64,
     ) -> Result<T, String> {
-        let mut response = self.request(path).call().map_err(request_error)?;
+        let mut response = self
+            .request(path)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .map_err(request_error)?;
+        let status = response.status().as_u16();
         let reader = response.body_mut().with_config().limit(u64::MAX).reader();
+        if !(200..300).contains(&status) {
+            let message: Option<Value> = bounded_json(reader, limit).ok();
+            return Err(
+                match message.as_ref().and_then(|body| body["msg"].as_str()) {
+                    Some(reason) => format!("keeper returned HTTP {status}: {reason}"),
+                    None => format!("keeper returned HTTP {status}"),
+                },
+            );
+        }
         bounded_json(reader, limit).map_err(|error| match error {
             JsonInputError::Read => "cannot read keeper response".into(),
             JsonInputError::TooLarge => {

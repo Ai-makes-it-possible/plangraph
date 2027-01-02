@@ -105,22 +105,7 @@ def _review_text_from_log(live_log: str) -> str:
     return text if event_log else live_log
 
 def _operator_order(reason):
-    """D-5874: only an indexed operator order may exempt an override."""
-    match = re.match(r"^(D-[0-9]+) operator\b", reason) if isinstance(reason, str) else None
-    if not match:
-        return False
-    data_dir = os.environ.get("PG_DATA_DIR")
-    if not data_dir:
-        raise ValueError("PG_DATA_DIR_UNSET: operator decision authority requires PG_DATA_DIR")
-    data = Path(data_dir)
-    try:
-        rows = [line.split("\t") for line in
-                (data / "router/decisions-index.tsv").read_text("utf-8").splitlines()]
-    except (OSError, UnicodeError):
-        return False
-    rows = [row for row in rows if row[0].strip() == match[1]]
-    return (len(rows) == 1 and len(rows[0]) >= 2
-            and rows[0][1].strip().lower() == "operator")
+    return json.loads(subprocess.run(["plangraph", "decision", "review-seat-order"], input=json.dumps(reason, default=str), capture_output=True, text=True, check=True, timeout=210).stdout)
 
 def check_record_permissions(path, metadata=None):
     """Refuse records writable by an unrelated POSIX user."""
@@ -405,7 +390,6 @@ def snapshot_item(item, records_dir=None, git=None):
 def eligible_records(item, records_dir, known_keys=()):
     """Pure local discovery: return (eligible records, rejection reasons).
     Schema/ownership checks cannot exclude fabrication by a malicious same-uid writer.
-    No network, writes, tokens, or keeper mutations occur here.
     """
     from seat_verdict import KNOWN_FAMILIES, model_family, parse_verdict
     head, writers = item.get("head_sha"), item.get("writer_families")

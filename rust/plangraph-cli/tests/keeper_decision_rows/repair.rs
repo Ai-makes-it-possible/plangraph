@@ -2,6 +2,154 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+/// A quoted finished GO still reserves its binding before a new ID can be allocated.
+#[test]
+fn quoted_finished_go_refuses_another_allocation() {
+    let head = "a".repeat(40);
+    let go = format!("GO #7 GO-HEAD {head} merged as {head} (CI 8 green) GO-KEYS [demo:ITEM]");
+    let log = format!("{HEADER}~~~\n| D-42 | demo | {go} | fixture | |\n~~~\n");
+    let (root, commit) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &log))) else {
+        return;
+    };
+    let mut request = decision(&go.replace("CI 8", "CI 9"));
+    request["kind"] = json!("go");
+    keeper.refusal(
+        "decision_rows",
+        request,
+        false,
+        409,
+        "different finished GO",
+    );
+    assert_eq!(keeper.json("decision_document?since=0", None)["seq"], 0);
+}
+
+/// Occurrences reserved by the physical base remain reserved when a new row is carried.
+#[test]
+fn carry_forward_refuses_reuse_of_an_id_from_a_fenced_base_row() {
+    let base = format!("{HEADER}~~~\n| D-42 | demo | Example only. | fixture | |\n~~~\n");
+    let (root, commit) = log_repo(base.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &base))) else {
+        return;
+    };
+    let saved = keeper.json("decision_rows", Some(decision("Keep the native row.")));
+    let old = keeper.json("decision_document", None);
+    let candidate = old["document"].as_str().unwrap().replacen(
+        HEADER,
+        &format!("{HEADER}| D-042 | demo | Reused ID. | fixture | |\n"),
+        1,
+    );
+    let commit = protect(root.path(), &candidate);
+    keeper.refusal(
+        "decision_import",
+        stage(&keeper, &commit, &candidate),
+        false,
+        409,
+        "D-42",
+    );
+    assert_eq!(keeper.json("decision_document", None), old);
+    assert_eq!(old["seq"], saved["seq"]);
+}
+
+/// A malformed historical receipt refuses both reads and admits an exact delimiter repair.
+#[test]
+fn exact_fence_repair_preserves_native_rows_and_restores_incremental_reads() {
+    let stable = "| D-42 | demo | Historical bytes. | fixture | |\n";
+    let good = format!("{HEADER}~~~\n{stable}~~~\n");
+    let (root, commit) = log_repo(good.as_bytes());
+    let Some(mut keeper) = ledger(root.path(), "keeper", Some((&commit, &good))) else {
+        return;
+    };
+    let saved = keeper.json("decision_rows", Some(decision("Keep the native row.")));
+    let snapshot = keeper.json("decision_document", None);
+    let expected = snapshot["document"].as_str().unwrap();
+    let seq = saved["seq"].as_i64().unwrap();
+    let caught_up = format!("decision_document?since={seq}");
+    assert_eq!(keeper.json(&caught_up, None)["rows"], json!([]));
+    assert_eq!(keeper.json(&caught_up, None)["rows"], json!([]));
+    let broken = format!("{HEADER}~~~\n{stable}");
+    let historical: i64 = keeper.admin.query_one(
+        "INSERT INTO decision_imports (commit_sha,blob_sha256,line_count,next_id,imported_by,highest_seq)
+         VALUES ($1,$2,$3,9100,'fixture-router',$4) RETURNING id",
+        &[&commit, &hash(&broken), &(broken.lines().count() as i64), &seq],
+    ).unwrap().get(0);
+    for (no, line) in (1i64..).zip(broken.split_inclusive('\n')) {
+        keeper
+            .admin
+            .execute(
+                "INSERT INTO decision_import_lines VALUES ($1,$2,$3)",
+                &[&historical, &no, &line],
+            )
+            .unwrap();
+    }
+    for query in ["decision_document", "decision_document?since=0", &caught_up] {
+        let mut result = keeper.call(query, None, None, false);
+        assert_eq!(result.status(), 503);
+        let response: Value = result.body_mut().read_json().unwrap();
+        assert!(
+            response["msg"]
+                .as_str()
+                .unwrap()
+                .contains("unclosed code fence"),
+            "{response}"
+        );
+    }
+    let edited = expected.replace("Historical bytes.", "Changed history.");
+    let edited_commit = protect(root.path(), &edited);
+    keeper.refusal(
+        "decision_import",
+        stage(&keeper, &edited_commit, &edited),
+        false,
+        409,
+        "D-42",
+    );
+    let bad = format!("Extra prose\n{expected}");
+    let bad_commit = protect(root.path(), &bad);
+    keeper.refusal(
+        "decision_import",
+        stage(&keeper, &bad_commit, &bad),
+        false,
+        409,
+        "bytes preceding the unclosed fence",
+    );
+    let activated = expected.replace("~~~\n", "");
+    let activated_commit = protect(root.path(), &activated);
+    keeper.refusal(
+        "decision_import",
+        stage(&keeper, &activated_commit, &activated),
+        false,
+        409,
+        "operator disposition",
+    );
+    let repaired_commit = protect(root.path(), expected);
+    let receipt = keeper.json(
+        "decision_import",
+        Some(stage(&keeper, &repaired_commit, expected)),
+    );
+    assert_eq!(receipt["next_id"], 9100);
+    assert_ne!(receipt["import_id"], historical);
+    let after = keeper.json("decision_document", None);
+    assert_eq!(after["seq"], seq);
+    assert_eq!(after["document"], expected);
+    assert_eq!(
+        keeper.json("decision_document?since=0", None)["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let native = keeper
+        .admin
+        .query_one(
+            "SELECT id,kind,recorded_by FROM decision_rows WHERE seq=$1",
+            &[&seq],
+        )
+        .unwrap();
+    assert_eq!(native.get::<_, i64>(0), saved["id"].as_i64().unwrap());
+    assert_eq!(native.get::<_, String>(1), "decision");
+    assert_eq!(native.get::<_, String>(2), "fixture-router");
+}
+
 /// A finished GO is idempotent across clocks and blocks changed evidence until withdrawal.
 #[test]
 fn two_finished_go_requests_at_different_minutes_reuse_the_same_row() {
@@ -248,6 +396,31 @@ fn remote_reservation_floor_includes_large_ref_listings() {
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["next_id"], 28000);
+}
+
+/// The import preview counts a quoted ID for allocation and leaves it out of the row count.
+#[test]
+fn import_preview_allocates_above_the_highest_quoted_id() {
+    let log = format!("{HEADER}~~~\n| D-9100 | demo | Quoted example. | fixture | |\n~~~\n");
+    let (root, head) = log_repo(log.as_bytes());
+    let output = preview(root.path(), &head);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["next_id"], 9101);
+    assert_eq!(report["rows"], 0);
+}
+
+/// Keeper recomputes the floor from the protected log even when a client sends a lower one.
+#[test]
+fn keeper_import_allocates_above_the_highest_quoted_id() {
+    let log = format!("{HEADER}~~~\n| D-9100 | demo | Quoted example. | fixture | |\n~~~\n");
+    let (root, head) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "log", None) else {
+        return;
+    };
+    let request = stage(&keeper, &head, &log);
+    let receipt = keeper.json("decision_import", Some(request));
+    assert_eq!(receipt["next_id"], 9101);
 }
 
 /// An all-project L1 may archive the protected floor but cannot raise it.

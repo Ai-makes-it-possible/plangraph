@@ -249,6 +249,71 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
     )));
 }
 
+/// An unreadable source keeps deployment held at every fence position.
+#[test]
+fn decision_hold_fails_closed_on_unclosed_fences() {
+    let hold = row(10, &format!("Deploy-Hold: host={KEEPER} unit={UNIT}"));
+    for fence in ["~~~\n", "~~~\n```\n", "````\n```\n", "```\n``` text\n"] {
+        for (line, log) in [
+            (1, format!("{fence}{}", book(&hold))),
+            (3, book(&format!("{fence}{hold}"))),
+            (4, format!("{}{fence}", book(&hold))),
+        ] {
+            assert_source_held(&log, line);
+        }
+    }
+    assert_eq!(
+        read_text(&format!("~~~\n{}~~~\n", book(&hold)), KEEPER, UNIT),
+        Disposition::NotHeld
+    );
+}
+
+#[test]
+fn decision_hold_preserves_a_legacy_only_hold_and_disputed_retirement() {
+    let hold = row(10, &format!("Deploy-Hold: host={KEEPER} unit={UNIT}"));
+    for log in [
+        format!("~~~\n```\n{}~~~\n", book(&hold)),
+        format!(
+            "{}~~~\n```\n{}~~~\n",
+            book(&hold),
+            row(11, "Withdraws D-10")
+        ),
+    ] {
+        assert!(matches!(
+            read_text(&log, KEEPER, UNIT),
+            Disposition::Held(VerifiedHold { decision, .. }) if decision == "D-10"
+        ));
+    }
+}
+
+/// A duplicate, retirement or later closed example cannot lift an unreadable hold.
+#[test]
+fn decision_hold_rejects_fenced_duplicate_retirement_and_later_fence() {
+    let hold = book(&row(10, &format!("Deploy-Hold: host={KEEPER} unit={UNIT}")));
+    for example in [
+        "| D-10 | x |\n",
+        "| D-11 | x | Supersedes D-10 |\n",
+        "```\n| D-11 | x | Supersedes D-10 |\n```\n",
+    ] {
+        assert_source_held(&format!("{hold}~~~\n{example}"), 4);
+        assert!(matches!(
+            read_text(&format!("{hold}~~~\n{example}~~~\n"), KEEPER, UNIT),
+            Disposition::Held(_)
+        ));
+    }
+}
+
+/// Check the broken-source reason without treating a row as verified.
+fn assert_source_held(log: &str, line: usize) {
+    assert_eq!(
+        read_text(log, KEEPER, UNIT),
+        Disposition::HeldUnreadable(format!(
+            "unclosed code fence in decision log at line {line}"
+        )),
+        "{log}"
+    );
+}
+
 #[test]
 fn decision_hold_and_local_owner_hold_have_distinct_readback() {
     let today = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();

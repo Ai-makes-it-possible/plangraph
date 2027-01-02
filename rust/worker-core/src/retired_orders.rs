@@ -1,7 +1,7 @@
 //! Select unstarted work backed by verified operator decisions.
 use chrono::DateTime;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const TWO_DAYS: i64 = 48 * 60 * 60;
 
@@ -13,17 +13,30 @@ pub struct Order {
 }
 
 /// Extract unique entries with an OPERATOR authority token from a named By column.
-fn operator_decisions(text: &str) -> BTreeSet<String> {
-    let mut author_column = None;
-    let mut code = false;
-    let mut seen = BTreeSet::new();
-    let mut operator = BTreeSet::new();
-    for line in text.lines() {
+fn operator_decisions(text: &str) -> Result<BTreeSet<String>, String> {
+    let mut fenced = false;
+    let historical = text.lines().filter(|line| {
         let line = line.trim();
         if line.starts_with("```") || line.starts_with("~~~") {
-            code = !code;
+            fenced = !fenced;
         }
-        if code || !line.starts_with('|') {
+        !fenced
+    });
+    let historical = operator_occurrences(historical);
+    let validated = operator_occurrences(crate::review_split::decision_lines(text)?.into_iter());
+    Ok(validated
+        .into_iter()
+        .filter_map(|(id, occurrence)| (historical.get(&id) == Some(&occurrence)).then_some(id))
+        .collect())
+}
+
+fn operator_occurrences<'a>(lines: impl Iterator<Item = &'a str>) -> BTreeMap<String, usize> {
+    let mut author_column = None;
+    let mut seen = BTreeSet::new();
+    let mut operator = BTreeMap::new();
+    for line in lines {
+        let line = line.trim();
+        if !line.starts_with('|') {
             continue;
         }
         let cols: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
@@ -51,7 +64,7 @@ fn operator_decisions(text: &str) -> BTreeSet<String> {
                     .any(|token| token.trim().eq_ignore_ascii_case("operator"))
             })
         {
-            operator.insert((*id).to_owned());
+            operator.insert((*id).to_owned(), line.as_ptr() as usize);
         }
     }
     operator
@@ -73,7 +86,7 @@ fn evidence_time(evidence: &Value, authorities: &BTreeSet<String>) -> Option<(i6
 
 /// Find work with a verified operator order and no recorded start.
 pub fn unstarted(snapshot: &Value, decision_log: &str, now: i64) -> Result<Vec<Order>, String> {
-    let authorities = operator_decisions(decision_log);
+    let authorities = operator_decisions(decision_log)?;
     let items = snapshot["items"]
         .as_array()
         .ok_or("retirement snapshot has no items")?;
@@ -115,4 +128,19 @@ pub fn unstarted(snapshot: &Value, decision_log: &str, now: i64) -> Result<Vec<O
             })
         })
         .collect())
+}
+
+#[cfg(test)]
+#[test]
+fn operator_order_requires_exact_visibility_and_uniqueness_in_both_views() {
+    let header = "| Id | Project | Decision | By |\n";
+    let row = "| D-42 | demo | Start this lane. | operator |\n";
+    assert_eq!(
+        operator_decisions(&format!("{header}{row}")).unwrap(),
+        BTreeSet::from(["D-42".into()])
+    );
+    let duplicate = format!("{header}{row}~~~\n```\n{row}~~~\n");
+    assert!(operator_decisions(&duplicate).unwrap().is_empty());
+    let hidden = format!("{header}~~~\n```\n~~~\n{row}");
+    assert!(operator_decisions(&hidden).unwrap().is_empty());
 }

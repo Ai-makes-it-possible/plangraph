@@ -84,8 +84,18 @@ pub fn changelog_line(decision: u64, project: &str, go: &Go) -> String {
 
 /// The decisions log with `row` as the newest entry: right below the first table's separator.
 pub fn insert_row(log: &str, row: &str) -> Result<String, String> {
-    insert_at(log, row, |line| line.starts_with("|---"), true)
-        .ok_or_else(|| format!("{DECISIONS_LOG} has no decision table"))
+    let parsed = crate::decision_ledger::DecisionLog::parse(log)?;
+    let (separator, visible) = parsed
+        .shared_physical_lines()
+        .find(|(line, _)| line.starts_with("|---"))
+        .ok_or_else(|| format!("{DECISIONS_LOG} has no decision table"))?;
+    if !visible || !separator.ends_with('\n') {
+        return Err(format!(
+            "the readers of {DECISIONS_LOG} would refuse the row"
+        ));
+    }
+    Ok(insert_at(log, row, |line| line.starts_with("|---"), true)
+        .expect("separator verified above"))
 }
 
 /// The changelog with `line` as the newest entry: above the first `- ` entry.

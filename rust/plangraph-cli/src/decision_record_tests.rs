@@ -11,6 +11,19 @@ use std::time::Duration;
 const LOG: &str =
     "# Decisions log\n\n| id | project | decision | by | why |\n|---|---|---|---|---|\n| D-7170 | plangraph | old row | operator |  |\n";
 
+#[test]
+fn decision_record_refuses_a_legacy_hidden_table_before_reservation() {
+    let fx = Fixture::new(&format!("~~~\n```\n~~~\n{LOG}"));
+    let before = git(&fx.origin(), &["show-ref"]);
+    let (code, report) = record(&fx.request("fixture"), &mut fx.host());
+    assert_ne!(code, 0, "{report}");
+    assert_eq!(git(&fx.origin(), &["show-ref"]), before);
+
+    let safe = Fixture::new(&format!("~~~\nexample\n~~~\n{LOG}"));
+    let (code, report) = record(&safe.request("fixture"), &mut safe.host());
+    assert_eq!(code, 0, "{report}");
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let mut command = git_command(dir);
     let out = command.arg("-C").arg(dir).args(args).output().unwrap();
@@ -281,17 +294,62 @@ fn two_calls_at_once_get_two_ids_and_both_rows_land() {
     assert_eq!(fixture.rows("old row").len(), 1);
 }
 
+/// A closed fence hides a row from authority checks without releasing its ID.
+#[test]
+fn decision_record_allocates_above_the_highest_quoted_id() {
+    let fixture = Fixture::new(&format!("{LOG}\n~~~\n| D-9000 | demo | example |\n~~~\n"));
+    let mut host = fixture.host();
+    let (code, line) = record(&fixture.request("new decision"), &mut host);
+    assert_eq!(code, 0, "{line}");
+    assert!(line.starts_with("D-9001 on main "), "{line}");
+    assert_eq!(
+        fixture.refs("refs/decision-ids"),
+        "refs/decision-ids/D-9001"
+    );
+}
+
+/// The record command checks that its row would be visible before reserving an ID.
 #[test]
 fn a_refused_row_is_not_published() {
-    // The only table of this log sits in a code fence, where no reader counts a row.
-    let fixture = Fixture::new("# Decisions log\n\n```\n| id | a |\n|---|---|\n```\n");
-    let mut host = fixture.host();
-    let (code, line) = record(&fixture.request("first"), &mut host);
-    assert_eq!(code, 1, "{line}");
-    assert!(line.contains("readers"), "{line}");
-    assert_eq!(fixture.refs("refs/decision-ids"), "");
-    assert_eq!(fixture.refs("refs/heads"), "refs/heads/main");
-    assert!(host.pulls.lock().unwrap().all.is_empty());
+    for (log, diagnostic) in [
+        (
+            "# Decisions log\n\n```\n| id | a |\n|---|---|\n```\n",
+            "readers",
+        ),
+        (
+            "# Decisions log\n\n~~~\n```\n| id | a |\n|---|---|\n",
+            "unclosed code fence in decision log at line 3",
+        ),
+    ] {
+        let fixture = Fixture::new(log);
+        let mut host = fixture.host();
+        let (code, line) = record(&fixture.request("first"), &mut host);
+        assert_eq!(code, 1, "{line}");
+        assert!(line.contains(diagnostic), "{line}");
+        assert_eq!(fixture.refs("refs/decision-ids"), "");
+        assert_eq!(fixture.refs("refs/heads"), "refs/heads/main");
+        assert!(host.pulls.lock().unwrap().all.is_empty());
+    }
+}
+
+/// A broken source prevents reservation even when the new row would be outside the fence.
+#[test]
+fn decision_record_refuses_unclosed_fences_without_writing() {
+    for (opening, log) in crate::decision_ledger::open_fence_positions("| D-10 | demo | prior |") {
+        let fixture = Fixture::new(&log);
+        let mut host = fixture.host();
+        let (code, line) = record(&fixture.request("first"), &mut host);
+        assert_eq!(code, 1, "{line}");
+        assert!(
+            line.contains(&format!(
+                "unclosed code fence in decision log at line {opening}"
+            )),
+            "{line}"
+        );
+        assert_eq!(fixture.refs("refs/decision-ids"), "");
+        assert_eq!(fixture.refs("refs/heads"), "refs/heads/main");
+        assert!(host.pulls.lock().unwrap().all.is_empty());
+    }
 }
 
 #[test]

@@ -21,13 +21,14 @@ static WRITE: MethodDef = method(c"native_decision_write", write);
 const SNAPSHOT: &str = "_native_decision_snapshot";
 
 /// The verbs whose whole request shares one document.
-const SHARED: [&str; 10] = [
+const SHARED: [&str; 11] = [
     "apply_ops",
     "add_evidence",
     "add_evidence_router",
     "close_on_decision",
     "close_merged",
     "reopen",
+    "reconfirm",
     "answer",
     "withdraw_review",
     "waive_second_family",
@@ -38,6 +39,10 @@ const SHARED: [&str; 10] = [
 #[derive(Default)]
 struct Scope {
     adapter: usize,
+    /// The sole decision this verb verifies in its pinned document.
+    decision: Option<String>,
+    /// These verbs also discover evidence IDs while reading their pinned document.
+    check_rows: bool,
     /// The commit of origin/main whose document this request read.
     head: Option<String>,
     /// The class of the strict read that just failed, for the lenient read behind it.
@@ -67,6 +72,7 @@ pub(in crate::keeper_policy::refresh_preview) fn install(
     config: &Object<'_>,
 ) -> Result<()> {
     ledger::install(py, config)?;
+    super::oversight::bind(py, config)?;
     let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
     wrap(py, &handler, "_handle", &HANDLE)?;
     wrap(py, &handler, "_write", &WRITE)?;
@@ -137,9 +143,15 @@ fn begin(py: &Python, handler: &Object<'_>, verb: &Object<'_>, body: &Object<'_>
     {
         return Ok(());
     }
+    let decision = named_decision(py, &verb, body)?;
     enter(handler, &adapter)?;
     SCOPE.set(Some(Scope {
         adapter: adapter.value as usize,
+        decision,
+        check_rows: matches!(
+            verb.as_str(),
+            "apply_ops" | "close_merged" | "close_on_decision"
+        ),
         ..Scope::default()
     }));
     // A body that cannot be judged is not read ahead; the verb's own read is checked all the same.
@@ -151,6 +163,52 @@ fn begin(py: &Python, handler: &Object<'_>, verb: &Object<'_>, body: &Object<'_>
             Ok(())
         }
     }
+}
+
+/// Name the decision only when the verb uses no other decision as authority.
+fn named_decision(py: &Python, verb: &str, body: &Object<'_>) -> Result<Option<String>> {
+    let id = match verb {
+        "reconfirm" => {
+            let decision = field(py, body, "decision")?;
+            if !is_a(py, &decision, "str")? {
+                return Ok(None);
+            }
+            let pattern = py
+                .module("plangraph.keeper.context_sources")?
+                .attr("_DID_RE")?;
+            let found = pattern.method("fullmatch", &[&decision.method("strip", &[])?])?;
+            if !found.truth()? {
+                return Ok(None);
+            }
+            let digits = found.method("group", &[&py.int(1)?])?;
+            let number = py.module("builtins")?.method("int", &[&digits])?;
+            return Ok(Some(format!("D-{}", number.decode_json::<u64>()?)));
+        }
+        "answer" | "reopen" | "withdraw_review" | "waive_second_family" => {
+            field(py, body, "decision_id")?
+        }
+        "close_merged" => {
+            let id = field(py, body, "decision_id")?;
+            let seat = field(py, body, "waive_seats")?;
+            if !is_a(py, &id, "str")? {
+                return Ok(None);
+            }
+            if seat.truth()? && !says(py, &seat, &py.decode(&id)?)? {
+                return Ok(None);
+            }
+            id
+        }
+        "add_evidence" | "add_evidence_router"
+            if says(py, &field(py, body, "kind")?, "decision")? =>
+        {
+            field(py, &field(py, body, "ref")?, "id")?
+        }
+        _ => return Ok(None),
+    };
+    if !is_a(py, &id, "str")? {
+        return Ok(None);
+    }
+    Ok(Some(py.decode(&id)?).filter(|id| pg_worker_core::review_run::valid_decision(id)))
 }
 
 /// Whether the parsed body asks for something that needs the document.
@@ -191,6 +249,7 @@ fn names_a_decision(py: &Python, verb: &str, body: &Object<'_>) -> Result<bool> 
         "close_merged" => {
             Ok(named("decision_id")? || field(py, body, "waive_seats")?.value != none.value)
         }
+        "reconfirm" => named("decision"),
         "reopen" | "answer" | "withdraw_review" | "waive_second_family" => named("decision_id"),
         _ => Ok(false),
     }

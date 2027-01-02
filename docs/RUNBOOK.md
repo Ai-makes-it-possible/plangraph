@@ -54,7 +54,8 @@ A full config, with the verifier paths and the legacy/decision-close settings
      "batch_roots": ["/path/to/routing/docs/plan"]}
 
 Set `repos.decisions.path` to the decisions repository checkout, with ref
-`origin/main`; this is separate from the legacy `decisions_file` setting.
+`origin/main`. The `decisions_file` setting locates the protected log for
+log-source reads, import, and the Keeper's startup verification.
 The daemon logs one warning naming missing `repos.decisions` at startup and
 continues serving; decision closes will still refuse until it is configured.
 For a new config, the devstack writer (`tools/devstack.sh keeper`) requires
@@ -78,7 +79,14 @@ Roles: router, l1, worker, reviewer, reader, system (system is internal).
 Each token is shown once: save it to `$KEEPER/tokens/<name>.token`, mode 600.
 A reviewer whose family equals the claimant's or delegate's is refused.
 ## 3. Run
-    python -m plangraph.keeper.daemon --config "$PG_CONFIG"   # SIGTERM/SIGINT stops it
+
+`tools/devstack.sh keeper` starts the legacy log-source daemon. For a local
+decision-ledger rehearsal, apply native migration 31 to the rehearsal database,
+then use the native launcher below with the rehearsal config and cursor state.
+For the legacy local restore drill, follow the startup sequence in
+[tools/pg-drill-local.sh](../tools/pg-drill-local.sh).
+
+    plangraph keeper-policy serve-merge-refresh --config "$PG_CONFIG" --cursor-state "$KEEPER/merge-close.json"
     export PG_URL=http://127.0.0.1:8765
     export PG_TOKEN_FILE="$KEEPER/tokens/router.token"
     pg ready --brief            # one compact line per ready item
@@ -158,7 +166,7 @@ title prefix `Q:` / `OP:`, reachable through the gate `routing:PH-OPERATOR`), an
 `ANSWERS.md` entries `- <ID> <words>: <text> (D-n[, D-m])` close the item on those
 decisions (`edit` tier none -> `legacy_state in_review` -> `add_evidence decision` ->
 `close_on_decision`, `batch_ref` = the ANSWERS.md path at its sha256).  An id that already
-exists in any project is reused, never duplicated.  `decisions-log.md` is checked: an entry
+exists in any project is reused, never duplicated. The decision document is checked: an entry
 citing an unknown D-id is refused and reported, an entry without a D-id is
 skipped and reported, items gone from QUESTIONS are reported, never cancelled.  Every cited
 D-id is also pre-checked with the keeper's own parser (`DecisionsAdapter`): if that decision's
@@ -178,13 +186,21 @@ and an option whose id differs from its label slug is written `label {id}` and p
 a generated file back plans no choices edits on unchanged items. Cells are single-line and credential-masked. Status file: `{ts, mode: "archive",
 archived, written, error}`. Turning the switch on in the timer unit is a later live step.
 
-Substitute the deployed checkout path consistently in the following command,
-service, and path unit examples.
+Substitute the root of the data repository checkout for `/path/to/data-checkout`
+in the command and unit examples. Use a private directory for the decision snapshot and a stable
+filename for md-sync's diagnostic deduplication. A failed refresh must stop
+the run before it uses the previous snapshot. Export the existing router
+`PG_URL` and `PG_TOKEN_FILE` for both commands. When the configured source is
+Keeper, the snapshot and import then use the same endpoint and principal.
 
-    python3 tools/md_sync.py --questions /path/to/data-checkout/QUESTIONS.md \
-        --answers /path/to/data-checkout/ANSWERS.md \
-        --decisions /path/to/data-checkout/docs/decisions-log.md \
-        --url http://127.0.0.1:8765 --token-file ~/keeper/router.token \
+    : "${PG_URL:?Set the Keeper endpoint}" "${PG_TOKEN_FILE:?Set the router token file}"
+    umask 077
+    plangraph decision text --data-repo /path/to/data-checkout > /path/md-sync.decisions.md.new &&
+    mv -f /path/md-sync.decisions.md.new /path/md-sync.decisions.md &&
+    python3 tools/md_sync.py --questions /path/to/data-checkout/router/QUESTIONS.md \
+        --answers /path/to/data-checkout/router/ANSWERS.md \
+        --decisions /path/md-sync.decisions.md \
+        --url "$PG_URL" --token-file "$PG_TOKEN_FILE" --principal router \
         [--dry-run | --apply] [--status-file /path/md-sync.status.json]
 
 `--dry-run` (default) reads the live graph and prints the plan and counts; `--apply` posts
@@ -204,7 +220,8 @@ really landed), `skipped`, `refused`, `gone`, `redactions`, `close_skipped` (a l
 or tokens ever reach the file.  Without the flag nothing is written.
 
 Run it every 10 minutes and on change (`systemd --user`; `~/.config/systemd/user/`), with a
-directory for the status file:
+directory for the status file. Supply the same router `PG_URL` and
+`PG_TOKEN_FILE` to both commands through the service environment.
 
     mkdir -p %h/.local/share/plangraph
 
@@ -213,10 +230,12 @@ directory for the status file:
     Description=plangraph markdown import
     [Service]
     Type=oneshot
+    UMask=0077
+    ExecStartPre=/bin/sh -ec ': "$${PG_URL:?}" "$${PG_TOKEN_FILE:?}"; "%h/.local/bin/plangraph" decision text --data-repo /path/to/data-checkout > "%h/.local/share/plangraph/md-sync.decisions.md.new" && mv -f "%h/.local/share/plangraph/md-sync.decisions.md.new" "%h/.local/share/plangraph/md-sync.decisions.md"'
     ExecStart=/usr/bin/python3 %h/code/plangraph/tools/md_sync.py \
-      --questions /path/to/data-checkout/QUESTIONS.md --answers /path/to/data-checkout/ANSWERS.md \
-      --decisions /path/to/data-checkout/docs/decisions-log.md \
-      --url http://127.0.0.1:8765 --token-file %h/keeper/router.token --apply \
+      --questions /path/to/data-checkout/router/QUESTIONS.md --answers /path/to/data-checkout/router/ANSWERS.md \
+      --decisions %h/.local/share/plangraph/md-sync.decisions.md \
+      --url ${PG_URL} --token-file ${PG_TOKEN_FILE} --principal router --apply \
       --status-file %h/.local/share/plangraph/md-sync.status.json
 
     # md-sync.timer
@@ -232,10 +251,13 @@ directory for the status file:
     [Unit]
     Description=plangraph markdown import on change
     [Path]
-    PathChanged=/path/to/data-checkout/QUESTIONS.md
-    PathChanged=/path/to/data-checkout/ANSWERS.md
-    PathChanged=/path/to/data-checkout/docs/decisions-log.md
+    PathChanged=/path/to/data-checkout/router/QUESTIONS.md
+    PathChanged=/path/to/data-checkout/router/ANSWERS.md
+    PathChanged=/path/to/data-checkout/router/docs/decisions-log.md
     [Install]
     WantedBy=default.target
 
     systemctl --user daemon-reload && systemctl --user enable --now md-sync.timer md-sync.path
+
+The path unit also starts a run when the Git log changes. The timer refreshes
+the snapshot when a decision is recorded only in the Keeper.

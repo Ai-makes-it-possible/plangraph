@@ -36,25 +36,9 @@ def _row(store, item, now, decision):
 
 def _fetch_row(repo, decision):
     try:
-        subprocess.run(["git", "-C", str(repo), "fetch", "origin", "main"],
-                       check=True, capture_output=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        raise Refused("evidence_unverified", "decisions origin/main fetch failed") from None
-    try:
-        sha = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "origin/main^{commit}"],
-            check=True, capture_output=True, timeout=30).stdout.decode("ascii").strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise ValueError("invalid origin/main sha")
-        text = subprocess.run(
-            ["git", "-C", str(repo), "show", f"{sha}:{LOG_PATH}"],
-            check=True, capture_output=True, timeout=30).stdout.decode("utf-8")
+        return json.loads(subprocess.run(["plangraph", "decision", "check-claimed-close", repo, decision], capture_output=True, text=True, check=True, timeout=210).stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         raise Refused("evidence_unverified", "decisions origin/main log is unreadable") from None
-    rows = [line for line in text.splitlines() if line.startswith(f"| {decision} |")]
-    if len(rows) != 1:
-        raise Refused("evidence_unverified", "decision row missing or duplicated on origin/main")
-    return sha, rows[0]
 
 
 def _evidence(store, key, item, decision):

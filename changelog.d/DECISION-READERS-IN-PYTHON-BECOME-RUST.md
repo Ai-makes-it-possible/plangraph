@@ -1,0 +1,13 @@
+- Check spawn-base waivers against the configured decision source and refuse withdrawn rows with a diagnostic.
+- Report retiring decisions alongside selected decision text on stderr, share ID and fence handling with spawn-base checks, and retain fast-forward-only GO publication.
+- Treat an unclosed code fence as a broken decision source in Rust, keeping holds in place and refusing approvals and writes.
+- Resume the Git decision feed once the tip is repaired and count quoted IDs when allocating decision numbers.
+- Apply legacy line delimiters before parsing decision fences and refuse ambiguous or self-withdrawn spawn-base waivers.
+- Keep physical quoted IDs reserved, retain scoped retirement restrictions and verify delimiter-only repairs of malformed saved ledgers.
+- Track newly visible Git rows in bounded history pages and document recovery of approvals that require native router provenance.
+- Preserve frozen reader refusals alongside validated decision fences, retain literal recovery lines, and reuse validation for idle decision polls.
+- Keep contested holds and withdrawals effective, check scoped exports by physical occurrence, and isolate protected GO reads from local replacement objects and malformed drafts.
+- Keep Git GO authorization on complete physical rows, scope second-family waiver checks to the cited decision, and preserve decision-feed visibility across damaged history and scoped pages.
+- Retain physical GO conflicts and the historical waiver ID limit, preserve complete imported row bytes, and select decision admission and ledger regressions in CI.
+- Preserve Unicode retirement and physical row bytes, check the decisions used by closes, repair fences without replacing base bytes, and select the native Windows admission regression.
+- Check review seat overrides and oversight grants against the configured decision source, and recheck the grant before committing a local token.

@@ -142,3 +142,34 @@ fn keeper_finish_previews_applies_and_reuses_the_published_row() {
     }
     assert_eq!(sh_git(&fx.origin, &["show-ref"]), refs);
 }
+
+/// Neither finish source can reuse a row or prepare a replacement from a broken log.
+#[test]
+fn land_train_finish_duplicate_guard_refuses_unclosed_fences() {
+    let fx = fixture();
+    let f = args(&fx, true);
+    let cell = format!("GO #1347 GO-HEAD {HEAD} merged as {MERGE} (CI 47488100687 green)");
+    let row = row::table_row(7171, "plangraph", &cell);
+    for (line, log) in crate::decision_ledger::open_fence_positions(&row) {
+        let error = format!("unclosed code fence in decision log at line {line}");
+        let mut host = Fake::new();
+        let landed = super::read_landed(&f, &mut host, false).unwrap();
+        assert_eq!(
+            super::resume::log_stage(&f, &mut host, &landed, &log, CHANGES)
+                .err()
+                .as_deref(),
+            Some(error.as_str())
+        );
+        assert_eq!(
+            finish_keeper(
+                &f,
+                &mut host,
+                || Ok(log.clone()),
+                |_, _, _| Err("duplicate write attempted".into()),
+            )
+            .unwrap_err(),
+            error
+        );
+        assert!(!host.called(&["merge-close"]));
+    }
+}
