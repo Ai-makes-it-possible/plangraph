@@ -12,3 +12,15 @@ docs/og-memory-gq-mapping.md	read	yes	E1	Base entry point or shared contract
 rust/og-memory/src/lib.rs	read	yes	E1	Base and fetched-main caller or contract
 rust/og-memory/src/local_copy.rs	read	yes	E1	Base and fetched-main caller or contract
 rust/og-memory/src/writer_privacy.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/og-memory/src/import.rs	write	yes	E1	Carry the left-out record through the read, the write guard and the output (changed)
+rust/og-memory/src/main.rs	write	yes	E1	Carry the left-out record through the read, the write guard and the output (changed)
+rust/og-memory/src/sync.rs	write	yes	E1	Carry the left-out record through the read, the write guard and the output (changed)
+rust/og-memory/src/sync_tests.rs	write	yes	E1	Keep the test constructors and expectations of the changed read in step (changed)
+rust/og-memory/tests/binary_http.rs	write	yes	E1	Keep the test constructors and expectations of the changed read in step (changed)
+rust/og-memory/src/adapters.rs	write	yes	E1	Carry the left-out record through the read, the write guard and the output (changed)
+rust/og-memory/src/ledger.rs	write	yes	E1	Carry the left-out record through the read, the write guard and the output (changed)
+rust/og-memory/src/mock_transport.rs	write	yes	E1	Carry the left-out record through the read, the write guard and the output (changed)
+rust/og-memory/src/io_tests.rs	write	yes	E1	Keep the test constructors and expectations of the changed read in step (changed)
+rust/og-memory/src/http_recall_tests.rs	write	yes	E1	Keep the test constructors and expectations of the changed read in step (changed)
+rust/og-memory/src/http_publish_tests.rs	write	yes	E1	Keep the test constructors and expectations of the changed read in step (changed)
+done.d/plangraph/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.toml	write	yes	E1	Record the proof of the done text (new)

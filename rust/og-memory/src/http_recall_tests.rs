@@ -10,7 +10,7 @@ use std::{
 
 fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let writer = fault == "private";
+    let writer = matches!(fault, "private" | "held-private");
     let graph = if writer { "plangraph-writers" } else { "local" };
     let base = format!("http://{}/graphs/{graph}", listener.local_addr().unwrap());
     let path = std::env::temp_dir().join(format!(
@@ -95,6 +95,12 @@ fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
             }
             if index == 1 && fault == "private" {
                 row["sourcePath"] = json!("docs/fictional-workspace/notes.md");
+            }
+            if index > 0 && fault == "held-private" {
+                row["slug"] = json!("fictional-workspace-key");
+                if index == 1 {
+                    row["content"] = json!(format!("{}{}", "sk-", "privatevalue123"));
+                }
             }
             if index == 2 && fault == "key" {
                 row["project"] = json!("other");
@@ -218,9 +224,20 @@ fn unavailable_publication_is_terminal_without_readback_or_retry() {
 }
 
 #[test]
-fn writer_recall_refuses_private_metadata_in_decoded_records() {
-    assert!(matches!(
-        recall("private"),
-        Err(Error::Refused(crate::Refusal::Private))
-    ));
+fn a_held_key_that_the_writer_policy_refuses_is_never_shown() {
+    let snapshot = recall("held-private").unwrap();
+    assert!(snapshot.facts.is_empty());
+    assert_eq!(snapshot.held.len(), 1);
+    assert_eq!(
+        snapshot.held[0].label(),
+        "one record with a key that cannot be shown"
+    );
+}
+
+#[test]
+fn writer_recall_leaves_out_a_record_with_private_metadata() {
+    let snapshot = recall("private").unwrap();
+    assert!(snapshot.facts.is_empty());
+    assert_eq!(snapshot.held.len(), 1);
+    assert_eq!(snapshot.held[0].label(), "Decision/safe-choice");
 }

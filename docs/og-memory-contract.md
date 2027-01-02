@@ -350,15 +350,15 @@ tokens. Credential assignments with literal values are refused even when the fie
 ends in a configuration-like suffix. Operational paths, keeper keys, slugs and configuration
 prose can be stored. The scanner rechecks old secret refusals under the current policy
 with a fresh retry budget. It continues to advance checkpoints only after verification.
-A saved row of sound structure whose text the reader reads as a secret is left out of a read,
-and so is every other row that carries, literally in any text field, a value the check found in
-such a row. Nothing is masked or changed: a row is shown whole or not at all. The recall, the
-outage copy, a write and an import read the others as usual. The recall adds
-`left out: N (names)`. A name is the key `kind/slug`, or `sha256:` and the first 12 hex digits
-of the key's hash when the key alone reads as a secret or carries a found value. A write at a left
-out key is refused as `held record <name>`; writing stays as strict as before. A row with a fault
-of structure (a relations text that is not canonical, a duplicate, a state without a record)
-still fails the whole read.
+A current saved record of sound structure that the secret or private-name check refuses is left
+out of a read whole; nothing is masked or changed, and a fault of structure (version, source hash,
+relation, state) still fails the whole read as before. The recall, the outage copy, a write and an
+import read the others as usual. The recall adds `left out: N (keys)`; a key that reads as a
+secret, or that the private-name check refuses, is shown as `one record with a key that cannot be
+shown`. A write at the slug of a left-out record, under any kind, is refused with one fixed text
+before anything is archived or written, also in a dry run and before a duplicate is accepted. A new
+record is screened as before and is not compared with left-out records. The sync status carries
+`left_out`, the count of the latest read of the run, or null when the run read nothing.
 An imported memory file may start with a UTF-8 byte-order mark before its
 frontmatter. The scanner preserves the original content and hashes its bytes.
 

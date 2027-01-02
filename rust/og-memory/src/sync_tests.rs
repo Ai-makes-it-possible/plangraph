@@ -78,7 +78,12 @@ fn first_run_verifies_and_replay_or_restart_does_no_work() {
     let first = ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
     assert_eq!((first.counts.verified, first.counts.excluded), (1, 1));
     let writes = m.transport.writes;
+    // The count of records left out is that of the read; no read is not zero.
+    let status =
+        |f: &Fixture| -> serde_json::Value { read_json(&f.cfg.state.join("status.json")).unwrap() };
+    assert_eq!(status(&f)["left_out"], 0);
     let replay = ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(status(&f)["left_out"], serde_json::Value::Null);
     assert_eq!(replay.counts.inputs, 0);
     assert_eq!(m.transport.writes, writes);
     // A restarted runner reads the checkpoint, not the graph.
@@ -379,4 +384,11 @@ fn cross_host_canary_only_recalls_verified_files_and_replays_without_duplicates(
         .saved
         .iter()
         .any(|fact| fact.slug == "later"));
+}
+
+#[test]
+fn a_left_out_refusal_is_a_content_refusal_not_a_retry() {
+    let held = Entry::blocked("a.md", crate::io::HELD_TEXT);
+    assert!(!held.transport_failure());
+    assert!(Entry::blocked("a.md", "Outage").transport_failure());
 }

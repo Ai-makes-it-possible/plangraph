@@ -1,17 +1,14 @@
 //! Equality checks used to reconcile committed facts without replaying writes.
 use super::{Envelope, Error, Receipt, Snapshot, Unfinished};
+use crate::io::Held;
 
-/// A write to a key that is left out of reads is refused by its safe name. Only
-/// this key is looked at; other held records do not matter.
-pub(crate) fn not_held(snapshot: &Snapshot, e: &Envelope) -> Result<(), Error> {
-    match snapshot
-        .held
-        .iter()
-        .find(|h| h.kind == e.kind && h.slug == e.slug)
-    {
-        Some(h) => Err(Error::Held(h.name.clone())),
-        None => Ok(()),
+/// A write is refused, before anything is archived or written, when its slug is
+/// that of a left-out current record under any kind: a replacement could not tell.
+pub(crate) fn not_held(held: &[Held], e: &Envelope) -> Result<(), Error> {
+    if held.iter().any(|h| h.slug == e.slug) {
+        return Err(Error::Held);
     }
+    Ok(())
 }
 
 pub(super) fn matching(snapshot: &Snapshot, e: &Envelope) -> Option<Receipt> {

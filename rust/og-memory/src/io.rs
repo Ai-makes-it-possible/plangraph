@@ -1,6 +1,5 @@
 //! Shared memory safety boundary. Publication uses the central transport.
 use crate::{validate, Capabilities, Envelope, Refusal, Validated};
-use sha2::Digest;
 #[path = "ledger.rs"]
 mod ledger;
 #[cfg(any(test, feature = "mock"))]
@@ -15,7 +14,7 @@ use ledger::{BLOCKED_LIMIT, INVALID_SCOPE};
 #[cfg(any(test, feature = "mock"))]
 pub use mock_transport::MockTransport;
 use readback::matching;
-use readback::not_held;
+pub(crate) use readback::not_held;
 pub(crate) use readback::state_only;
 pub use supersede::revision_slug;
 #[derive(Debug, PartialEq, Eq)]
@@ -37,15 +36,18 @@ pub enum Error {
     InvalidScope,
     /// A record at this key has no finished state; the slug.
     UnfinishedRecord(String),
-    /// The record at this key is left out of reads; its name never shows its text.
-    Held(String),
+    /// A current record at this slug is left out of reads because the check refuses it.
+    Held,
 }
+/// The one text a refused write at a left-out slug carries.
+pub const HELD_TEXT: &str = "record left out: the check refuses the record at this slug";
+
 impl Error {
     /// The payload-free text a caller reads.
     pub fn label(&self) -> String {
         match self {
             Self::UnfinishedRecord(slug) => format!("unfinished record {slug}"),
-            Self::Held(name) => format!("held record {name}"),
+            Self::Held => HELD_TEXT.into(),
             other => format!("{other:?}"),
         }
     }
@@ -75,30 +77,39 @@ impl Unfinished {
         }
     }
 }
-/// A saved record that reads as a secret, or carries a value found in one. It is
+/// A current saved record that the secret or private-name check refuses. It is
 /// left out whole; the others are read as they are.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Held {
     pub kind: String,
     pub slug: String,
-    /// `held_name`: the key, or a hash of it when the key shows a found value.
-    pub name: String,
+    shown: bool,
+}
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label())
+    }
 }
 impl Held {
-    /// The only name any output uses for a held record.
-    pub fn new(kind: &str, slug: &str, found: &[String]) -> Self {
-        let key = format!("{kind}/{slug}");
-        let plain = !crate::secret::contains(&key) && !found.iter().any(|v| key.contains(v));
-        let name = if plain {
-            key
-        } else {
-            let hash = format!("{:x}", sha2::Sha256::digest(key.as_bytes()));
-            format!("sha256:{}", &hash[..12])
-        };
+    /// A key that reads as a secret itself is never shown.
+    pub fn new(kind: &str, slug: &str) -> Self {
         Self {
             kind: kind.into(),
             slug: slug.into(),
-            name,
+            shown: !crate::secret::contains(&format!("{kind}/{slug}")),
+        }
+    }
+    /// The key is not to be shown, for another check refuses it.
+    pub fn hidden(mut self) -> Self {
+        self.shown = false;
+        self
+    }
+    /// The only text any output uses for a held record.
+    pub fn label(&self) -> String {
+        if self.shown {
+            format!("{}/{}", self.kind, self.slug)
+        } else {
+            "one record with a key that cannot be shown".into()
         }
     }
 }
@@ -143,8 +154,8 @@ pub struct Recall<'a> {
     pub saved: Vec<Envelope>,
     pub superseded: Vec<Envelope>,
     pub unfinished: Vec<Unfinished>,
-    /// Names of the records left out of this read.
-    pub held: Vec<String>,
+    /// The records left out of this read.
+    pub held: Vec<Held>,
     pub graph_commit: String,
     pub retained_blocked: Vec<&'a Blocked>,
     pub stale: bool,
@@ -156,10 +167,21 @@ pub struct Memory<T> {
     blocked: Vec<Blocked>,
     local_copy: Option<(std::path::PathBuf, u64)>,
     read_back: Option<&'static str>,
+    left_out: Option<usize>,
 }
 
 impl<T: Transport> Memory<T> {
     /// Start a central-only session with an empty retained-blocked ledger.
+    /// How many records the latest successful read left out; None before any read.
+    pub fn left_out(&self) -> Option<usize> {
+        self.left_out
+    }
+
+    /// Start a run that has read nothing yet.
+    pub fn forget_left_out(&mut self) {
+        self.left_out = None;
+    }
+
     pub fn new(transport: T) -> Self {
         Self {
             transport,
@@ -167,6 +189,7 @@ impl<T: Transport> Memory<T> {
             blocked: vec![],
             local_copy: None,
             read_back: None,
+            left_out: None,
         }
     }
 
@@ -211,6 +234,7 @@ impl<T: Transport> Memory<T> {
             }
             (result, _) => (result?, None),
         };
+        self.left_out = Some(snapshot.held.len());
         let (superseded, saved): (Vec<_>, Vec<_>) = snapshot
             .facts
             .into_iter()
@@ -220,7 +244,7 @@ impl<T: Transport> Memory<T> {
             saved: saved.into_iter().map(|f| f.envelope).collect(),
             superseded: superseded.into_iter().map(|f| f.envelope).collect(),
             unfinished: snapshot.unfinished,
-            held: snapshot.held.into_iter().map(|h| h.name).collect(),
+            held: snapshot.held,
             graph_commit: snapshot.graph_commit,
             retained_blocked: self
                 .blocked
@@ -282,7 +306,7 @@ impl<T: Transport> Memory<T> {
         let mut attempts = 0;
         while attempts < 3 {
             let before = self.transport.read(&e.project)?;
-            not_held(&before, e)?;
+            not_held(&before.held, e)?;
             // Enforce idempotence here, not in the transport: an equal fact (including
             // its edges) skips the entire commit, including after unknown outcomes.
             if let Some(r) = matching(&before, e) {
@@ -311,7 +335,7 @@ impl<T: Transport> Memory<T> {
                 Err(e) => return Err(e),
             };
             let after = self.transport.read(&e.project)?;
-            not_held(&after, e)?;
+            not_held(&after.held, e)?;
             let Some(verified) = matching(&after, e) else {
                 self.read_back = Some("read-back: fact absent");
                 return Err(Error::Unverified);

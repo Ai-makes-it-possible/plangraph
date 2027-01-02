@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{revision_slug, state_only, Memory, Transport},
+    io::{not_held, revision_slug, state_only, Memory, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -72,6 +72,7 @@ impl Entry {
         self.status == Status::Blocked
             && self.reason.as_deref().is_some_and(|r| {
                 !(r.starts_with("Refused")
+                    || r.starts_with(crate::io::HELD_TEXT)
                     || CONTENT_REASONS.contains(&r)
                     || FILE_REASONS.contains(&r))
             })
@@ -80,7 +81,7 @@ impl Entry {
 pub const CONFLICT: &str = "ConflictingSource";
 pub const BATCH_DUPLICATE: &str = "DuplicateSlugInBatch";
 pub const UNRESOLVED: &str = "UnresolvedProject";
-const CONTENT_REASONS: [&str; 3] = [CONFLICT, BATCH_DUPLICATE, UNRESOLVED];
+const CONTENT_REASONS: [&str; 4] = [CONFLICT, BATCH_DUPLICATE, UNRESOLVED, crate::io::HELD_TEXT];
 const FILE_REASONS: [&str; 6] = [
     "TooLarge",
     "NotUtf8",
@@ -196,7 +197,9 @@ pub fn apply<T: Transport>(
     candidates: Vec<Candidate>,
     dry_run: bool,
 ) -> Vec<Entry> {
-    let current = m.recall(plan.project).map(|r| (r.saved, r.unfinished));
+    let current = m
+        .recall(plan.project)
+        .map(|r| (r.saved, r.unfinished, r.held));
     let current = current.map_err(|error| m.reason(&error));
     candidates
         .into_iter()
@@ -205,7 +208,7 @@ pub fn apply<T: Transport>(
                 Candidate::Done(entry) => return entry,
                 Candidate::Ready { file, envelope } => (file, envelope),
             };
-            let (current, unfinished) = match &current {
+            let (current, unfinished, held) = match &current {
                 Ok(recalled) => recalled,
                 Err(reason) => {
                     return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
@@ -221,7 +224,7 @@ pub fn apply<T: Transport>(
                 }
                 _ => {}
             }
-            if let Err(refused) = state_only(unfinished, &e) {
+            if let Err(refused) = not_held(held, &e).and_then(|()| state_only(unfinished, &e)) {
                 return Entry::of(&file, &e, Status::Blocked).with_reason(refused.label());
             }
             let supersedes = existing.is_some();
@@ -231,7 +234,12 @@ pub fn apply<T: Transport>(
                     slug: revision_slug(f),
                     ..f.clone()
                 });
-                if let Some(refused) = copy.and_then(|c| state_only(unfinished, &c).err()) {
+                let copy_refused = copy.and_then(|c| {
+                    not_held(held, &c)
+                        .and_then(|()| state_only(unfinished, &c))
+                        .err()
+                });
+                if let Some(refused) = copy_refused {
                     return Entry::of(&file, &e, Status::Blocked).with_reason(refused.label());
                 }
                 return Entry {

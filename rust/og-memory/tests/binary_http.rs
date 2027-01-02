@@ -85,6 +85,95 @@ fn configured_binary_uses_pinned_http_recall() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("offline-"));
 }
 
+/// The real program reads a project with one left-out record: stdout names its key
+/// and the count, no output holds its text, and a write at its slug is refused.
+#[test]
+fn the_program_leaves_a_refused_record_out_and_refuses_a_write_at_its_slug() {
+    let secret = format!("{}{}", "sk-", "privatevalue123");
+    let row = |slug: &str, content: &str| {
+        serde_json::json!({"project":"global","kind":"Rule","slug":slug,"content":content,
+            "version":1,"sourceType":"file","sourcePath":"notes.md","sourceHash":"h1",
+            "actor":"builder","relationsJson":"[]"})
+    };
+    let state = |slug: &str| {
+        let receipt = serde_json::json!({"graph_commit_id":"released","created_at":1,
+            "graph_manifest_version":1});
+        serde_json::json!({"project":"global","kind":"Rule","slug":slug,
+            "receiptJson":receipt.to_string(),"superseded":false})
+    };
+    let records = vec![row("leaked", &secret), row("good", "Good.")];
+    let states = vec![state("leaked"), state("good")];
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("token");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .unwrap();
+    write!(file, "fixture-token").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}/graphs/local", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for step in 0..6 {
+            let (mut stream, _, _) = receive_request(&listener);
+            let response = match step % 3 {
+                0 => r#"{"graph_commit_id":"pin"}"#.to_string(),
+                1 => serde_json::json!({"graph_commit_id":"pin","row_count":2,"rows":records})
+                    .to_string(),
+                _ => serde_json::json!({"graph_commit_id":"pin","row_count":2,"rows":states})
+                    .to_string(),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response.len(),
+                response
+            )
+            .unwrap();
+        }
+    });
+    let run = |args: &[&str], stdin: &str| {
+        let mut child = binary(args)
+            .env("OG_MEMORY_BASE_URL", &base)
+            .env("OG_MEMORY_TOKEN_FILE", &path)
+            .env("XDG_STATE_HOME", root.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let recall = run(&["recall", "--scope", "global"], "");
+    let stdout = String::from_utf8_lossy(&recall.stdout).into_owned();
+    assert!(recall.status.success(), "{recall:?}");
+    assert!(stdout.contains("left out: 1 (Rule/leaked)"), "{stdout}");
+    assert!(stdout.contains("Good.") && recall.stderr.is_empty());
+    let body = serde_json::json!({"version":1,"project":"global","kind":"Decision","slug":"leaked",
+        "content":"Fine.","source":{"type":"file","path":"notes.md","hash":"h1"},
+        "actor":"builder","relations":[]});
+    let write = run(&["remember", "--scope", "global"], &body.to_string());
+    let stderr = String::from_utf8_lossy(&write.stderr).into_owned();
+    assert!(!write.status.success());
+    assert!(stderr.contains("record left out: the check refuses the record at this slug"));
+    for text in [
+        &stdout,
+        &stderr,
+        &String::from_utf8_lossy(&write.stdout).into_owned(),
+    ] {
+        assert!(!text.contains(&secret), "{text}");
+    }
+    server.join().unwrap();
+}
+
 #[test]
 fn checks_retired_mcp_url_without_opening_transport() {
     let ipv6_loopback = format!("http://[{}]:8080", std::net::Ipv6Addr::LOCALHOST);

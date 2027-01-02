@@ -339,6 +339,15 @@ mod recall_output_tests {
     }
 
     #[test]
+    fn recall_output_names_the_records_left_out() {
+        let result = serde_json::json!({"saved":[],"left_out":["Rule/a","one record with a key that cannot be shown"]});
+        let output = super::recall_output(&result, &[], false);
+        assert!(
+            output.ends_with("left out: 2 (Rule/a, one record with a key that cannot be shown)\n")
+        );
+    }
+
+    #[test]
     fn recall_output_counts_and_names_unfinished_records() {
         let result = serde_json::json!({"saved":[],"unfinished":["Rule/a"]});
         let output = super::recall_output(&result, &[], false);
@@ -390,6 +399,20 @@ fn recall_output(value: &serde_json::Value, files: &[(String, String)], full: bo
             let _ = writeln!(output, "{omitted} omitted (use --full true)");
         }
         output.push('\n');
+    }
+    if let Some(names) = value["left_out"].as_array().filter(|n| !n.is_empty()) {
+        let shown: Vec<_> = names.iter().filter_map(|n| n.as_str()).take(20).collect();
+        let more = names.len().saturating_sub(shown.len());
+        let more = if more > 0 {
+            format!(", {more} more")
+        } else {
+            String::new()
+        };
+        output.push_str(&format!(
+            "left out: {} ({}{more})\n",
+            names.len(),
+            shown.join(", ")
+        ));
     }
     output
 }

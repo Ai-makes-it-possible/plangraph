@@ -71,11 +71,8 @@ pub fn dispatch<T: Transport>(
                 out["unfinished"] = json!(names);
             }
             if !r.held.is_empty() {
-                out["left_out"] = json!(format!(
-                    "left out: {} ({})",
-                    r.held.len(),
-                    r.held.join(", ")
-                ));
+                let names: Vec<_> = r.held.iter().map(crate::io::Held::label).collect();
+                out["left_out"] = json!(names);
             }
             if input.history == Some(true) {
                 out["superseded"] = json!(r.superseded);

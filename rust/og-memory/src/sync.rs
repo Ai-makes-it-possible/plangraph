@@ -203,6 +203,7 @@ fn run_with_reader<T: Transport>(
         Err(fs::TryLockError::WouldBlock) => return Ok(Outcome::Busy),
         Err(fs::TryLockError::Error(e)) => return Err(e),
     }
+    m.forget_left_out();
     let started = now();
     let mut state = State::load(&cfg.state)?;
     let mut manifest = Manifest::new("sync", &cfg.actor, started);
@@ -269,6 +270,7 @@ fn run_with_reader<T: Transport>(
         "last_run_unix": finished, "counts": manifest.counts,
         "pending": state.pending.len(), "oldest_pending_age_s": lag_seconds,
         "unreadable_directories": unreadable.len(),
+        "left_out": m.left_out(),
     });
     write_json_atomic(&cfg.state.join("status.json"), &status)?;
     write_json_atomic(&cfg.state.join("last-manifest.json"), &manifest)?;

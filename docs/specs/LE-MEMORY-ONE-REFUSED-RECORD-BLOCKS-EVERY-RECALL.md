@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item plangraph:LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL, priority 8, review tier high. SHA-256 3b679cb20fb36fcb914e266425a0d393ea75dca1b78f6f4511ab98997118ae5b of the Markdown from Objective through Open questions.
 - base commit. 36a2a4fd6ea058e297043422407a084dab7cc8c3
-- card SHA-256. c219df72e6ad5a8edacc905d51c0b0c27a1fef57e1b924c53f4956bb50f028bd
-- tree SHA-256. 1d437497ea21e05563fb160b16f2425f2a59a4e5523fd883a87dfffc870a8685
+- card SHA-256. 585175199c37d4da51704a6626375a5ecf8a377f8235e26040dc957b4c693a68
+- tree SHA-256. 93eb46fae2341bd562b6ac199536037555f49ca3470290113fd7d3d684c0644d
 - evidence_after_deploy. After merged green CI and authorized rollout, retain the next sync summary with verified count above zero and falling lag, without stored text or real secret material. The owner handles any quarantined key under the existing secret rule.
 
 ## Objective

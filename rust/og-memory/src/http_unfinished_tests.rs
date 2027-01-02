@@ -288,10 +288,10 @@ fn an_unreadable_state_or_row_is_named_and_left_as_it_is() {
     assert_eq!(listed(&mut memory), (vec!["good".into()], unfinished));
     // The row that reads as a secret is left out and named by its key only.
     let out = recall(&mut memory, "false");
-    assert!(out.contains("left out: 1 (Rule/leaked)"));
+    assert!(out.contains("\"left_out\":[\"Rule/leaked\"]"));
     assert!(!out.contains(&secret()));
     let refused = remember(&mut memory, "Rule", "leaked", "Fine.", "builder");
-    assert_eq!(refused, Err("held record Rule/leaked".into()));
+    assert_eq!(refused, Err(HELD.into()));
     for slug in ["bad-state", "old-row"] {
         let refused = remember(&mut memory, "Rule", slug, "Good.", "builder");
         assert_eq!(refused, Err(format!("unfinished record {slug}")));
@@ -376,50 +376,92 @@ fn secret() -> String {
     format!("{}{}", "sk-", "privatevalue123")
 }
 
+const HELD: &str = "record left out: the check refuses the record at this slug";
+
 #[test]
-fn a_held_row_and_the_rows_that_carry_its_value_are_left_out_whole() {
+fn a_held_row_is_left_out_whole_and_the_others_are_read() {
     let value = secret();
-    let copy = format!("Copy of {value} kept here.");
     let graph = graph(
         vec![
-            record("Decision", &value, "Plain.", NOTES, "builder"),
-            record("Rule", "copy", &copy, NOTES, "builder"),
-            record("Rule", "good", "Good.", NOTES, "builder"),
             record("Rule", "leaked", &format!("key {value}"), NOTES, "builder"),
+            record("Decision", &value, "Plain.", NOTES, "builder"),
+            record("Rule", "good", "Good.", NOTES, "builder"),
         ],
         vec![
-            state("Decision", &value, false),
-            state("Rule", "copy", false),
-            state("Rule", "good", false),
             state("Rule", "leaked", false),
+            state("Decision", &value, false),
+            state("Rule", "good", false),
         ],
     );
     let mut memory = session(&graph);
     let out: Value = serde_json::from_str(&recall(&mut memory, "false")).unwrap();
-    let saved: Vec<_> = out["saved"].as_array().unwrap().iter().collect();
-    assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0]["content"], "Good.");
-    // A key that shows a found value is named by its hash, the others by the key.
-    let left = out["left_out"].as_str().unwrap();
-    let hash = left.split("sha256:").nth(1).unwrap();
-    assert!(left.starts_with("left out: 3 ("), "{left}");
-    assert!(left.contains("Rule/copy, Rule/leaked") || left.contains("Rule/leaked, Rule/copy"));
-    assert_eq!(
-        hash.trim_end_matches(')').split(',').next().unwrap().len(),
-        12
-    );
+    assert_eq!(out["saved"].as_array().unwrap().len(), 1);
+    // A key that reads as a secret is never shown; the other is named by its key.
+    let left = json!(["Rule/leaked", "one record with a key that cannot be shown"]);
+    assert_eq!(out["left_out"], left);
     assert!(!out.to_string().contains(&value));
-    // Writing stays as strict as before: a secret key is refused outright, and a
-    // held key by its safe name.
-    let refused = remember(&mut memory, "Decision", &value, "Fine.", "builder").unwrap_err();
+    assert_eq!(memory.left_out(), Some(2));
+    // Under any kind, a write at a left-out slug is refused with one fixed text.
+    for kind in ["Rule", "Decision"] {
+        let refused = remember(&mut memory, kind, "leaked", "Fine.", "builder");
+        assert_eq!(refused, Err(HELD.into()));
+    }
+    let refused = remember(&mut memory, "Rule", &value, "Fine.", "builder").unwrap_err();
     assert!(!refused.contains(&value));
-    let refused = remember(&mut memory, "Rule", "copy", "Fine.", "builder");
-    assert_eq!(refused, Err("held record Rule/copy".into()));
-    // A held neighbour blocks neither a write nor an import.
+    // Another key writes and imports as usual, in dry run as in replace.
     remember(&mut memory, "Rule", "other", "Other.", "builder").unwrap();
-    let entries = import(&mut memory, &[file("fresh.md", "Fresh rule.")], false);
-    assert_eq!(reasons(&entries), [None]);
+    let files = [file("fresh.md", "Fresh rule.")];
+    assert_eq!(reasons(&import(&mut memory, &files, true)), [None]);
+    assert_eq!(reasons(&import(&mut memory, &files, false)), [None]);
     assert_eq!(listed(&mut memory).0, ["good", "other", "fresh"]);
+}
+
+#[test]
+fn a_write_at_a_left_out_slug_is_refused_before_every_shortcut_and_write() {
+    let graph = graph(
+        vec![
+            record("Rule", "leaked", "password=hunter", NOTES, "builder"),
+            record("Decision", "good", "Good.", NOTES, "builder"),
+        ],
+        vec![
+            state("Rule", "leaked", false),
+            state("Decision", "good", false),
+        ],
+    );
+    let mut memory = session(&graph);
+    // The same kind would be a replacement, and another kind could not tell.
+    for (kind, content) in [("Rule", "Other."), ("Decision", "Other.")] {
+        let refused = remember(&mut memory, kind, "leaked", content, "builder");
+        assert_eq!(refused, Err(HELD.into()), "{kind}");
+    }
+    for dry_run in [true, false] {
+        let files = [file("leaked.md", "Other rule.")];
+        assert_eq!(reasons(&import(&mut memory, &files, dry_run)), [Some(HELD)]);
+    }
+    assert!(graph.lock().unwrap().writes.is_empty());
+}
+
+#[test]
+fn a_secret_shaped_row_with_another_fault_still_fails_the_whole_read() {
+    let value = secret();
+    for fault in ["version", "hash"] {
+        let mut bad = record("Rule", "leaked", &value, NOTES, "builder");
+        match fault {
+            "version" => bad["version"] = Value::Null,
+            _ => bad["sourceHash"] = json!(""),
+        }
+        let graph = graph(
+            vec![bad, record("Rule", "good", "Good.", NOTES, "builder")],
+            vec![state("Rule", "leaked", false), state("Rule", "good", false)],
+        );
+        let mut memory = session(&graph);
+        let args = ["recall", "--scope", "project", "--project", "plangraph"].map(String::from);
+        let caps = crate::http::capabilities();
+        assert!(
+            adapters::cli(&mut memory, &caps, &args, "").is_err(),
+            "{fault}"
+        );
+    }
 }
 
 #[path = "http_failure_tests.rs"]

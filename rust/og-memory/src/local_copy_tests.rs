@@ -296,6 +296,6 @@ fn local_copy_uses_the_same_key_only_quarantine() {
         .map(|f| f.envelope.slug.as_str())
         .collect();
     assert_eq!(slugs, ["good"]);
-    let held: Vec<_> = snapshot.held.iter().map(|h| h.name.as_str()).collect();
+    let held: Vec<_> = snapshot.held.iter().map(|h| h.label()).collect();
     assert_eq!(held, ["Rule/leaked"]);
 }
