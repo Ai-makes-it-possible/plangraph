@@ -339,8 +339,17 @@ changes only the production code.
 For a native writer verdict, finish each finding with ` - ENTRY POINT path:line`
 and cite the caller or command that triggers the behavior. A malformed or missing
 entry point causes the verdict to be rejected.
+Use `PROCESS:` for remarks about the reading. A remark citing a file and line
+needs an entry point. Put each severity-tagged finding on its own line.
 An ACCEPT needs changed-file evidence. A change request needs at least one
 unquoted finding. It can cite a defect outside the diff.
+
+For a completed Python Claude review, Rust can recover the `native_harness`
+witness from the saved stream's init and successful result frames. The run,
+its completed attempt, and individual and grouped verdicts carry the served
+model, `anthropic` family, and finish reason. Rust retries publication against
+matching terminal records and can still use the proof in a verdict while the
+journal is unavailable.
 
 ## Attended fix handoff
 
