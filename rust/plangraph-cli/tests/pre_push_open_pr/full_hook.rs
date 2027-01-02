@@ -71,6 +71,86 @@ fn test_the_old_unstamped_flag_no_longer_bypasses_the_receipt() {
     assert!(stderr.contains("no green fast-checks receipt"), "{stderr}");
 }
 
+/// A registered writer's head without a stored order: the open-PR check that the fast check runs
+/// before its tests does not ask for the order, the push of the same state is refused for it.
+#[test]
+fn the_fast_check_open_pr_check_does_not_need_the_order_the_push_does() {
+    const CHILD: &str = "PG_ORDER_CHILD";
+    if let Ok(spec) = std::env::var(CHILD) {
+        let [dir, base, head, before_tests] = spec.split('|').collect::<Vec<_>>()[..] else {
+            panic!("bad spec");
+        };
+        std::env::set_current_dir(dir).unwrap();
+        let args = [
+            "refs/heads/lane/topic".to_string(),
+            "0".repeat(head.len()),
+            base.to_string(),
+            head.to_string(),
+        ];
+        if before_tests == "1" {
+            pg_hook::pre_push::run_before_tests(&args);
+        } else {
+            pg_hook::pre_push::run(&args);
+        }
+        return;
+    }
+    let fixture = Fixture::new();
+    let run = |before_tests: &str| {
+        let bin = fixture.dir.path().join("bin");
+        write_ready_script(&bin, "gh", "#!/bin/sh\nexit 1\n");
+        let path = std::env::join_paths(
+            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let spec = format!(
+            "{}|{}|{}|{before_tests}",
+            fixture.dir.path().display(),
+            fixture.base,
+            fixture.part
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--nocapture",
+                "--exact",
+                "full_hook::the_fast_check_open_pr_check_does_not_need_the_order_the_push_does",
+            ])
+            .env(CHILD, spec)
+            .env("PATH", path)
+            .env("PG_WRITER_RUN_ID", "run-fixture")
+            .env("HOME", fixture.dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    assert!(
+        run("0").contains("review order"),
+        "the push must ask for the order"
+    );
+    assert!(
+        !run("1").contains("review order"),
+        "the open-PR check before the tests must not"
+    );
+}
+
+/// A lane reservation pushes the admitted base before any writer turn: no order is stored for it.
+#[test]
+fn a_base_only_reservation_needs_no_review_order() {
+    let fixture = Fixture::new();
+    let output = run_hook(
+        &fixture,
+        "refs/heads/lane/topic",
+        &fixture.base,
+        &[("PLANGRAPH_WRITER_LAUNCH_BASE", &fixture.base)],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("review order") && !stderr.contains("no Writer line"),
+        "{stderr}"
+    );
+}
+
 /// The hook refuses main if preflight is missing or the lane-only skip flag is set.
 #[test]
 fn test_missing_preflight_main() {
@@ -241,7 +321,7 @@ fn test_open_pr_gate_uses_the_pushed_pr_and_its_train_plan() {
             "commit",
             "--allow-empty",
             "-qm",
-            "Retired part\n\nWriter: codex/gpt-test",
+            "Retired part\n\nWriter: codex run-fixture",
         ],
     );
     let retired = git(repo, &["rev-parse", "HEAD"]);
@@ -267,6 +347,18 @@ fn test_open_pr_gate_uses_the_pushed_pr_and_its_train_plan() {
         ],
     );
     let with_foreign = git(repo, &["rev-parse", "HEAD"]);
+    // A writer push needs the stored order of its head: review first, then tests.
+    for candidate in [&head, &with_foreign] {
+        pg_worker_core::review_order::store_review(
+            repo,
+            candidate,
+            &fixture.base,
+            "review-fixture",
+            10.0,
+        )
+        .unwrap();
+        pg_worker_core::review_order::store_tests(repo, candidate, true, 11.0).unwrap();
+    }
     for (branch, plan, fork, offline, extra, expected) in [
         (train, body(1), false, false, false, None),
         (train, unnumbered, false, false, false, None),

@@ -130,7 +130,7 @@ pub(super) fn check_batch_open_parts(root: &Path, pinned_head: Option<&str>) -> 
         git(root, &["rev-parse", "--verify", &tracked]).unwrap_or_else(|_| "0".repeat(head.len()));
     let remote = format!("refs/heads/{branch}");
     // Prior CI is a push condition. This invocation is checking the candidate itself.
-    if pg_hook::pre_push::run(&[remote, previous, main, head]) == 0 {
+    if pg_hook::pre_push::run_before_tests(&[remote, previous, main, head]) == 0 {
         Ok(())
     } else {
         Err("batch open PR check refused".into())

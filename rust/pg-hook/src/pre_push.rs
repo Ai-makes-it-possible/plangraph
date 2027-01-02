@@ -106,10 +106,25 @@ pub fn run(args: &[String]) -> i32 {
     run_with_prior_ci(args, |_, _| Ok(()))
 }
 
+/// The same open-PR check for a candidate that is about to be tested: the stored review order
+/// is not required yet, because the test run that completes it is the caller itself. The real
+/// upload still passes through `run`, which requires the order.
+pub fn run_before_tests(args: &[String]) -> i32 {
+    dispatch(args, &|_, _| Ok(()), false)
+}
+
 /// Check earlier CI evidence for the exact head of an existing same-repository PR.
 pub fn run_with_prior_ci(
     args: &[String],
     prior_ci: impl Fn(&str, &str) -> Result<(), String>,
+) -> i32 {
+    dispatch(args, &prior_ci, true)
+}
+
+fn dispatch(
+    args: &[String],
+    prior_ci: &dyn Fn(&str, &str) -> Result<(), String>,
+    order: bool,
 ) -> i32 {
     let args = match args {
         [mode] if mode == "--managed-policy-version" => {
@@ -118,14 +133,16 @@ pub fn run_with_prior_ci(
         }
         [mode, rest @ ..] if mode == "--snapshot" => return snapshot::run(rest),
         // Older hook checkouts pass the interpreter and gate path to the same entry point.
-        [remote, oid, _, _, base, head] => return run_push(remote, oid, base, head, &prior_ci),
+        [remote, oid, _, _, base, head] => {
+            return run_push(remote, oid, base, head, prior_ci, order)
+        }
         args => args,
     };
     let [remote_ref, remote_oid, base, head] = args else {
         eprintln!("usage: plangraph pre-push-open-pr REMOTE_REF REMOTE_OID MAIN HEAD");
         return 2;
     };
-    run_push(remote_ref, remote_oid, base, head, &prior_ci)
+    run_push(remote_ref, remote_oid, base, head, prior_ci, order)
 }
 
 /// Check one destination after whitespace and trailers have passed.
@@ -135,11 +152,12 @@ fn run_push(
     base: &str,
     head: &str,
     prior_ci: &dyn Fn(&str, &str) -> Result<(), String>,
+    order: bool,
 ) -> i32 {
     if remote_ref == "refs/heads/alpha" {
         return 0;
     }
-    match check(remote_ref, remote_oid, base, head, prior_ci) {
+    match check(remote_ref, remote_oid, base, head, prior_ci, order) {
         Ok(code) => code,
         Err(reason) => {
             eprintln!("pre-push: {reason}: push refused");
@@ -155,6 +173,7 @@ fn check(
     base: &str,
     head: &str,
     prior_ci: &dyn Fn(&str, &str) -> Result<(), String>,
+    order: bool,
 ) -> Result<i32, String> {
     if base.len() != head.len() || !valid_git_oid(base) || !valid_git_oid(head) {
         return Err("invalid open PR check range".into());
@@ -191,9 +210,15 @@ fn check(
     // Every writer push, spawner or hand-started, needs the stored order of exactly this head:
     // a verdict of the review and a green test run that started after it. The drivers store it
     // through `review_order::store_from_record`, the hand-started writer with `--then-tests`.
-    if writer
-        || std::env::var_os(writer_publish::WRITER_RUN_ID).is_some()
-        || std::env::var_os(writer_publish::WRITER_MODEL).is_some()
+    // The lane reservation pushes exactly the recorded base before the first turn: a head equal
+    // to the launch base has no writer commit, so there is nothing to review. Any other head
+    // counts as writer commits.
+    let adds_nothing = launch.is_some_and(|sha| sha == head);
+    if order
+        && !adds_nothing
+        && (writer
+            || std::env::var_os(writer_publish::WRITER_RUN_ID).is_some()
+            || std::env::var_os(writer_publish::WRITER_MODEL).is_some())
     {
         pg_worker_core::review_order::check_stored(&repo, head)?;
     }

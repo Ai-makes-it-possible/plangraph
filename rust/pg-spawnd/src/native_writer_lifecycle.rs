@@ -61,6 +61,18 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
             Err((7, "review fix turn has not completed".into())),
         );
     }
+    if let Some(queued) = record["push_pending"].as_str() {
+        if driver.head().as_deref() != Ok(queued) {
+            return finish(
+                driver,
+                record,
+                Err((
+                    7,
+                    "queued head is not the checkout head; nothing revalidated".into(),
+                )),
+            );
+        }
+    }
     pg_worker_core::writer_start::keep_built(&mut record);
     let fields = record.as_object_mut().unwrap();
     for name in [

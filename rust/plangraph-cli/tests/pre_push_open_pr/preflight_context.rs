@@ -21,7 +21,7 @@ fn test_hook_preflight_keeps_policy_context() {
         &[
             "commit",
             "-qm",
-            "Fixture preflight\n\nGate-Edit: D-7247\nWriter: codex/gpt-test",
+            "Fixture preflight\n\nGate-Edit: D-7247\nWriter: codex run-fixture",
         ],
     );
     let part = git(repo, &["rev-parse", "HEAD"]);

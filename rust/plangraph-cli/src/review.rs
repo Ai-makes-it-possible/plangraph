@@ -703,9 +703,14 @@ pub fn run(args: &[String]) -> i32 {
             pg_worker_core::review_order::check_writer_lines(&parsed.repo, &parsed.head)
                 .and_then(|()| crate::review_order::pin(&parsed.repo, &parsed.head))
         } else {
-            Ok(parsed.head.clone())
+            Ok(crate::review_order::pin(&parsed.repo, &parsed.head)
+                .unwrap_or_else(|_| parsed.head.clone()))
         })
         .and_then(|pinned| {
+            // The verdict stored earlier is void from the moment a new review starts.
+            if !parsed.dry_run {
+                pg_worker_core::review_order::discard(&parsed.repo, &pinned);
+            }
             let code = timed_review(&ReviewArgs {
                 head: pinned.clone(),
                 ..parsed.clone()

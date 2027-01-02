@@ -14,7 +14,7 @@ fn stacked_tranche_shares_a_merge_without_folding_the_open_pr() {
             "commit",
             "--allow-empty",
             "-qm",
-            "open\n\nWriter: codex/gpt-test",
+            "open\n\nWriter: codex run-fixture",
         ],
     );
     let open = git(repo, &["rev-parse", "HEAD"]);
@@ -25,7 +25,7 @@ fn stacked_tranche_shares_a_merge_without_folding_the_open_pr() {
             "commit",
             "--allow-empty",
             "-qm",
-            "pushed\n\nWriter: codex/gpt-test",
+            "pushed\n\nWriter: codex run-fixture",
         ],
     );
     f.head = git(repo, &["rev-parse", "HEAD"]);
@@ -98,7 +98,7 @@ fn pre_push_writer_uses_launch_base_and_published_main() {
         &[
             "commit",
             "-qm",
-            "advance\n\nWriter: codex/gpt-test",
+            "advance\n\nWriter: codex run-fixture",
             "--allow-empty",
         ],
     );

@@ -50,16 +50,31 @@ impl Fixture {
             git(repo, &["checkout", "-qb", name, &base]);
             fs::write(repo.join(name), name).unwrap();
             git(repo, &["add", name]);
-            git(repo, &["commit", "-qm", "part\n\nWriter: codex/gpt-test"]);
+            git(
+                repo,
+                &["commit", "-qm", "part\n\nWriter: codex run-fixture"],
+            );
         }
         let part = git(repo, &["rev-parse", "part"]);
         let other = git(repo, &["rev-parse", "other"]);
         git(repo, &["checkout", "-q", "main"]);
         git(
             repo,
-            &["merge", "-q", "--no-ff", "-m", "merge", "part", "other"],
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "-m",
+                "merge\n\nWriter: codex run-fixture",
+                "part",
+                "other",
+            ],
         );
         let head = git(repo, &["rev-parse", "HEAD"]);
+        // The hook holds a writer push to the stored order: review first, then tests.
+        pg_worker_core::review_order::store_review(repo, &head, &base, "review-fixture", 10.0)
+            .unwrap();
+        pg_worker_core::review_order::store_tests(repo, &head, true, 11.0).unwrap();
         let bin = repo.join("bin");
         fs::create_dir(&bin).unwrap();
         symlink(env!("CARGO_BIN_EXE_plangraph"), bin.join("plangraph")).unwrap();
@@ -298,7 +313,7 @@ fn pre_push_batch_folded_heads_are_exact() {
         &[
             "commit",
             "-qm",
-            "move\n\nWriter: codex/gpt-test",
+            "move\n\nWriter: codex run-fixture",
             "--allow-empty",
         ],
     );
