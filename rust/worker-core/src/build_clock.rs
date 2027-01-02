@@ -256,25 +256,42 @@ fn stop(child: &mut Child, target: &[PathBuf]) {
 /// Kill every compiler of this user that writes under `target`, and wait until each has ended.
 #[cfg(target_os = "linux")]
 fn stop_outside(target: &[PathBuf]) {
-    let pids: Vec<u32> = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
-            target
-                .iter()
-                .any(|folder| compiles_into(&entry.path(), folder))
-                .then_some(pid)
-        })
-        .collect();
-    let pids = with_descendants(pids);
-    for pid in &pids {
+    let signal = |pid: u32, signal: i32| {
         // SAFETY: `compiles_into` found the first of these as one of this user's compilers; the
         // others are its descendants (a linker it started).
         unsafe {
-            libc::kill(*pid as i32, libc::SIGKILL);
+            libc::kill(pid as i32, signal);
         }
+    };
+    // Every process found is stopped first, and the search repeats until it finds no new one: a
+    // stopped process starts nothing, so nothing can escape the kill that follows.
+    let mut pids: Vec<u32> = Vec::new();
+    for _ in 0..20 {
+        let found: Vec<u32> = std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
+                target
+                    .iter()
+                    .any(|folder| compiles_into(&entry.path(), folder))
+                    .then_some(pid)
+            })
+            .chain(pids.iter().copied())
+            .collect();
+        let all = with_descendants(found);
+        let fresh: Vec<u32> = all.iter().copied().filter(|p| !pids.contains(p)).collect();
+        if fresh.is_empty() {
+            break;
+        }
+        for pid in &fresh {
+            signal(*pid, libc::SIGSTOP);
+        }
+        pids.extend(fresh);
+    }
+    for pid in &pids {
+        signal(*pid, libc::SIGKILL);
     }
     let running = |pid: &u32| {
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|text| {

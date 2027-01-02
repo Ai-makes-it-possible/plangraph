@@ -14,7 +14,7 @@ use std::{
     fs,
     fs::Metadata,
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     process::Command,
     time::{Duration, SystemTime},
 };
@@ -59,7 +59,7 @@ impl Cache {
         self.ensure_root()?;
         tempfile::Builder::new()
             .prefix(".build-")
-            .permissions(fs::Permissions::from_mode(0o700))
+            .permissions(private())
             .tempdir_in(&self.root)
             .ok()
     }
@@ -75,7 +75,9 @@ impl Cache {
     fn ensure_root(&self) -> Option<()> {
         match fs::symlink_metadata(&self.root) {
             Ok(meta) => own_folder(&meta).then_some(()),
-            Err(_) => fs::DirBuilder::new().mode(0o700).create(&self.root).ok(),
+            Err(_) => fs::create_dir(&self.root)
+                .and_then(|()| fs::set_permissions(&self.root, private()))
+                .ok(),
         }
     }
 
@@ -100,7 +102,7 @@ impl Cache {
             .ok()?;
         self.copy_checked(name, &mut staged)?;
         staged.flush().ok()?;
-        fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o700)).ok()?;
+        fs::set_permissions(staged.path(), private()).ok()?;
         if let Ok(folder) = fs::File::open(self.entry(name)?) {
             let _ = folder.set_modified(SystemTime::now());
         }
@@ -170,12 +172,12 @@ impl Cache {
         self.ensure_root()?;
         let folder = tempfile::Builder::new()
             .prefix(".entry-")
-            .permissions(fs::Permissions::from_mode(0o700))
+            .permissions(private())
             .tempdir_in(&self.root)
             .ok()?;
         let mut input = fs::File::open(program).ok()?;
         let mut output = fs::OpenOptions::new();
-        output.write(true).create_new(true).mode(0o700);
+        output.write(true).create_new(true).mode(0o600);
         let mut output = output.open(folder.path().join(name)).ok()?;
         let mut hash = Sha256::new();
         let mut bytes = [0; 64 * 1024];
@@ -187,6 +189,7 @@ impl Cache {
             hash.update(&bytes[..count]);
             output.write_all(&bytes[..count]).ok()?;
         }
+        output.set_permissions(private()).ok()?;
         drop(output);
         for (file, text) in [
             ("digest", format!("{:x}\n", hash.finalize())),
@@ -196,12 +199,12 @@ impl Cache {
             fs::set_permissions(folder.path().join(file), fs::Permissions::from_mode(0o600))
                 .ok()?;
         }
+        // Every publication and replacement is made under one lock: an entry that is valid is
+        // never removed, and an invalid one is removed only by the writer that then publishes.
+        let _lock = self.lock()?;
         if fs::rename(folder.path(), &entry).is_ok() || self.valid(name) {
             return Some(());
         }
-        // An entry that fails its checks is replaced by one writer at a time, and only after the
-        // checks are repeated under the lock: an entry published meanwhile is never removed.
-        let _lock = self.lock()?;
         if self.valid(name) {
             return Some(());
         }
@@ -427,6 +430,12 @@ fn is_entry_name(name: &str) -> bool {
                 && hex(key)
                 && !program.is_empty()
     )
+}
+
+/// The permissions of every folder and program the cache makes: the owner only.
+#[cfg(unix)]
+fn private() -> fs::Permissions {
+    fs::Permissions::from_mode(0o700)
 }
 
 /// A real folder (no link) of this user that nobody else can enter or change.

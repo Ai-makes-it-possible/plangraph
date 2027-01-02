@@ -85,17 +85,12 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "pg-spawnd/src/session/storage.rs" => line.trim() == ".mode(0o700)",
         // The publication cache makes private folders and files (owner only) for the programs it
         // keeps; its tests make the folders a reuse must find. No fixture executable is written.
-        "worker-core/src/writer_publish_cache.rs" => matches!(
-            line.trim(),
-            ".permissions(fs::Permissions::from_mode(0o700))"
-                | "Err(_) => fs::DirBuilder::new().mode(0o700).create(&self.root).ok(),"
-                | "fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o700)).ok()?;"
-                | "output.write(true).create_new(true).mode(0o700);"
-        ),
+        "worker-core/src/writer_publish_cache.rs" => {
+            matches!(line.trim(), "fs::Permissions::from_mode(0o700)")
+        }
         "worker-core/src/writer_publish_cache_tests.rs" => matches!(
             line.trim(),
-            "fs::DirBuilder::new().mode(0o700).create(root).unwrap();"
-                | "fs::DirBuilder::new().mode(0o700).create(folder).unwrap();"
+            "fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();"
         ),
         // The oversight inbox creates private directories, not executables.
         "plangraph-cli/src/oversight/inbox.rs" => line.trim() == "builder.mode(0o700);",
@@ -358,13 +353,19 @@ fn the_cache_exemptions_cover_only_their_own_lines() {
             "OpenOptions::new().write(true).create_new(true).mode(0o700).open(&script)",
             ".permissions(fs::Permissions::from_mode(0o700)); // .mode(0o700)",
             ".mode(0o700)",
+            ".permissions(fs::Permissions::from_mode(0o700))",
+            "output.write(true).create_new(true).mode(0o700);",
         ] {
             assert!(!mode_is_not_a_fixture_write(file, fixture), "{file}: {fixture}");
         }
     }
     assert!(mode_is_not_a_fixture_write(
         "worker-core/src/writer_publish_cache.rs",
-        "            .permissions(fs::Permissions::from_mode(0o700))"
+        "    fs::Permissions::from_mode(0o700)"
+    ));
+    assert!(mode_is_not_a_fixture_write(
+        "worker-core/src/writer_publish_cache_tests.rs",
+        "    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();"
     ));
 }
 

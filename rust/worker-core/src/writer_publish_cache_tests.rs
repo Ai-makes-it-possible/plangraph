@@ -22,6 +22,11 @@ fn bytes(cache: &Cache) -> Option<Vec<u8>> {
         .map(|program| fs::read(&program).unwrap())
 }
 
+fn private_folder(path: &Path) {
+    fs::create_dir(path).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
 fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .unwrap()
@@ -138,8 +143,7 @@ fn a_build_folder_is_private_inside_the_cache_folder_and_ends_with_the_build() {
 fn the_number_the_age_and_the_leftovers_are_limited() {
     let parent = tempfile::tempdir().unwrap();
     let cache = cache_in(parent.path(), b"one");
-    let root = &cache.root;
-    fs::DirBuilder::new().mode(0o700).create(root).unwrap();
+    private_folder(&cache.root);
     let mut made = Vec::new();
     for index in 0..KEEP + 2 {
         let name = format!("{index:040x}-0123456789abcdef-tool");
@@ -149,7 +153,7 @@ fn the_number_the_age_and_the_leftovers_are_limited() {
     let recent = cache.root.join(".build-recent");
     let unrelated = cache.root.join("unrelated");
     for folder in made.iter().chain([&leftover, &recent, &unrelated]) {
-        fs::DirBuilder::new().mode(0o700).create(folder).unwrap();
+        private_folder(folder);
     }
     let long_ago = SystemTime::now() - Duration::from_secs(3 * 86_400);
     fs::File::open(&leftover)
