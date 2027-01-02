@@ -36,6 +36,8 @@ impl MergeRun {
 pub(in crate::land_queue) struct Forge {
     pub pulls: Vec<Value>,
     pub queue: Vec<u64>,
+    pub exact_pull: Option<Value>,
+    pub exact_runs: Vec<Value>,
     /// The conclusion of the required check per head; a missing head has none.
     pub checks: BTreeMap<String, String>,
     /// The merge run per queued pull request; an entry without one is not built yet.
@@ -60,13 +62,16 @@ impl Forge {
         }
         self.fails("merge-runs")?;
         if let Some(sha) = rest.strip_prefix("?head_sha=") {
+            if self.exact_pull.is_some() {
+                return Ok(self.exact_runs.clone());
+            }
             let number: u64 = sha.split('&').next().unwrap().parse().unwrap();
             return Ok(self
                 .runs
                 .get(&number)
                 .map(|run| {
                     json!({"id": number, "status": run.status, "event": "merge_group",
-                        "path": run.path})
+                        "path": run.path, "head_sha": format!("{number:040}")})
                 })
                 .into_iter()
                 .collect());
@@ -110,6 +115,12 @@ impl Github for Forge {
         Ok(json!({"checks": [{"context": "ci-gate", "app_id": 1}]}))
     }
     fn graphql(&mut self, query: &str, _: &[(&str, &str)]) -> Result<Value, String> {
+        if query.contains("mergeQueueEntry{headCommit") {
+            self.fails("handover-pull")?;
+            return Ok(json!({"data": {"repository": {
+                "nameWithOwner": super::SLUG, "pullRequest": self.exact_pull,
+            }}}));
+        }
         let queue = query.contains("mergeQueue(");
         self.fails(if queue {
             "merge-queue"

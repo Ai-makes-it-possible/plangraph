@@ -1,4 +1,5 @@
 //! The tick's files: the receipts of heads it tried, the last tick and the shadow log.
+use pg_worker_core::run::record_file;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -9,7 +10,11 @@ use std::{
 
 /// The folder of the tick's files below a home.
 pub(crate) fn dir(home: &Path) -> PathBuf {
-    home.join(".local/state/plangraph/land-queue")
+    run_state(home).join("land-queue")
+}
+
+pub(super) fn run_state(home: &Path) -> PathBuf {
+    home.join(".local/state/plangraph")
 }
 
 /// How far the enqueue of one head got.
@@ -28,6 +33,14 @@ pub(crate) struct Receipt {
     pub head: String,
     pub at: i64,
     pub state: Sent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<ObservedGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ObservedGroup {
+    writer_run: String,
+    commit: String,
 }
 
 /// The receipts in `queued.json`; a missing file is empty, a damaged one is an error.
@@ -39,9 +52,9 @@ pub(crate) struct Receipts {
 impl Receipts {
     pub(crate) fn read(dir: &Path) -> Result<Self, String> {
         let path = dir.join("queued.json");
-        let rows = match fs::read(&path) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|_| "queued.json cannot be parsed")?
+        let rows = match record_file::open_record(&path) {
+            Ok(file) => {
+                serde_json::from_reader(file).map_err(|_| "queued.json cannot be parsed")?
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(format!("queued.json: {}", error.kind())),
@@ -58,14 +71,60 @@ impl Receipts {
 
     /// Record a head's state and publish the file before the caller goes on.
     pub(crate) fn set(&mut self, pr: u64, head: &str, at: i64, state: Sent) -> Result<(), String> {
-        let mut rows = self.rows.clone();
-        rows.retain(|row| row.pr != pr || row.head != head);
-        rows.push(Receipt {
+        self.save(Receipt {
             pr,
-            head: head.to_owned(),
+            head: head.into(),
             at,
             state,
-        });
+            group: None,
+        })
+    }
+
+    /// Persist an observed group for the exact writer, PR and head.
+    pub(super) fn observe(
+        &mut self,
+        pr: u64,
+        head: &str,
+        at: i64,
+        run: &str,
+        group: Option<&str>,
+    ) -> Result<(), String> {
+        let previous = self
+            .rows
+            .iter()
+            .find(|row| row.pr == pr && row.head == head);
+        let row = Receipt {
+            pr,
+            head: head.into(),
+            at: previous.map_or(at, |row| row.at),
+            state: Sent::Sent,
+            group: group.map(|group| ObservedGroup {
+                writer_run: run.into(),
+                commit: group.into(),
+            }),
+        };
+        if previous == Some(&row) {
+            return Ok(());
+        }
+        self.save(row)
+    }
+
+    pub(super) fn observed(&self, pr: u64, head: &str, run: &str, group: &str) -> bool {
+        self.rows.iter().any(|row| {
+            row.pr == pr
+                && row.head == head
+                && row.state == Sent::Sent
+                && row
+                    .group
+                    .as_ref()
+                    .is_some_and(|observed| observed.writer_run == run && observed.commit == group)
+        })
+    }
+
+    fn save(&mut self, row: Receipt) -> Result<(), String> {
+        let mut rows = self.rows.clone();
+        rows.retain(|old| old.pr != row.pr || old.head != row.head);
+        rows.push(row);
         let bytes = serde_json::to_vec(&rows).map_err(|error| error.to_string())?;
         crate::atomic::write(&self.path, &bytes)
             .map_err(|error| format!("queued.json: {}", error.kind()))?;

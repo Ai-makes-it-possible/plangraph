@@ -1,9 +1,15 @@
 //! The review records of this computer and what they say about one head.
-use super::judge::{sentences, Votes};
+use super::{
+    handover::{self, Claim},
+    judge::{sentences, Votes},
+};
 use pg_worker_core::{
     review_split::{unquoted_lines, SeatVerdict},
     review_text,
-    run::review_signal,
+    run::{
+        chain_record::{Receipt, Vote},
+        record, review_signal,
+    },
 };
 use regex::Regex;
 use serde_json::Value;
@@ -15,7 +21,7 @@ use std::{
 };
 
 /// One completed review seat.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Review {
     pub family: String,
     /// One part of a split review: it can refuse, but only the stored approval of the whole counts.
@@ -34,6 +40,7 @@ pub(crate) struct Review {
 pub(crate) struct Records {
     pub reviews: BTreeMap<String, Vec<Review>>,
     pub damaged: BTreeSet<String>,
+    pub(super) claims: Vec<Claim>,
 }
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
@@ -66,11 +73,14 @@ fn review(record: &Value) -> Option<Review> {
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
 pub(crate) fn read(home: &Path) -> Result<Records, String> {
-    let root = home.join(".local/state/plangraph/runs");
+    let state = super::state::run_state(home);
+    let root = state.join("runs");
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
     for run in runs {
         let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
+        let name = run.file_name();
+        let run_id = name.to_string_lossy();
         let path = run.path().join("record.json");
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -80,12 +90,16 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
                     io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                 ) =>
             {
-                continue
+                records
+                    .claims
+                    .extend(Claim::read(&state, &run_id, &Value::Null));
+                continue;
             }
             Err(error) => return Err(format!("run records: {}", error.kind())),
         };
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(record) if record.is_object() => {
+                records.claims.extend(Claim::read(&state, &run_id, &record));
                 let head = record["head_sha"].as_str().unwrap_or_default();
                 if let Some(seat) = review(&record) {
                     records
@@ -95,12 +109,46 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
                         .push(seat);
                 }
             }
-            _ => records
-                .damaged
-                .extend(crate::pull_requests::record_head(&bytes)),
+            _ => {
+                records
+                    .claims
+                    .extend(Claim::read(&state, &run_id, &Value::Null));
+                records
+                    .damaged
+                    .extend(crate::pull_requests::record_head(&bytes));
+            }
         }
     }
     Ok(records)
+}
+
+/// A batch seat must be a clean whole review recorded for this writer and reviewed head.
+pub(super) fn bound(state: &Path, vote: &Receipt<Vote>) -> Option<Vec<Review>> {
+    let mut runs = BTreeSet::new();
+    vote.detail
+        .seats
+        .iter()
+        .map(|seat| {
+            if !runs.insert(&seat.run_id)
+                || seat.through != vote.detail.head
+                || seat.verdict != "ACCEPT"
+                || seat.high != 0
+            {
+                return None;
+            }
+            let dir = record::run_dir(state, &seat.run_id).ok()?;
+            let record = handover::local_record(&dir, &seat.run_id)?;
+            if record["native_writer_run"] != vote.common.writer_run_id
+                || record["host"] != seat.computer
+                || seat.computer.trim().is_empty()
+                || record["head_sha"] != seat.through
+                || record["served_family"] != seat.served_family
+            {
+                return None;
+            }
+            review(&record).filter(|seat| seat.passed && !seat.high && !seat.part)
+        })
+        .collect()
 }
 
 /// The votes of the families outside `writers`. `approval` holds the families of the stored

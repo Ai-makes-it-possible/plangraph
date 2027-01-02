@@ -95,6 +95,7 @@ pub(crate) struct Facts {
     pub ci_green: bool,
     pub main_refused: bool,
     pub spec_only: bool,
+    pub requires_bound_vote: bool,
 }
 
 impl Facts {
@@ -104,7 +105,8 @@ impl Facts {
     }
 
     fn counting(&self) -> bool {
-        self.head.votes.counting || self.each_part(|part| part.votes.counting)
+        self.head.votes.counting
+            || !self.requires_bound_vote && self.each_part(|part| part.votes.counting)
     }
 
     fn high(&self) -> bool {

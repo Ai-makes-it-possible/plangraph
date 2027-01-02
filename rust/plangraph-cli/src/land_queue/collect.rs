@@ -2,6 +2,7 @@
 use super::{
     checks::{self, Answers, Check},
     git,
+    handover::Named,
     judge::{Facts, Listed, LostTest, Work},
     pace, parts,
     state::Receipts,
@@ -13,7 +14,10 @@ use crate::{
     oversight::checks::ready,
     pull_requests::{self, listing},
 };
-use pg_worker_core::{ci_docs_only, gate_path_tables, writer_families};
+use pg_worker_core::{
+    ci_docs_only, gate_path_tables,
+    writer_families::{self, KeeperFamilyTable},
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
@@ -29,7 +33,7 @@ pub(super) struct Sources {
     pub checks: checks::Cache,
     required: ready::Required,
     pub known: Items,
-    records: Records,
+    pub records: Records,
     pub main: Answer,
     gate_paths: regex::RegexSet,
 }
@@ -140,6 +144,7 @@ pub(super) struct Candidate {
     pub number: u64,
     pub head: String,
     pub listed: Listed,
+    pub handover: Result<Option<Named>, &'static str>,
     /// The facts, or what of this one pull request cannot be read.
     pub facts: Result<Facts, String>,
 }
@@ -199,22 +204,42 @@ impl Read {
 /// What a vote has to cover for one head, from its range, the reviews and the local checks.
 fn work(
     sources: &Sources,
-    canonical: &HashMap<String, String>,
+    families: &KeeperFamilyTable,
     answers: &Answers,
     read: &Read,
     body: &str,
+    handover: Option<&Named>,
 ) -> Result<Work, String> {
     let reviews = sources.records.reviews.get(&read.head);
-    let votes = if read.reviewed(&sources.records) {
+    let keys = pull_requests::trailer_items(&read.range.messages, body);
+    let votes = if read.reviewed(&sources.records) || handover.is_some() {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
         let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
-        votes::count(reviews, &read.approval, &writers, canonical)
+        let canonical = &families.canonical;
+        let ordinary = votes::count(reviews, &read.approval, &writers, canonical);
+        if let Some(named) = handover {
+            let mut bound = votes::count(&named.reviews, &BTreeSet::new(), &writers, canonical);
+            let mut counted = BTreeSet::new();
+            bound.counting &= !writers.is_empty()
+                && named.covers(&read.range.merge_base, &keys)
+                && named.reviews.iter().all(|seat| {
+                    canonical.get(&seat.family).is_some_and(|family| {
+                        families.registered.contains(family)
+                            && !writers.contains(family)
+                            && counted.insert(family)
+                    })
+                });
+            bound.high |= ordinary.high;
+            bound
+        } else {
+            ordinary
+        }
     } else {
         Default::default()
     };
     let lost: Vec<(String, String)> = answers.get(read.check("lost"))?;
     Ok(Work {
-        keys: pull_requests::trailer_items(&read.range.messages, body),
+        keys,
         votes,
         gate_paths: read
             .range
@@ -235,16 +260,17 @@ fn work(
 fn facts(
     world: &mut World<'_>,
     sources: &Sources,
-    canonical: &HashMap<String, String>,
+    families: &KeeperFamilyTable,
     answers: &Answers,
     pull: &listing::Pull,
     (own, parts): &(Read, Vec<Read>),
+    handover: Option<&Named>,
 ) -> Result<Facts, String> {
     let body = pull.rest["body"].as_str().unwrap_or_default();
-    let head = work(sources, canonical, answers, own, body)?;
+    let head = work(sources, families, answers, own, body, handover)?;
     let parts = parts
         .iter()
-        .map(|part| work(sources, canonical, answers, part, ""))
+        .map(|part| work(sources, families, answers, part, "", None))
         .collect::<Result<_, _>>()?;
     let ci_green = matches!(
         ready::gates(world.gh, &own.head, &sources.required)?,
@@ -260,6 +286,7 @@ fn facts(
         ci_green,
         main_refused: main_state::admit(&sources.main.state, exception).is_err(),
         spec_only: ci_docs_only::spec_only_paths(&own.range.paths),
+        requires_bound_vote: handover.is_some(),
     })
 }
 
@@ -303,11 +330,14 @@ pub(super) fn candidates(
                 .chain(read.approval.iter().cloned())
         })
         .collect();
-    let canonical = if families.is_empty() {
-        HashMap::new()
+    let families = if families.is_empty() {
+        KeeperFamilyTable {
+            canonical: HashMap::new(),
+            registered: BTreeSet::new(),
+        }
     } else {
         let names: Vec<_> = families.into_iter().collect();
-        writer_families::keeper_families(&names, ctx.python)?
+        writer_families::keeper_family_table(&names, ctx.python)?
     };
     let wanted = all
         .iter()
@@ -323,6 +353,10 @@ pub(super) fn candidates(
         .into_iter()
         .map(|(at, number, head, read)| {
             let pull = &sources.pulls[at];
+            let handover = Named::find(ctx, &sources.records.claims, number, &head);
+            let bound = handover.as_ref().ok().and_then(Option::as_ref);
+            let facts = read
+                .and_then(|read| facts(world, sources, &families, &answers, pull, &read, bound));
             Candidate {
                 number,
                 head,
@@ -331,8 +365,8 @@ pub(super) fn candidates(
                     parked: pull.labels.iter().any(|label| label == "parked"),
                     base_is_main: pull.rest["base"]["ref"] == "main",
                 },
-                facts: read
-                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+                facts,
+                handover,
             }
         })
         .collect())

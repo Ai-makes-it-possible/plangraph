@@ -415,3 +415,6 @@ fn a_range_with_long_messages_is_still_read() {
     let record = fixture.run(true).unwrap();
     assert!(refusals(&record, 1).is_empty(), "{record}");
 }
+
+#[path = "handover_tests.rs"]
+mod handover_tests;
