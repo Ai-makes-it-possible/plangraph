@@ -24,3 +24,5 @@ rust/og-memory/src/io_tests.rs	write	yes	E1	Keep the test constructors and expec
 rust/og-memory/src/http_recall_tests.rs	write	yes	E1	Keep the test constructors and expectations of the changed read in step (changed)
 rust/og-memory/src/http_publish_tests.rs	write	yes	E1	Keep the test constructors and expectations of the changed read in step (changed)
 done.d/plangraph/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.toml	write	yes	E1	Record the proof of the done text (new)
+rust/og-memory/src/legs.rs	write	yes	E1	Count a write at a left-out slug as a content refusal (changed)
+rust/og-memory/src/legs_tests.rs	write	yes	E1	Keep the test expectations of the changed read in step (changed)

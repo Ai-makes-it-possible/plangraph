@@ -235,9 +235,9 @@ fn a_held_key_that_the_writer_policy_refuses_is_never_shown() {
 }
 
 #[test]
-fn writer_recall_leaves_out_a_record_with_private_metadata() {
-    let snapshot = recall("private").unwrap();
-    assert!(snapshot.facts.is_empty());
-    assert_eq!(snapshot.held.len(), 1);
-    assert_eq!(snapshot.held[0].label(), "Decision/safe-choice");
+fn writer_recall_refuses_private_metadata_in_decoded_records() {
+    assert!(matches!(
+        recall("private"),
+        Err(Error::Refused(crate::Refusal::Private))
+    ));
 }

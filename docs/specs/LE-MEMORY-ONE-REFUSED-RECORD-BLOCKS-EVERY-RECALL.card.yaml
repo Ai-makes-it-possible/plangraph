@@ -20,6 +20,8 @@ cards:
       - "changelog.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.md"
       - "rust/og-memory/src/local_copy_tests.rs"
       - "rust/og-memory/src/import.rs"
+      - "rust/og-memory/src/legs.rs"
+      - "rust/og-memory/src/legs_tests.rs"
       - "rust/og-memory/src/main.rs"
       - "rust/og-memory/src/sync.rs"
       - "rust/og-memory/src/sync_tests.rs"

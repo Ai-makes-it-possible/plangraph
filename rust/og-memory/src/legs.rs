@@ -107,7 +107,8 @@ impl SubmitReport {
             !(reason.starts_with("Refused")
                 || reason == "InvalidEnvelope"
                 || reason == "InvalidScope"
-                || reason == "TooManyLines")
+                || reason == "TooManyLines"
+                || reason.starts_with(crate::io::HELD_TEXT))
         });
         if transport {
             1

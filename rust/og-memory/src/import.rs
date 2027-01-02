@@ -214,6 +214,10 @@ pub fn apply<T: Transport>(
                     return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
                 }
             };
+            // A left-out slug is refused before any shortcut.
+            if let Err(refused) = not_held(held, &e) {
+                return Entry::of(&file, &e, Status::Blocked).with_reason(refused.label());
+            }
             let existing = current.iter().find(|f| f.slug == e.slug);
             match existing {
                 Some(f) if f.source.hash == e.source.hash && f.kind == e.kind => {
@@ -224,7 +228,7 @@ pub fn apply<T: Transport>(
                 }
                 _ => {}
             }
-            if let Err(refused) = not_held(held, &e).and_then(|()| state_only(unfinished, &e)) {
+            if let Err(refused) = state_only(unfinished, &e) {
                 return Entry::of(&file, &e, Status::Blocked).with_reason(refused.label());
             }
             let supersedes = existing.is_some();

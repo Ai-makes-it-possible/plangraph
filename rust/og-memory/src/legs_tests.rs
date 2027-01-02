@@ -123,3 +123,12 @@ fn submit_outage_exits_nonzero_and_lines_are_bounded() {
         [(MAX_SUBMIT_LINES + 1, "TooManyLines".to_string())]
     );
 }
+
+#[test]
+fn a_write_at_a_left_out_slug_is_a_content_refusal() {
+    let report = SubmitReport {
+        verified: 0,
+        blocked: vec![(1, crate::io::HELD_TEXT.to_string())],
+    };
+    assert_eq!(report.exit_code(), 2);
+}

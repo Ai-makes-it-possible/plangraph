@@ -135,22 +135,9 @@ impl Http {
         })?;
         let mut snapshot = snapshot;
         if let Some(policy) = &self.writer {
-            // A current fact the private-name check refuses is left out; any other
-            // refusal fails the read.
-            let mut kept = Vec::new();
-            for fact in std::mem::take(&mut snapshot.facts) {
-                match policy.guard(&fact.envelope) {
-                    Err(Error::Refused(crate::Refusal::Private)) if !fact.superseded => {
-                        let e = &fact.envelope;
-                        snapshot.held.push(Held::new(&e.kind, &e.slug));
-                    }
-                    other => {
-                        other?;
-                        kept.push(fact);
-                    }
-                }
+            for fact in &snapshot.facts {
+                policy.guard(&fact.envelope)?;
             }
-            snapshot.facts = kept;
             // A key the policy refuses is never shown.
             for held in &mut snapshot.held {
                 let key = key_only((project, &held.kind, &held.slug));
@@ -314,8 +301,20 @@ fn envelope(
                     }
                 }
             }
-            crate::validate(&probe, caps).map_err(|refusal| format!("record {refusal:?}"))?;
-            Err(SECRET.into())
+            let slug_fault = |s: &str| !crate::slug_ok(s) || s.starts_with("routing-");
+            if slug_fault(&envelope.slug)
+                || envelope
+                    .relations
+                    .iter()
+                    .any(|r| slug_fault(&r.target_slug))
+            {
+                return Err("record invalid slug".into());
+            }
+            match crate::validate(&probe, caps) {
+                Ok(_) => Err(SECRET.into()),
+                Err(crate::Refusal::Secret) => Err("record invalid".into()),
+                Err(refusal) => Err(format!("record {refusal:?}")),
+            }
         }
         Err(refusal) => Err(format!("record {refusal:?}")),
         Ok(_) => Ok(envelope),
