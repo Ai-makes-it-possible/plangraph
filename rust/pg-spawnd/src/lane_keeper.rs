@@ -237,6 +237,44 @@ pub fn lease_cli(run_id: &str) -> Command {
     command
 }
 
+/// Curl's retry flags for the time left: none when a 2 s pause would not fit, so an unavailable
+/// Keeper fails at once instead of sleeping into the deadline.
+#[cfg(target_os = "linux")]
+fn retry_flags(left: Duration) -> Vec<String> {
+    if left < Duration::from_secs(3) {
+        return Vec::new();
+    }
+    ["--retry", "3", "--retry-delay", "2", "--retry-max-time"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain([left.as_secs().min(15).to_string()])
+        .collect()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod retry_tests {
+    use super::*;
+
+    /// A claim snapshot asks again only when the pause fits the time left, and the retry time is never 0.
+    #[test]
+    fn claim_snapshot_retries_only_when_the_pause_fits() {
+        assert!(retry_flags(Duration::from_millis(900)).is_empty());
+        assert!(retry_flags(Duration::from_millis(2900)).is_empty());
+        assert_eq!(
+            retry_flags(Duration::from_secs(4)),
+            [
+                "--retry",
+                "3",
+                "--retry-delay",
+                "2",
+                "--retry-max-time",
+                "4"
+            ]
+        );
+        assert_eq!(retry_flags(Duration::from_secs(99)).last().unwrap(), "15");
+    }
+}
+
 /// Read current claim identities and item update timestamps from the Keeper snapshot.
 #[cfg(target_os = "linux")]
 pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
@@ -244,15 +282,10 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
     let (url, token_file) = login.parts()?;
     let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
     let left = deadline.saturating_duration_since(Instant::now());
-    let retry_time = left.as_secs().min(15).to_string();
-    let args = [
-        "--fail",
-        "--retry",
-        "3",
-        "--retry-delay",
-        "2",
-        "--retry-max-time",
-        retry_time.as_str(),
+    let retry = retry_flags(left);
+    let mut args: Vec<&str> = vec!["--fail"];
+    args.extend(retry.iter().map(String::as_str));
+    args.extend([
         "--get",
         "--data-urlencode",
         "open=1",
@@ -264,7 +297,7 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
         "fmt=json",
         "--",
         &target,
-    ];
+    ]);
     request(
         Command::new("curl"),
         token_file,

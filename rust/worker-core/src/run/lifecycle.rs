@@ -436,9 +436,12 @@ fn publish_cancellation_projection_cutoff(
         .parent()
         .ok_or_else(|| invalid("record has no run directory"))?;
     ensure_private_dir(parent)?;
+    let wait = cutoff.map_or(Duration::from_secs(3), |end| {
+        Duration::from_secs(3).min(end.saturating_duration_since(Instant::now()))
+    });
     let _guard = lock_with_retry(
         &parent.join("cancel-projection.lock"),
-        Duration::from_secs(3),
+        wait,
         &mut rand::rng(),
     )
     .map_err(io::Error::other)?;
