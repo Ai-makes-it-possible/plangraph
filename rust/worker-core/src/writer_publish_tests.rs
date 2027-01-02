@@ -461,7 +461,15 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         );
         let stub = || {
             let mut command = Command::new(&script);
-            command.env("RUSTC", &script);
+            // The settings of the user's own Cargo must not decide whether the key exists.
+            command
+                .env("RUSTC", &script)
+                .env("CARGO_HOME", fixture.join("cargo-home"))
+                .env_remove("RUSTC_WRAPPER")
+                .env_remove("RUSTC_WORKSPACE_WRAPPER")
+                .env_remove("CARGO_BUILD_RUSTC")
+                .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+                .env_remove("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER");
             command
         };
         // The commit carries a Cargo configuration: each preparation checks it out in a new

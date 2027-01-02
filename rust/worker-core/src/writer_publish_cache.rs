@@ -472,8 +472,9 @@ fn wrapper_program(
     if program.components().count() > 1 {
         return Some(root.join(program)).filter(runs);
     }
+    // Cargo runs in the checkout: a relative entry of PATH is taken from there.
     std::env::split_paths(path?)
-        .map(|folder| folder.join(program))
+        .map(|folder| root.join(folder).join(program))
         .find(runs)
 }
 

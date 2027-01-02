@@ -393,6 +393,23 @@ fn a_wrapper_named_by_a_config_is_taken_from_the_folder_above_the_config() {
 }
 
 #[test]
+fn a_relative_path_entry_is_searched_from_the_checkout() {
+    let parent = tempfile::tempdir().unwrap();
+    let tools = toolchain(parent.path());
+    let root = parent.path().join("checkout");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    write_executable(root.join("bin/wrap"), "#!/bin/sh\nexec \"$@\"\n");
+    let key = || {
+        let mut changed = with(&tools, "RUSTC_WRAPPER", "wrap");
+        changed.env("PATH", "bin");
+        key_of(&changed, &root)
+    };
+    let before = key().unwrap();
+    write_executable(root.join("bin/wrap"), "#!/bin/sh\nexec \"$@\" # changed\n");
+    assert_ne!(before, key().unwrap());
+}
+
+#[test]
 fn a_relative_cargo_home_is_read_from_the_checkout() {
     let parent = tempfile::tempdir().unwrap();
     let tools = toolchain(parent.path());

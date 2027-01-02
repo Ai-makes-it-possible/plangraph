@@ -299,8 +299,9 @@ set -eu
 [ "${CARGO_TARGET_DIR%/*}" = "${PG_FIXTURE_TARGET%/*}/writer-publication-programs" ]
 case "${CARGO_TARGET_DIR##*/}" in .build-*) ;; *) exit 1 ;; esac
 # Physically too, it lies outside the leased target, whatever links its parents hold.
-leased="$(cd "${PG_FIXTURE_TARGET%/*}" && pwd -P)/${PG_FIXTURE_TARGET##*/}"
-case "$(cd "$CARGO_TARGET_DIR" && pwd -P)/" in "$leased"/*) exit 1 ;; esac
+# The cache root is a real folder beside the leased target, and the build folder is its direct child.
+[ ! -L "${CARGO_TARGET_DIR%/*}" ] || exit 1
+[ "$(cd "$CARGO_TARGET_DIR" && pwd -P)" = "$(cd "${PG_FIXTURE_TARGET%/*}" && pwd -P)/writer-publication-programs/${CARGO_TARGET_DIR##*/}" ] || exit 1
 case "$(ls -ld "$CARGO_TARGET_DIR")" in drwx------*) ;; *) exit 1 ;; esac
 if [ -f "$PG_FIXTURE_DIRS" ] && grep -qxF "$CARGO_TARGET_DIR" "$PG_FIXTURE_DIRS"; then exit 1; fi
 printf '%s\n' "$CARGO_TARGET_DIR" >> "$PG_FIXTURE_DIRS"
