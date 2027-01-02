@@ -5,6 +5,7 @@ use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
 use crate::feeder::start_record::{PERMITTED, RECORD};
 use crate::feeder::{host_id, KnownNames};
 use crate::oversight::finding::{Severity, Signal};
+use pg_worker_core::run::chain_record_pick::booking::{report_run, status_matches};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -45,7 +46,10 @@ fn permitted_starts(probe: &dyn super::Probe, home: &Path) -> Result<BTreeSet<St
     Ok(rows
         .iter()
         .filter(|row| row["event"] == "start")
-        .filter_map(|row| row["status_path"].as_str())
+        .filter_map(|row| {
+            let path = row["status_path"].as_str()?;
+            status_matches(Path::new(path), row["run_id"].as_str()).then_some(path)
+        })
         .chain(String::from_utf8_lossy(&kept).lines())
         .map(str::to_owned)
         .collect())
@@ -228,6 +232,13 @@ fn status_path(row: &Value) -> Option<&str> {
 
 /// The feeder's reserved review artifact and lane together identify its launches.
 fn feeder_origin(row: &Value) -> Option<bool> {
+    let status = status_path(row);
+    if status
+        .and_then(|path| report_run(Path::new(path)))
+        .is_some()
+    {
+        return Some(true);
+    }
     let lane = row["push_ref"]
         .as_str()
         .or_else(|| row["card"]["push_ref"].as_str())
@@ -235,7 +246,7 @@ fn feeder_origin(row: &Value) -> Option<bool> {
     if !lane.starts_with("refs/heads/lane/feeder-") {
         return Some(false);
     }
-    let status = status_path(row)?;
+    let status = status?;
     let dir = Path::new(status).parent()?.file_name()?.to_str()?;
     dir.starts_with("status-").then_some(true)
 }
@@ -322,7 +333,8 @@ fn comparison(
                 "reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
         "live_feeder_runs": origins().filter(|row| feeder_origin(row) == Some(true))
-            .filter(|row| status_path(row).is_none_or(|path| !permitted.contains(path)))
+            .filter(|row| status_path(row).is_none_or(|path| !permitted.contains(path)
+                || !status_matches(Path::new(path), row["run_id"].as_str())))
             .map(|row| {
                 let mut items = item_keys(row);
                 if items.is_empty() { items = item_keys(&row["card"]); }
@@ -344,6 +356,40 @@ fn comparison(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One pick booking permits only the run named in the report directory.
+    #[test]
+    fn a_pick_start_requires_its_own_booking() {
+        let status = "/fixture/reviews/status-pick-run-booked/status.txt";
+        let run = |id, path| {
+            json!({"started":2001.5,"host":"fixture","role":"implement",
+            "run_id":id,"status":"running","push_ref":"refs/heads/lane/feeder-fixture",
+            "writer_status_path":path})
+        };
+        let runs = [
+            run("run-booked", status),
+            run("run-other", status),
+            run(
+                "run-unbooked",
+                "/fixture/reviews/status-pick-run-unbooked/status.txt",
+            ),
+        ];
+        let report = comparison(
+            &[],
+            &runs,
+            &BTreeSet::from([status.to_owned()]),
+            &KnownNames::default(),
+            "fixture",
+            2010,
+        );
+        let ids: Vec<_> = report["live_feeder_runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["run_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["run-other", "run-unbooked"]);
+    }
 
     /// A start record that rotates right after the first read of either file.
     struct Rotating {

@@ -20,8 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(in crate::feeder) mod checks;
 mod spec;
-mod store;
+pub(in crate::feeder) mod store;
 pub(super) use store::waiting;
 
 /// The ordinary tick, as already evaluated by Keeper, policy, and local admission.
@@ -208,26 +209,7 @@ fn select<'a>(
         tick.env.get("GH_HOST").map(String::as_str),
     )
     .map_err(|_| "pick_repository_ineligible")?;
-    let key_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
-    let keeper_card = tick
-        .keeper
-        .call_before(
-            &format!("show?fmt=json&pick_card=1&key={key_query}"),
-            None,
-            Some(end),
-        )
-        .map_err(|_| "item_risk_unreadable")?;
-    let risk_tags = keeper_card["risk_tags"]
-        .as_array()
-        .filter(|_| keeper_card["key"] == key)
-        .ok_or("item_risk_unreadable")?;
-    let source = Source {
-        repo: tick.repo.into(),
-        reference: "refs/remotes/origin/main".into(),
-    };
-    let commit = source.tip().map_err(|_| "spec_not_on_main")?;
-    let tree = Inventory::read(tick.repo, &commit, end).map_err(|_| "spec_not_on_main")?;
-    let spec = spec::pin(tick.repo, &tree, commit, row, &task.files, risk_tags)?;
+    let (tree, spec) = spec_for_item(tick.repo, tick.keeper, row, &task.files, end)?;
     let rules = if tick.rules.is_absolute() {
         tick.rules
             .strip_prefix(tick.repo)
@@ -258,6 +240,37 @@ fn select<'a>(
         ci,
         landing,
     })
+}
+
+/// Verify the live item risk and all three blobs of its landed spec packet.
+fn spec_for_item(
+    repo: &Path,
+    keeper: &dyn Transport,
+    row: &Value,
+    files: &[String],
+    end: Instant,
+) -> Result<(Inventory, Spec), &'static str> {
+    let key = row["key"].as_str().ok_or("item_changed")?;
+    let key_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
+    let keeper_card = keeper
+        .call_before(
+            &format!("show?fmt=json&pick_card=1&key={key_query}"),
+            None,
+            Some(end),
+        )
+        .map_err(|_| "item_risk_unreadable")?;
+    let risk_tags = keeper_card["risk_tags"]
+        .as_array()
+        .filter(|_| keeper_card["key"] == key)
+        .ok_or("item_risk_unreadable")?;
+    let source = Source {
+        repo: repo.into(),
+        reference: "refs/remotes/origin/main".into(),
+    };
+    let commit = source.tip().map_err(|_| "spec_not_on_main")?;
+    let tree = Inventory::read(repo, &commit, end).map_err(|_| "spec_not_on_main")?;
+    let spec = spec::pin(repo, &tree, commit, row, files, risk_tags)?;
+    Ok((tree, spec))
 }
 
 /// Require the authoritative open item and matching ready revision.

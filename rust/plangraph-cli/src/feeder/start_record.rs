@@ -78,7 +78,14 @@ fn keep_permitted(state: &Path, leaving: &[Value]) -> std::io::Result<()> {
     let paths: String = leaving
         .iter()
         .filter(|row| row["event"] == "start")
-        .filter_map(|row| row["status_path"].as_str())
+        .filter_map(|row| {
+            let path = row["status_path"].as_str()?;
+            pg_worker_core::run::chain_record_pick::booking::status_matches(
+                Path::new(path),
+                row["run_id"].as_str(),
+            )
+            .then_some(path)
+        })
         .map(|path| format!("{path}\n"))
         .collect();
     if paths.is_empty() {

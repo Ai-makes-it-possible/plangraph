@@ -16,6 +16,35 @@ pub(super) fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Prepare the spawner's existing local writer path with private dispatch inputs.
+pub(in crate::feeder) fn spawn_command(
+    env: &Env,
+    repo: &Path,
+    dir: &Path,
+    card: &Value,
+    brief: &str,
+) -> io::Result<Command> {
+    let card_path = dir.join("card.json");
+    let prompt_path = dir.join("brief.md");
+    fs::write(&card_path, card.to_string()).map_err(|_| io::Error::other("cannot write card"))?;
+    fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
+    let mut cmd = python(env, repo);
+    pin_local(&mut cmd, dir)?;
+    cmd.args([
+        "-m",
+        "plangraph.spawner.cli",
+        "spawn",
+        "--role",
+        "implement",
+        "--card",
+    ])
+    .arg(format!("@{}", card_path.display()))
+    .arg("--prompt-file")
+    .arg(prompt_path)
+    .args(["--wait", "0"]);
+    Ok(cmd)
+}
+
 pub(in crate::feeder) struct Adapters<'a, T> {
     pub keeper: T,
     pub env: &'a Env,
@@ -318,25 +347,13 @@ impl<T: Transport> Adapters<'_, T> {
             .prefix("launch-")
             .tempdir_in(&self.state)
             .map_err(|_| io::Error::other("cannot create launch directory"))?;
-        let card_path = dir.path().join("card.json");
-        let prompt_path = dir.path().join("brief.md");
-        fs::write(&card_path, launch::launch_card(card, claims).to_string())
-            .map_err(|_| io::Error::other("cannot write card"))?;
-        fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
-        let mut cmd = python(self.env, &self.repo);
-        pin_local(&mut cmd, dir.path())?;
-        cmd.args([
-            "-m",
-            "plangraph.spawner.cli",
-            "spawn",
-            "--role",
-            "implement",
-            "--card",
-        ])
-        .arg(format!("@{}", card_path.display()))
-        .arg("--prompt-file")
-        .arg(prompt_path)
-        .args(["--wait", "0"]);
+        let mut cmd = spawn_command(
+            self.env,
+            &self.repo,
+            dir.path(),
+            &launch::launch_card(card, claims),
+            brief,
+        )?;
         if let Some(leg) = card["feeder_writer_leg"].as_str() {
             cmd.args([
                 "--leg",

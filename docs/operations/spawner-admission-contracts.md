@@ -1,5 +1,7 @@
 # Spawner admission contracts
 
+See the [feeder hand-start procedure](../spawner-feeder.md) for a stored trial pick.
+
 Freshness admission checks every worker checkout HEAD, including review/judge and pinned document runs; a fresh diff head cannot waive a stale worker checkout.
 
 Only completed implement parents can start fixer continuations; review and judge findings never create implement children. Implement continuations retain both freshness checks.

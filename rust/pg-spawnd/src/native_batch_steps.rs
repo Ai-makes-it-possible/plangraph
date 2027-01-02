@@ -125,6 +125,9 @@ pub(crate) fn take_supervisor_with(
     let _owner = crate::writer_control::supervisor_guard(path)?;
     check_start_fence(path)?;
     let record = commands::read_record(path)?;
+    if gate.is_none() && record["feeder_pick_id"].is_string() {
+        return Err("a feeder pick requires its booked supervisor handoff".into());
+    }
     if record["registration_starter_pid"].is_null() {
         if gate.is_some() {
             return Err("writer has no registration starter".into());
@@ -400,6 +403,9 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let awaiting_starter = (record["status"] == "running" || reconciled)
         && record["registration_starter_pid"].is_u64()
         && crate::lane_admit::awaiting_supervisor(&record);
+    if awaiting_starter && record["feeder_pick_id"].is_string() {
+        return Err("a feeder pick requires its booked supervisor handoff".into());
+    }
     if awaiting_starter
         && (!record["registration_starter_start"].is_u64()
             || crate::lane_admit::check_starter(&record).is_ok())
@@ -508,25 +514,27 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         )
     };
     git(&["check-ref-format", lane])?;
-    let base = git(&[
+    let live_base = git(&[
         "rev-parse",
         "--verify",
         &format!("{}^{{commit}}", args.base),
     ])?;
-    if base != args.base {
+    if live_base != args.base {
         return Err("batch base is not an exact local commit".into());
     }
-    let origin = git(&["remote", "get-url", "origin"])?;
+    let base = args.base.clone();
+    let live_origin = git(&["remote", "get-url", "origin"])?;
     let destination = pg_worker_core::lane_repo::destination(&args.repo, "origin")?;
     let repo = text(pins, "repo")?.to_ascii_lowercase();
     pg_worker_core::lane_repo::check_batch_origin(
         &destination,
         &repo,
-        &origin,
+        &live_origin,
         pins["origin"].as_str(),
         std::env::var("GH_REPO").ok().as_deref(),
         std::env::var("GH_HOST").ok().as_deref(),
     )?;
+    let origin = text(pins, "origin")?.to_owned();
     if let Some(previous) = stale_owner {
         // A failed launch may have to fence this run while its child holds the journal.
         let lock = takeover_lock.expect("a stale starter has launcher admission");
@@ -582,7 +590,9 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         return Err(reason);
     }
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
-    record["review_dir"] = json!(directory.join("reviews"));
+    if record["feeder_pick_id"].is_null() {
+        record["review_dir"] = json!(directory.join("reviews"));
+    }
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;

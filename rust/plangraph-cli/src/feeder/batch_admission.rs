@@ -224,6 +224,17 @@ fn related_ready(
 
 /// Validate the spawn card before placement, or verify its incident receipt at registration.
 pub fn run(env: &Env, args: &[String]) -> i32 {
+    if let Some((flag, rest)) = args.split_first() {
+        if flag == "--check-pick" {
+            return match runtime::check_owner(env, rest) {
+                Ok(()) => 0,
+                Err(reason) => {
+                    eprintln!("{}", pg_worker_core::redact::redact(&reason));
+                    2
+                }
+            };
+        }
+    }
     let (recording, args) = match args {
         [flag, rest @ ..] if flag == "--record-owner-incident" => (true, rest),
         _ => (false, args),
@@ -244,12 +255,21 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             return Err("batch card exceeds size limit".into());
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
-        let incident = check(&card, |keys| {
-            let keeper = Keeper { env };
-            only_started(env, repo, &keeper, keys)
-                .and_then(|only| related_ready(&keeper, repo, keys, only))
-                .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
-        })?;
+        let incident = if !recording && card.get("feeder_pick_run").is_some() {
+            use pg_worker_core::run::chain_record_pick::booking::{self, Booking};
+            let home = Path::new(env.get("HOME").ok_or("pick_booking_missing")?);
+            Booking::authorize(&booking::state(home), &card)?.ok_or("pick_booking_missing")?;
+            None
+        } else {
+            check(&card, |keys| {
+                let keeper = Keeper { env };
+                only_started(env, repo, &keeper, keys)
+                    .and_then(|only| related_ready(&keeper, repo, keys, only))
+                    .map_err(|error| {
+                        format!("batch_size: cannot verify related ready items: {error}")
+                    })
+            })?
+        };
         if recording && incident.is_none() {
             return Err("batch_size: missing owner_incident exception".into());
         }
