@@ -229,7 +229,7 @@ ops:
    `--role research` run of another family than the author, tagged points, one correction
    round, then the spec is final and open points go to the implementer. When no such leg
    serves, the launch waits and the orchestrator reports it; no other role or family stands in.
-4. Dispatch grouped work through [phase-batch orchestration](../phase-batch-orchestration/SKILL.md); use the original owning writer and review policy for its repairs.
+4. Dispatch grouped work through [phase-batch orchestration](../phase-batch-orchestration/SKILL.md); use the original owning writer and review policy for its repairs. Briefs name the [order of every writer](../../AGENTS.md#the-order-of-every-writer): own review and repair before the tests.
 5. For explicitly piecewise work, use the implementer brief and section 8 on failure.
 
 **Project (Layer 1, medium effort).** Holds the intent, decides *when* a planning phase is needed

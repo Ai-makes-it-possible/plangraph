@@ -1,6 +1,6 @@
 # Contributing
 
-Run `python3 tools/preflight.py --base origin/main --head HEAD` before pushing: it blocks on scrub, CI policy (including commit trailers), changed-crate Rust checks, and affected tests, in that order. Each family ends with a timed
+Run `python3 tools/preflight.py --base origin/main --head HEAD` before pushing, after the clean reading of your head (the [order of every writer](AGENTS.md#the-order-of-every-writer)): it blocks on scrub, CI policy (including commit trailers), changed-crate Rust checks, and affected tests, in that order. Each family ends with a timed
 PASS/FAIL/SKIP/INFRA summary; failed checks with HTTP 5xx output in any family (including policy) are inferred as INFRA and retried once; persistent INFRA exits 3, other failures exit 1. The Rust step prints `CARGO_TARGET_DIR` (or its default
 `rust/target`) before running Cargo. pg-spawnd CLI integration tests reuse Cargo's executable unless `CARGO_TARGET_DIR` (or `CARGO_BUILD_TARGET_DIR`) points outside the checkout. For that shared case they build into `<shared
 target>/cli-tests/<checkout path hash>`, so another checkout cannot replace their CLI and extra output stays under the shared cap. Preflight pins Cargo to `PLANGRAPH_CARGO_TARGET_DIR` (default `~/.cache/plangraph/cargo-target`), disables incremental

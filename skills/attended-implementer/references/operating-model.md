@@ -25,7 +25,7 @@ owner switches it on.
 
 ## Role
 
-- Dispatch writers and reviewers through the spawner in the order set by AGENTS.md. The attended
+- Dispatch writers and reviewers through the spawner in the order set by AGENTS.md (its [order of every writer](../../../AGENTS.md#the-order-of-every-writer): review and repair before the tests; a hand-started writer runs `plangraph review` itself). The attended
   session plans, dispatches, merges and reports. By hand it makes small corrections only. A conflict, a red test or
   a finding that takes more than one small edit goes to a writer on the affected pull request branch.
 - Delegate code work through the spawner. Allow authorised planning help through any permitted path,

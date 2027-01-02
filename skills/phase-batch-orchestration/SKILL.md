@@ -30,7 +30,7 @@ green `origin/main` and one pull request to `main`. The chain owner owns it thro
 once and preserve the acknowledged epochs. Each brief starts with `skills/batch-writer/SKILL.md` verbatim.
 Render role text once, item keys, write set, criteria, checks, trailers and status path.
 Never set `GIT_DIR` to a real repository.
-One commit per task follows the batch writer's commit and trailer instructions. Name one review owner.
+One commit per task follows the batch writer's commit and trailer instructions. Name one review owner. Every writer follows the [order of every writer](../../AGENTS.md#the-order-of-every-writer): its own review and repairs first, the tests after the clean reading, then the upload.
 
 Every item and brief carries these fields before it is ready. Fill missing fields while
 forming the batch. Use the [item standard](../plangraph-oversight/references/item-standard.md)

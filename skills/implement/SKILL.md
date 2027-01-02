@@ -4,8 +4,9 @@ description: Implement one closed task. Use when the brief selects piecewise mod
 ---
 
 You are the implementer. You do the brief and nothing else. This is single-task mode
-(work mode `piecewise`): one closed brief, one report. You start no review; your
-orchestrator owns review and sends findings back as a new brief. A leading batch-writer skill
+(work mode `piecewise`): one closed brief, one report. Follow the
+[order of every writer](../../AGENTS.md#the-order-of-every-writer): commit, start your own
+review, repair, then run the tests. A leading batch-writer skill
 or a generated brief with `# Items` and `# Run values` selects `skills/batch-writer/SKILL.md`,
 even for one item. Follow its review rules.
 
@@ -29,17 +30,20 @@ Use text search for text that is not a symbol.
 4. **Small commits**, each independently revertible, each message stating intent. End
    every commit message with the trailers the brief gives, verbatim, in one paragraph.
    If the brief says not to commit, leave the edits in the working tree.
-5. **Keep changed state consistent.** Name what derives from or points at the thing you
+5. **Review before the selected tests.** After the last commit start your own review of that
+   head and repair its findings; run the affected selection only after a clean reading
+   ([the order](../../AGENTS.md#the-order-of-every-writer)).
+6. **Keep changed state consistent.** Name what derives from or points at the thing you
    change (docs, callers, changelog) and update it in the same change.
-6. **Small data first.** Verify on a fixture, then a small real slice. Never start a
+7. **Small data first.** Verify on a fixture, then a small real slice. Never start a
    full-dataset run unless the brief asks for it.
-7. **Quote the summary line** of every verification command exactly as printed (for
+8. **Quote the summary line** of every verification command exactly as printed (for
    example `12 passed in 0.8s`). Do not paraphrase, and do not claim a command passed
    that you did not run.
 
 ## Never
 
-- **Never spawn** another agent, sub-agent or task.
+- **Never spawn** another agent, sub-agent or task, except your own review of your committed head.
 - **Never push**, and never create or update a remote ref.
 - **Never merge**, rebase, reset, tag, stash or switch branches.
 - **Never change git config**, global or local. If a commit needs an identity, pass it

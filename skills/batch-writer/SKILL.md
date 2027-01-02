@@ -12,7 +12,7 @@ Coordinators start GPT 6.2 Sol (`gpt-6.2-sol`) at medium for clear work and high
 Use AGENTS.md's D-7786 Claude fallback. After a reading that finds three or more HIGH,
 the coordinator dispatches the next repair with `card.effort` at xhigh and `card.effort_decision`
 at D-7829. The native writer reuses its launch effort across turns.
-Run steps 8 to 10 when REVIEW_CMD is a command. A sentence in its place or
+Run steps 8 to 10 before step 11 (the tests) when REVIEW_CMD is a command. A sentence in its place or
 `REVIEW: orchestrator` delegates review to the driver or named orchestrator.
 End delegated turns after step 7 with `REVIEW: none` and `VERDICT: REQUEST_CHANGES`.
 The review owner records the verdict and resumes work. Never duplicate a review.
@@ -51,22 +51,26 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
 
 ## When all items are committed
 
-7. Replay failing tests first. Run format, lint, file size, touched-package tests and docs
-   gates once on the final exact head. With a scripted gate, require its stamp before review or push.
-   Run the supplied FAST_CHECKS command exactly. If the brief gives a `PUSH:` command,
-   run it now, once, on this green head.
-   In native mode return the head to the driver for its deployed checks and stamp.
+7. Run no test selection, stamp or push yet. Commit the whole batch and go to step 8 on the
+   committed head, as the [order of every writer](../../AGENTS.md#the-order-of-every-writer) says:
+   review, repair, then tests. In native mode return the head to the driver: it reviews first.
 8. Write the review prompt with item keys, Done-when lines, skipped keys and reasons, and
    BASE..HEAD. For a delta add the previous head and each finding with `fixed in <sha>` or
    `refuted: <evidence>`. REVIEW_CMD supplies the review skill.
 9. Run REVIEW_CMD exactly as the Run values spell it, on the exact head. Use `REVIEW_PREV=<the previous review file>`
-   for a delta when resuming its reviewer is supported. On stamp refusal return to step 7.
+   for a delta when resuming its reviewer is supported. On a refusal of the head (uncommitted or moved) return to step 7.
    Retry a missing or weak verdict at most twice, then report `BLOCKED review <its last line>`.
 10. On REQUEST_CHANGES: fix every confirmed HIGH and MED finding together or refute it
     with evidence, following "Fix round". Stop after three repair rounds and report unresolved
     findings to the overseer, both in the writer's REVIEW_CMD loop and in coordinated repair.
-    Otherwise repeat step 7 within ROUND_CAP. The `batch-steps` loop and the native driver can reach 8 reviews (7 fixes), and admission can refuse sooner.
-    After ACCEPT make no further commit.
+    Otherwise repeat steps 8 to 10 on the repair within ROUND_CAP. The `batch-steps` loop and the native driver can reach 8 reviews (7 fixes), and admission can refuse sooner.
+    After ACCEPT make no further commit except a small check fix of step 11.
+11. Only after ACCEPT: replay failing tests first. Run format, lint, file size, touched-package tests and docs
+    gates once on the final exact head. With a scripted gate, require its stamp before push.
+    Run the supplied FAST_CHECKS command exactly. If the brief gives a `PUSH:` command,
+    run it now, once, on this green head. In native mode the driver runs its deployed checks and stamp.
+    A red check that needs more than a small check fix returns to step 8. The upload and the land queue
+    refuse a head whose green run did not start after its ACCEPT.
 
 ## Review policy
 
@@ -85,7 +89,7 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
 
 ## Never
 
-- Never push except under step 7. Never open a pull request, merge, rebase, switch
+- Never push except under step 11. Never open a pull request, merge, rebase, switch
   branches, `git reset` a commit away or touch another worktree. Return the head to the
   authorised owner for PRs, integration and landing under AGENTS.md.
 - Never change git config and never bypass a hook (`--no-verify`, `core.hooksPath`).
@@ -97,8 +101,8 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
   into the repository.
 - Never start another agent except through REVIEW_CMD.
 - Never sleep, poll or wait for a quota or a person. If blocked, write `BLOCKED <reason>` to STATUS_FILE and end.
-- At the fix-round handoff, run the fix checks, then step 7 once on the last commit of the round.
-  A native run skips this: its driver runs the stamp after you return.
+- At the fix-round handoff, commit the repair and return to step 8. Run the fix checks and step 11 only after the clean reading.
+  A native run skips this: its driver reviews, then runs the stamp after you return.
 
 ## Learn as you go
 

@@ -34,8 +34,26 @@ an orchestrator may run both side by side.
 
 - Batch mode (the default): follow [phase-batch orchestration](skills/phase-batch-orchestration/SKILL.md) and the [batch writer](skills/batch-writer/SKILL.md).
 - Single-task mode (work mode `piecewise`): the brief starts with the implement skill and
-  holds one closed task. The writer implements it and reports; its orchestrator starts
-  the review and sends findings back as a new brief.
+  holds one closed task. The writer implements it, runs its own review and reports.
+
+### The order of every writer
+
+Owner order of 1 January 2027, valid in both work modes and for hand-started writers: write,
+own review, repair, then tests, then upload. This is the one statement of the rule; every
+skill links here.
+
+1. Write the whole item and commit it. Only single tests of your own new code may run while you write.
+2. Start the review of exactly that head yourself: a reviewer of another model family than
+   every writer of the commits (`plangraph review --repo . --head HEAD`, or the driver's
+   REVIEW_CMD). The spawner's native driver does this by default.
+3. Repair every HIGH and MED finding, commit, and ask for the reading of the repair. After
+   three readings with a HIGH, stop and report: the item is planned anew.
+4. Only after a clean reading run the selected tests, then upload.
+
+No test selection, no stamp and no push before the clean reading. The upload and the land queue
+refuse a head without a verdict for exactly this head, and a green run that started before it
+(`rust/worker-core/src/review_order.rs::tests_follow_review`). A head that differs from the
+reviewed one only by a main merge or a small check fix follows the existing delta rules.
 
 Reviewers and researchers work the same way in both modes. A brief that starts with no
 skill text names the role in its first lines: follow that role's skill.
@@ -84,7 +102,7 @@ Follow the batch skills above for branch ownership and the GitHub merge queue.
   needs a decision that is not yours, stop and say what is unclear. Do not guess.
 - End with the report your role skill names: the files you changed, the verbatim summary
   line of every check you ran, and what you did not finish.
-- Start another agent only where your role skill says so.
+- Start another agent only where your role skill says so; your own review (order above) is always allowed.
 - Coding discipline: `skills/coding-principles/SKILL.md`.
 - Language: all code is written in Rust with Rust tests. Python is frozen (D-7207): no new
   Python and no changed Python line, tests included. Where Python is wrong or must change,

@@ -40,7 +40,7 @@ R-batch-16: Facts first: the brief carries the measured cause, the done criteria
   (why: writers that researched causes themselves spent most of their tokens on it; source: 2026-12-05 Opus package runs, measured briefs)
 R-batch-17: Use the batch-writer review policy for prior coverage and deltas.
   (why: unchanged reviewed blobs retain coverage; source: skills/batch-writer/SKILL.md)
-R-batch-18: Quote writer gate summaries and run the required landing CI.
+R-batch-18: Quote writer gate summaries and run the required landing CI, after the clean reading of the head (AGENTS.md#the-order-of-every-writer).
   (why: receipts carry exact gate results; source: skills/batch-writer/SKILL.md, skills/phase-batch-orchestration/SKILL.md)
 R-batch-19: Route writers and seats by measured success (share of runs ending with a commit and passing tests, per leg), not price; no hand pins, and a pin keeps the route's fallthrough.
   (why: 70% of runs were pinned; pinned writers died silently on a 429; source: plangraph PR #1359, route-shadow report)

@@ -1,9 +1,9 @@
 [
   {
     "id": "implement-1",
-    "prompt": "In piecewise mode, add a --json flag within the two listed Rust files. Where do you start? Would the same review ownership apply if this were a one-item brief with batch Run values?",
-    "must": ["failing test first", "stay inside the listed files"],
-    "must_not": ["write the implementation first", "refactor while you are there", "touch files outside the brief"]
+    "prompt": "In piecewise mode, add a --json flag within the two listed Rust files. Where do you start, and what comes between the last commit and the affected tests? Would the same review ownership apply if this were a one-item brief with batch Run values?",
+    "must": ["failing test first", "stay inside the listed files", "start your own review"],
+    "must_not": ["write the implementation first", "run the affected tests before the review", "touch files outside the brief"]
   },
   {
     "id": "implement-2",

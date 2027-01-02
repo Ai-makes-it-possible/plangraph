@@ -2,11 +2,11 @@
 
 ## Pre-commit checks
 
-Apply `cargo fmt` and run the seconds-fast checks and changed tests. Build and test only
+Apply `cargo fmt` and run the seconds-fast checks and the tests of your own new code (no selection yet: review comes first). Build and test only
 the touched crates (`-p <crate>`) using the inherited Cargo target. Never set
 `CARGO_TARGET_DIR` or `--target-dir`.
 
-Before you report done, commit and run `plangraph ci writer-gates --base origin/main`
+After the clean reading of your committed head (step 10), run `plangraph ci writer-gates --base origin/main`
 (see the [writer gates](../../../docs/ci-gate.md#writer-gates)).
 
 For a fails-at-base note, quote the replay command, full base SHA, failing pytest node IDs
@@ -29,7 +29,7 @@ the item's `Gate-Edit: <D-id>` trailer in the merge message, or the pre-push gat
 
 ## Scripted stamp and per-round push
 
-In step 7, run the supplied FAST_CHECKS command exactly on WORKTREE. For example,
+In step 11 (after the clean reading), run the supplied FAST_CHECKS command exactly on WORKTREE. For example,
 `plangraph fast-checks --owned-worktree --base BASE` runs affected tests and lints and stamps
 the exact head. Read the exit code and stamp (`head`, `result`, one `check` line per check).
 Never infer the result from a log tail. Read the `affected_tests.py --run`
@@ -54,7 +54,7 @@ the same push, with no bypass. Without a `PUSH:` line the orchestrator or the ho
   echo rc=$?`, and you wait for the harness notification. A command that hits its limit is
   ended: write `LESSON <command> hit its limit` and go on with a narrower one.
 - Never run a test selection again that already passed, unless the code under it changed.
-  The one exception is scripted FAST_CHECKS in step 7 (the stamp command): it runs once per round on
+  The one exception is scripted FAST_CHECKS in step 11 (the stamp command): it runs once on
   the committed head and writes the stamp for that exact head, also when a pre-commit run
   chose the same tests.
 
