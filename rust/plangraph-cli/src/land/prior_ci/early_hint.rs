@@ -13,6 +13,7 @@ const HINT: &str = "error: test failed, to rerun pass ";
 
 /// The target a hint names, as its own words say it.
 struct Hint {
+    package: String,
     kind: &'static str,
     name: Option<String>,
 }
@@ -40,8 +41,8 @@ fn parse_hint(line: &str) -> Option<Hint> {
             _ => return None,
         }
     }
-    package.filter(|package| !package.is_empty())?;
     Some(Hint {
+        package: package.filter(|package| !package.is_empty())?,
         kind: kind?,
         name: name.filter(|name| !name.is_empty()),
     })
@@ -72,7 +73,7 @@ fn runs_target(line: &str, hint: &Hint) -> bool {
     let executable = executable_name(executable);
     let same = |name: &str| executable.as_deref() == Some(&name.replace('-', "_"));
     match (hint.kind, hint.name.as_deref()) {
-        ("lib", _) => source == "unittests src/lib.rs",
+        ("lib", _) => source == "unittests src/lib.rs" && same(&hint.package),
         ("test", Some(name)) => {
             [format!("tests/{name}.rs"), format!("tests/{name}/main.rs")].contains(&source)
                 && same(name)
@@ -180,6 +181,10 @@ fn bind_group(log: &str) -> Option<BTreeSet<Check>> {
         } else if let Some(name) = case {
             program.cases.push((index, name.to_owned()));
         }
+    }
+    // a program that ends without a result line died or is cut off
+    if programs.iter().any(|program| program.results.is_empty()) {
+        return None;
     }
     let mut failed = programs.iter().filter(|program| {
         !program.hints.is_empty() || !program.cases.is_empty() || program.failed_result

@@ -162,6 +162,15 @@ fn cargo_hints_bind_only_inside_one_target() {
         BTreeSet::from([Check::Rust("demo::bin/tool one".into())])
     );
     assert!(select(&bin("-p demo --bin other")).is_empty());
+    let lib = |hint: &str, running: &str| {
+        format!("     Running {running} (target/debug/deps/demo_core-1a2b)\n{HINT_PREFIX}`{hint}`\ntest one ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n")
+    };
+    assert_eq!(
+        select(&lib("-p demo-core --lib", "unittests src/lib.rs")),
+        BTreeSet::from([Check::Rust("demo-core one".into())])
+    );
+    assert!(select(&lib("-p demo --lib", "unittests src/lib.rs")).is_empty());
+    assert!(select(&lib("-p demo-core --lib", "tests/lib.rs")).is_empty());
 }
 
 /// Evidence that is not exactly one program with its hint, its cases and its result binds
@@ -186,6 +195,8 @@ fn an_unclear_early_hint_binds_nothing() {
         format!("{early}error[E0432]: unresolved import `x`\nerror: could not compile `demo` (lib) due to 1 previous error\n"),
         format!("{early}  process didn't exit successfully: `x` (signal: 9, SIGKILL: kill)\n"),
         format!("{early}     Summary [   0.1s] 1 tests run: 0 passed, 1 failed, 0 skipped\n"),
+        // a later program that stops before its result line
+        format!("{early}     Running tests/next.rs (target/debug/deps/next-1a2b)\nrunning 1 test\n"),
         // a second failed program, and a result outside any program
         format!("{early}{}\n", lines[0..4].join("\n")),
         format!("test result: FAILED. 0 passed; 1 failed\n{early}"),
