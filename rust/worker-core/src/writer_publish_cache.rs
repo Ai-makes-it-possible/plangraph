@@ -358,7 +358,7 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
         .unwrap_or_else(|| "rustc".into());
     add("rustc", &version(&rustc)?);
     // Wrappers run in place of, or before, the compiler: their programs are part of the key.
-    let mut wrappers: Vec<std::ffi::OsString> = [
+    let mut wrappers: Vec<(std::ffi::OsString, PathBuf)> = [
         "RUSTC_WRAPPER",
         "RUSTC_WORKSPACE_WRAPPER",
         "CARGO_BUILD_RUSTC_WRAPPER",
@@ -367,11 +367,12 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
     .into_iter()
     .filter_map(|name| settings.get(std::ffi::OsStr::new(name)))
     .filter(|value| !value.is_empty())
-    .cloned()
+    .map(|value| (value.clone(), root.to_owned()))
     .collect();
     let home = settings
         .get(std::ffi::OsStr::new("CARGO_HOME"))
-        .map(PathBuf::from)
+        // Cargo runs in the checkout: a relative home is taken from there.
+        .map(|home| root.join(home))
         .or_else(|| {
             settings
                 .get(std::ffi::OsStr::new("HOME"))
@@ -413,7 +414,14 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
             }
             for name in ["rustc-wrapper", "rustc-workspace-wrapper"] {
                 match value.get("build").and_then(|build| build.get(name)) {
-                    Some(toml::Value::String(program)) => wrappers.push(program.into()),
+                    // Cargo takes a relative wrapper from the folder above the config's folder.
+                    Some(toml::Value::String(program)) => wrappers.push((
+                        program.into(),
+                        file.parent()
+                            .and_then(Path::parent)
+                            .unwrap_or(root)
+                            .to_owned(),
+                    )),
                     Some(_) => return None,
                     None => {}
                 }
@@ -439,8 +447,8 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
             return None;
         }
     }
-    for wrapper in &wrappers {
-        let program = wrapper_program(wrapper, settings.get(std::ffi::OsStr::new("PATH")), root)?;
+    for (wrapper, base) in &wrappers {
+        let program = wrapper_program(wrapper, settings.get(std::ffi::OsStr::new("PATH")), base)?;
         add(
             &format!("wrapper:{}", wrapper.to_string_lossy()),
             &Sha256::digest(fs::read(program).ok()?),

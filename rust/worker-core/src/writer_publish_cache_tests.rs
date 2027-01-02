@@ -94,9 +94,11 @@ fn a_publication_waits_for_the_lock_of_replacements() {
         let writer = scope.spawn(|| cache.keep("tool", &second));
         std::thread::sleep(Duration::from_millis(300));
         // The entry it would replace is still the invalid one: nothing was renamed or removed.
-        assert_eq!(fs::read(entry.join("tool")).unwrap(), b"changed");
+        let observed = fs::read(entry.join("tool")).unwrap();
+        // The lock is released before anything is asserted, so a failure cannot hang the writer.
         drop(lock);
         writer.join().unwrap();
+        assert_eq!(observed, b"changed");
     });
     assert_eq!(bytes(&cache).as_deref(), Some(&b"second"[..]));
 }
@@ -368,6 +370,38 @@ fn a_wrapper_replaced_in_place_changes_the_key_and_a_missing_one_gives_none() {
         &root
     )
     .is_none());
+}
+
+#[test]
+fn a_wrapper_named_by_a_config_is_taken_from_the_folder_above_the_config() {
+    let parent = tempfile::tempdir().unwrap();
+    let tools = toolchain(parent.path());
+    let root = parent.path().join("checkout");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[build]\nrustc-wrapper = \"bin/wrap\"\n",
+    )
+    .unwrap();
+    write_executable(root.join("bin/wrap"), "#!/bin/sh\nexec \"$@\"\n");
+    let before = key_of(&command(&tools), &root).unwrap();
+    write_executable(root.join("bin/wrap"), "#!/bin/sh\nexec \"$@\" # changed\n");
+    assert_ne!(before, key_of(&command(&tools), &root).unwrap());
+    fs::remove_file(root.join("bin/wrap")).unwrap();
+    assert!(key_of(&command(&tools), &root).is_none());
+}
+
+#[test]
+fn a_relative_cargo_home_is_read_from_the_checkout() {
+    let parent = tempfile::tempdir().unwrap();
+    let tools = toolchain(parent.path());
+    let root = parent.path().join("checkout");
+    fs::create_dir_all(root.join("home")).unwrap();
+    let key = || key_of(&with(&tools, "CARGO_HOME", "home"), &root).unwrap();
+    let before = key();
+    fs::write(root.join("home/config.toml"), "[net]\nretry = 1\n").unwrap();
+    assert_ne!(before, key());
 }
 
 #[test]

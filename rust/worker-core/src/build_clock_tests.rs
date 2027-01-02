@@ -105,7 +105,7 @@ fn a_timeout_ends_the_own_group_and_leaves_another_group_alone() {
     let target = tempfile::tempdir().unwrap();
     let pid_file = target.path().join("child-pid");
     let mut other = compiler_outside(&target.path().join("deps"), 60);
-    let script = format!("sleep 60 & echo $! > {}; sleep 30", pid_file.display());
+    let script = format!("sleep 600 & echo $! > {}; sleep 30", pid_file.display());
     let mut command = shell(&script);
     command.env("CARGO_TARGET_DIR", target.path());
     // The limit is far enough for the shell to start under a heavy load.
@@ -129,7 +129,10 @@ fn a_timeout_ends_the_own_group_and_leaves_another_group_alone() {
     while !gone() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(gone(), "the child {pid} of the group still runs");
+    let ended = gone();
+    // The child lives for ten minutes: a child left running is cleaned up here, not waited for.
+    let _ = Command::new("kill").args(["-9", &pid]).status();
+    assert!(ended, "the child {pid} of the group still runs");
 }
 
 /// The separate build folder counts like the target, and a relative folder is taken from the
