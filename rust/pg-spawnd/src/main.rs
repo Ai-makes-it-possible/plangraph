@@ -90,6 +90,7 @@ mod overlay;
 mod overlay_diagnostics;
 mod overlay_rewrite;
 mod place;
+mod place_live;
 mod placement;
 mod placement_admission;
 mod postgres_test_source;

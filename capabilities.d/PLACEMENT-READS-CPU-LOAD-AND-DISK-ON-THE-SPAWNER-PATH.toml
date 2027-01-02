@@ -1,0 +1,5 @@
+["pg-spawnd probe --json --drives"]
+documentation = "docs/fleet-live-placement.md"
+
+["pg-spawnd place --live"]
+documentation = "docs/fleet-live-placement.md"
