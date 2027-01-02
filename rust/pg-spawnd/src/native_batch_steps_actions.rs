@@ -446,7 +446,9 @@ impl StepActions for Actions {
     fn review(&mut self, head: &str) -> Result<Review, String> {
         self.renew()?;
         self.clean_head(Some(head))?;
-        if self.record["review_base"]["head"] != head {
+        // An upgraded checkpoint may carry the basis without the exact-head readiness.
+        if self.record["review_base"]["head"] != head || self.record["review_ready"]["head"] != head
+        {
             self.review_basis(head)?;
         }
         let mut run = self.review_run(head)?;

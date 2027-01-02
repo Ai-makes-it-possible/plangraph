@@ -71,15 +71,21 @@ pub fn evidence_unknown(record: &Value, head: &str) -> bool {
 }
 
 fn order(record: &Value, head: &str, test_command: &str) -> Result<(), String> {
+    // A hand-started writer recovers with the combined command wherever a new review is needed.
+    let review_command = if test_command == THEN_TESTS_COMMAND {
+        THEN_TESTS_COMMAND
+    } else {
+        REVIEW_COMMAND
+    };
     let missing = |what: &str, command: &str| {
         Err(format!("review order: {what} for {head}; run `{command}`"))
     };
     let reviewed = reviewed_head(record, head);
     if record["review_status"] == "deferred_to_batch_seat" && record["review"]["head"] != reviewed {
-        return missing("the review is deferred, no verdict", REVIEW_COMMAND);
+        return missing("the review is deferred, no verdict", review_command);
     }
     if rows(record, reviewed).next().is_none() {
-        return missing("no verdict of the reviewer", REVIEW_COMMAND);
+        return missing("no verdict of the reviewer", review_command);
     }
     let current = &record["review"];
     if (current["head"] == reviewed && current["verdict"] != "ACCEPT")
@@ -87,13 +93,13 @@ fn order(record: &Value, head: &str, test_command: &str) -> Result<(), String> {
     {
         return missing(
             &format!("the verdict of {reviewed} is not ACCEPT"),
-            REVIEW_COMMAND,
+            review_command,
         );
     }
     let Some(verdict) = verdict_time(record, reviewed) else {
         return missing(
             "the verdict has no time (a record from before the review order); repeat the review of this head, then the test run",
-            REVIEW_COMMAND,
+            review_command,
         );
     };
     let tests = &record["fast_checks"];
@@ -180,6 +186,87 @@ pub fn load(repo: &std::path::Path, head: &str) -> Result<Option<Value>, String>
         ));
     }
     Ok(Some(record))
+}
+
+/// The file of the lane reservation of `branch_ref`, next to the order records.
+fn reservation_path(
+    repo: &std::path::Path,
+    branch_ref: &str,
+) -> Result<std::path::PathBuf, String> {
+    let order = record_path(repo, "reservation")?;
+    let directory = order.parent().ok_or("review order: no directory")?;
+    let name: String = branch_ref
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    Ok(directory.join(format!("lane-{name}.json")))
+}
+
+/// The spawner records the admitted base of a fresh lane before its reservation push: the one
+/// push that carries no writer commit. The file is written with mode 0600.
+pub fn store_reservation(
+    repo: &std::path::Path,
+    branch_ref: &str,
+    base: &str,
+    run_id: &str,
+) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = reservation_path(repo, branch_ref)?;
+    let directory = path.parent().ok_or("review order: no directory")?;
+    std::fs::create_dir_all(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+    let temp = directory.join(format!("lane.{}.tmp", std::process::id()));
+    let record =
+        serde_json::json!({"version": 1, "run_id": run_id, "branch": branch_ref, "base": base});
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(|e| format!("{}: {e}", temp.display()))?;
+    file.write_all(record.to_string().as_bytes())
+        .map_err(|e| format!("{}: {e}", temp.display()))?;
+    std::fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// True for exactly the reservation push of a fresh lane: the stored record (ours, not writable
+/// by others) names this branch, the pushed head is its admitted base, and the remote branch
+/// does not exist yet. A missing or unreadable record, or anything else, is not a reservation.
+pub fn reservation_covers(
+    repo: &std::path::Path,
+    branch_ref: &str,
+    head: &str,
+    remote_oid: &str,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if remote_oid.is_empty() || !remote_oid.bytes().all(|b| b == b'0') {
+        return false;
+    }
+    let Ok(path) = reservation_path(repo, branch_ref) else {
+        return false;
+    };
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return false;
+    };
+    // SAFETY: geteuid reads the calling process identity and takes no pointers.
+    let mine = meta.uid() == unsafe { libc::geteuid() };
+    if !meta.is_file() || !mine || meta.mode() & 0o022 != 0 || meta.len() > 4096 {
+        return false;
+    }
+    let Some(record) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return false;
+    };
+    record["version"] == 1 && record["branch"] == branch_ref && record["base"] == head
 }
 
 /// The only writer of the order file: replace it atomically.
@@ -353,6 +440,38 @@ mod tests {
         assert!(!accept_covers(&old, "other"));
         old["fast_checks"]["started_at"] = Value::Null;
         assert!(evidence_unknown(&old, "desc"));
+    }
+
+    #[test]
+    fn only_the_reservation_of_a_fresh_lane_needs_no_order() {
+        let (dir, head) = repo();
+        let zero = "0".repeat(40);
+        let branch = "refs/heads/lane/topic";
+        assert!(
+            !reservation_covers(dir.path(), branch, &head, &zero),
+            "no record"
+        );
+        store_reservation(dir.path(), branch, &head, "run-1").unwrap();
+        assert!(reservation_covers(dir.path(), branch, &head, &zero));
+        assert!(
+            !reservation_covers(dir.path(), branch, "f".repeat(40).as_str(), &zero),
+            "one commit more"
+        );
+        assert!(
+            !reservation_covers(dir.path(), branch, &head, &head),
+            "the remote branch exists"
+        );
+        assert!(
+            !reservation_covers(dir.path(), "refs/heads/lane/other", &head, &zero),
+            "another branch"
+        );
+        let path = reservation_path(dir.path(), branch).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o666))
+            .unwrap();
+        assert!(
+            !reservation_covers(dir.path(), branch, &head, &zero),
+            "writable by others"
+        );
     }
 
     #[test]

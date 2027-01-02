@@ -187,8 +187,18 @@ impl Fixture {
         run(checkout, &["add", "."]);
         run(
             checkout,
-            &["commit", "-qm", "fixture change\n\nWriter: codex/gpt-test"],
+            &[
+                "commit",
+                "-qm",
+                "fixture change\n\nWriter: codex run-fixture",
+            ],
         );
+        // The hook holds a writer push to the stored order: review first, then tests.
+        let head = run(checkout, &["rev-parse", "HEAD"]);
+        let base = run(checkout, &["rev-parse", "HEAD~1"]);
+        pg_worker_core::review_order::store_review(checkout, &head, &base, "review-fixture", 10.0)
+            .unwrap();
+        pg_worker_core::review_order::store_tests(checkout, &head, true, 11.0).unwrap();
     }
 
     /// Run a push with this fixture's tools, home and target.

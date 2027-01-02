@@ -16,6 +16,56 @@ struct Repo {
     base: String,
 }
 
+/// The reservation push of a fresh lane needs no order; any other push of a writer branch does.
+#[test]
+fn only_the_recorded_reservation_passes_the_order_gate() {
+    const SPEC: &str = "PG_RESERVATION_FIXTURE";
+    if let Ok(spec) = std::env::var(SPEC) {
+        let [head, oid] = spec.split('|').collect::<Vec<_>>()[..] else {
+            panic!("bad spec");
+        };
+        let code = pg_hook::pre_push::run(&[
+            "refs/heads/lane/fixture".into(),
+            oid.into(),
+            head.into(),
+            head.into(),
+        ]);
+        eprintln!("GATE-CODE={code}");
+        return;
+    }
+    let repo = Repo::new();
+    let zero = "0".repeat(40);
+    let run = |head: &str, oid: &str| {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        git_test_support::configure(&mut child, repo.dir.path());
+        let out = child
+            .args([
+                "--nocapture",
+                "--exact",
+                "only_the_recorded_reservation_passes_the_order_gate",
+            ])
+            .env(SPEC, format!("{head}|{oid}"))
+            .env_remove("PG_WRITER_RUN_ID")
+            .env_remove("PG_WRITER_MODEL")
+            .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
+            .current_dir(repo.dir.path())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let asks = |report: &str| report.contains("review order") || report.contains("no Writer line");
+    assert!(asks(&run(&repo.base, &zero)), "no record yet");
+    pg_worker_core::review_order::store_reservation(
+        repo.dir.path(),
+        "refs/heads/lane/fixture",
+        &repo.base,
+        "run-fixture",
+    )
+    .unwrap();
+    assert!(!asks(&run(&repo.base, &zero)), "the recorded reservation");
+    assert!(asks(&run(&repo.base, &repo.base)), "the branch exists");
+}
+
 /// Managed branch updates refuse even before the open-PR query without the shim's context.
 #[test]
 fn writer_provenance_hook_checks_driver_push() {

@@ -210,10 +210,12 @@ fn check(
     // Every writer push, spawner or hand-started, needs the stored order of exactly this head:
     // a verdict of the review and a green test run that started after it. The drivers store it
     // through `review_order::store_from_record`, the hand-started writer with `--then-tests`.
-    // The lane reservation pushes exactly the recorded base before the first turn: a head equal
-    // to the launch base has no writer commit, so there is nothing to review. Any other head
-    // counts as writer commits.
-    let adds_nothing = launch.is_some_and(|sha| sha == head);
+    // Planned exemption, and nothing else: the spawner wrote the lane's admitted base before its
+    // reservation push. Exempt exactly when that record (ours, mode checked) names this branch,
+    // the pushed head is the admitted base and the remote branch does not exist yet. A missing
+    // or unreadable record, another head or an existing branch asks for the order evidence.
+    let adds_nothing =
+        pg_worker_core::review_order::reservation_covers(&repo, remote_ref, head, remote_oid);
     if order
         && !adds_nothing
         && (writer

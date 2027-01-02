@@ -327,6 +327,16 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             )
         })
         .concat();
+    // The pushes of the fresh lanes are reservations of the admitted base.
+    for name in ["lane/one", "batch-two"] {
+        pg_worker_core::review_order::store_reservation(
+            &root,
+            &format!("refs/heads/{name}"),
+            head.trim(),
+            "run-fixture",
+        )
+        .unwrap();
+    }
     let target = fixture.path().join("target");
     let events = fixture.path().join("events");
     let updates = fixture.path().join("updates");
@@ -507,6 +517,16 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
     .success());
     let next =
         String::from_utf8(git(&root, &["rev-parse", "refs/remotes/origin/main"]).stdout).unwrap();
+    // The moved main is a writer head of the same lanes: review first, then tests.
+    pg_worker_core::review_order::store_review(
+        &root,
+        next.trim(),
+        head.trim(),
+        "review-fixture",
+        10.0,
+    )
+    .unwrap();
+    pg_worker_core::review_order::store_tests(&root, next.trim(), true, 11.0).unwrap();
     let input = input.replace(head.trim(), next.trim());
     let stale = run(false, &input, head.trim());
     assert!(

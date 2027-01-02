@@ -87,11 +87,12 @@ fn the_fast_check_open_pr_check_does_not_need_the_order_the_push_does() {
             base.to_string(),
             head.to_string(),
         ];
-        if before_tests == "1" {
-            pg_hook::pre_push::run_before_tests(&args);
+        let code = if before_tests == "1" {
+            pg_hook::pre_push::run_before_tests(&args)
         } else {
-            pg_hook::pre_push::run(&args);
-        }
+            pg_hook::pre_push::run(&args)
+        };
+        eprintln!("GATE-CODE={code}");
         return;
     }
     let fixture = Fixture::new();
@@ -124,9 +125,10 @@ fn the_fast_check_open_pr_check_does_not_need_the_order_the_push_does() {
             .unwrap();
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
+    let push = run("0");
     assert!(
-        run("0").contains("review order"),
-        "the push must ask for the order"
+        push.contains("review order") && push.contains("GATE-CODE=1"),
+        "the push must refuse for the order: {push}"
     );
     assert!(
         !run("1").contains("review order"),
@@ -138,16 +140,29 @@ fn the_fast_check_open_pr_check_does_not_need_the_order_the_push_does() {
 #[test]
 fn a_base_only_reservation_needs_no_review_order() {
     let fixture = Fixture::new();
-    let output = run_hook(
-        &fixture,
+    let zero = "0".repeat(fixture.base.len());
+    let asks = |extra: &[(&str, &str)], head: &str, remote: &str| {
+        let output = run_hook_with_remote(&fixture, "refs/heads/lane/topic", head, remote, extra);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        stderr.contains("review order") || stderr.contains("no Writer line")
+    };
+    let writer = [("PG_WRITER_RUN_ID", "run-fixture")];
+    assert!(asks(&writer, &fixture.base, &zero), "no reservation record");
+    pg_worker_core::review_order::store_reservation(
+        fixture.dir.path(),
         "refs/heads/lane/topic",
         &fixture.base,
-        &[("PLANGRAPH_WRITER_LAUNCH_BASE", &fixture.base)],
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
+        "run-fixture",
+    )
+    .unwrap();
+    assert!(!asks(&[], &fixture.base, &zero), "the recorded reservation");
     assert!(
-        !stderr.contains("review order") && !stderr.contains("no Writer line"),
-        "{stderr}"
+        asks(&writer, &fixture.part, &zero),
+        "one writer commit more"
+    );
+    assert!(
+        asks(&writer, &fixture.base, &fixture.base),
+        "the remote branch exists"
     );
 }
 
