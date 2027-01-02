@@ -18,7 +18,8 @@ pub fn bound() -> Duration {
     bound_of(std::env::var(BOUND_ENV).ok().as_deref())
 }
 
-fn bound_of(seconds: Option<&str>) -> Duration {
+/// The bound of a caller that states its own value of `BOUND_ENV`, else `LEASE_WAIT`.
+pub fn bound_of(seconds: Option<&str>) -> Duration {
     seconds
         .and_then(|seconds| seconds.parse().ok())
         .map_or(LEASE_WAIT, |seconds| {

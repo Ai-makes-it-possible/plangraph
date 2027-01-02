@@ -225,7 +225,13 @@ impl Admission {
     ) -> Result<ExclusiveLease, Outcome> {
         // Every step waits its turn for the bound the fleet states for a Cargo lease; a request
         // deadline that falls inside that wait ends it with the holder named.
-        let end = Instant::now() + pg_worker_core::cargo_lease_wait::bound();
+        let asked = self
+            .request
+            .env
+            .get(pg_worker_core::cargo_lease_wait::BOUND_ENV)
+            .map(|value| value.to_string())
+            .or_else(|| std::env::var(pg_worker_core::cargo_lease_wait::BOUND_ENV).ok());
+        let end = Instant::now() + pg_worker_core::cargo_lease_wait::bound_of(asked.as_deref());
         if let Some(reason) = self.stop_reason() {
             return Err(failure(reason, "Cargo admission stopped"));
         }

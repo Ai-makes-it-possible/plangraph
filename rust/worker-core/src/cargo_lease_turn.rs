@@ -103,7 +103,6 @@ mod linux {
         parent: OwnedFd,
         line: CString,
         name: CString,
-        number: u64,
         /// Held for the life of the ticket: the lock on it says the waiter is alive.
         _file: File,
     }
@@ -279,6 +278,7 @@ mod linux {
             // SAFETY: the descriptor is owned by `file` for the call.
             let locked =
                 unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+            let mut failure = None;
             let placed = locked
                 .then(|| {
                     (0..1000).find_map(|_| {
@@ -296,16 +296,20 @@ mod linux {
                         if linked == 0 {
                             return Some(name);
                         }
-                        (io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists)
-                            .then_some(c(""))
-                            .or_else(|| {
-                                number += 1;
-                                None
-                            })
+                        let error = io::Error::last_os_error();
+                        if error.kind() == io::ErrorKind::AlreadyExists {
+                            number += 1;
+                            return None;
+                        }
+                        failure = Some(error);
+                        Some(c(""))
                     })
                 })
                 .flatten();
             unlink(&folder, OsStr::from_bytes(private.to_bytes()));
+            if let Some(error) = failure {
+                return Err(error);
+            }
             let name = placed
                 .filter(|name| !name.as_bytes().is_empty())
                 .ok_or_else(|| io::Error::other("a ticket could not be placed"))?;
@@ -314,7 +318,6 @@ mod linux {
                 parent: OwnedFd::try_clone(parent)?,
                 line: line.clone(),
                 name,
-                number,
                 _file: file,
             })
         }
@@ -325,8 +328,10 @@ mod linux {
             let Some(held) = tickets(&self.folder) else {
                 return false;
             };
-            for (number, name) in held {
-                if number >= self.number {
+            for (_, name) in held {
+                // Tickets are ordered by number, then by name, so two that share a number are
+                // never both first.
+                if name.as_bytes() >= self.name.to_bytes() {
                     continue;
                 }
                 if alive(&self.folder, &name) {

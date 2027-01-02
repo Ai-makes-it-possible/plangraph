@@ -8,7 +8,7 @@ proof = "rust/plangraph-cli/tests/preflight_cargo_admission/waiting.rs::a_busy_t
 [[point]]
 text = "Rust tests: a step waits past 5 s and then runs; waiters are served in arrival order; the wait line names holder and process age."
 state = "proved"
-proof = "rust/plangraph-cli/tests/preflight_cargo_admission/waiting.rs::waiting_checks_get_the_target_in_the_order_they_came and rust/worker-core/src/cargo_lease_turn_tests.rs (waiters joined in order are served in order, round after round)"
+proof = "rust/plangraph-cli/tests/preflight_cargo_admission/waiting.rs::waiting_checks_get_the_target_in_the_order_they_came and rust/worker-core/src/cargo_lease_turn_tests.rs (waiters joined in order are served in order, round after round); the holder and its process age on the wait and the refusal line: rust/plangraph-cli/tests/preflight_cargo_admission.rs::busy_cached_policy_read_falls_back_without_running_cargo"
 
 [[point]]
 text = "A shared request is not held back by an older exclusive waiter."
@@ -18,4 +18,4 @@ proof = "rust/worker-core/src/cargo_lease_wait.rs::tests::a_shared_request_is_no
 [[point]]
 text = "Live: a day of uploads on the build computer without a refused wait."
 state = "live"
-proof = "the preflight step logs kept on the build computer and the terminal receipts of the runs, read over the 24 hours after the landing deploy and joined by request_id: every request_id with a wait receipt ends in a terminal receipt that is not a lease_timeout refusal, and a child_failed receipt with a wait in front names the holder or the earlier request in its text"
+proof = "the preflight step logs kept on the build computer and the terminal receipts of the runs, read over the 24 hours after the landing deploy and joined by request_id: every request_id with a wait receipt ends in a terminal receipt that is not a lease_timeout refusal, and a child_failed receipt (a deadline that ended the wait) is counted as a refused wait, not as a success"
