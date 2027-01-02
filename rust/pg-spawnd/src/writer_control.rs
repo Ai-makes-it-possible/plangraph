@@ -178,6 +178,34 @@ pub(crate) fn stop_cli(args: Vec<String>) -> Result<(), String> {
 }
 
 /// Retire the cooperative stop only after its supervisor has reached a terminal boundary.
+fn check_stop_receipt(run: &Value, path: &Path) -> Result<(), String> {
+    let receipt = read(path)?;
+    if receipt["status"] != "stopped"
+        || receipt["session_id"] != run["session_id"]
+        || receipt["run_id"] != run["run_id"]
+    {
+        return Err("stored session differs from the stopped writer".into());
+    }
+    Ok(())
+}
+
+/// Check, without changing anything, that a resume of the record would find its landing-stop
+/// receipt; the proof `final_stop` takes from the resume commands.
+pub(crate) fn stop_receipt(record: &Path) -> Result<crate::native_writer::rounds::Receipt, String> {
+    let run = read(record)?;
+    let path = marker(record)?;
+    if !(run["landing_resume"] == true && !path.exists()) {
+        if !matches!(
+            run["status"].as_str(),
+            Some("stopped" | "completed" | "failed")
+        ) {
+            return Err("writer supervisor has not finished stopping".into());
+        }
+        check_stop_receipt(&run, &path)?;
+    }
+    Ok(crate::native_writer::rounds::Receipt::verified())
+}
+
 pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
     let _guard = lock(record)?.ok_or("writer still has an active worktree operation")?;
     let run = read(record)?;
@@ -191,13 +219,7 @@ pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
     ) {
         return Err("writer supervisor has not finished stopping".into());
     }
-    let receipt = read(&path)?;
-    if receipt["status"] != "stopped"
-        || receipt["session_id"] != run["session_id"]
-        || receipt["run_id"] != run["run_id"]
-    {
-        return Err("stored session differs from the stopped writer".into());
-    }
+    check_stop_receipt(&run, &path)?;
     let mut resumed = run;
     resumed["landing_resume"] = json!(true);
     // Persist the resume request before releasing the old stop marker so a
@@ -228,5 +250,25 @@ mod tests {
         assert_eq!(resume["session_id"], "fixture-session");
         assert!(!marker.exists());
         assert_eq!(take_resume(&record).unwrap(), resume);
+    }
+
+    #[test]
+    fn the_resume_check_refuses_without_the_stop_marker_of_the_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = tmp.path().join("record.json");
+        let row =
+            json!({"run_id":"run-fixture", "session_id":"fixture-session", "status":"failed"});
+        fs::write(&record, row.to_string()).unwrap();
+        assert!(stop_receipt(&record).is_err());
+        assert!(take_resume(&record).is_err());
+        let other = json!({"run_id":"run-fixture", "session_id":"other", "status":"stopped"});
+        fs::write(marker(&record).unwrap(), other.to_string()).unwrap();
+        assert!(stop_receipt(&record).is_err());
+        fs::write(
+            marker(&record).unwrap(),
+            row.to_string().replace("failed", "stopped"),
+        )
+        .unwrap();
+        assert!(stop_receipt(&record).is_ok());
     }
 }

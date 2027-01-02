@@ -294,6 +294,29 @@ impl Files {
     }
 }
 
+/// The saved step list of a run whose binding names exactly this list and that has no step in
+/// flight: the same checks a replay of the command makes before it trusts the list.
+pub(super) fn verified_journal(run_dir: &Path) -> Result<serde_json::Value, String> {
+    let binding_path = run_dir.join(INPUTS);
+    let previous = read_json::<Checkpoint<Binding>>(&binding_path, "saved batch inputs")?
+        .ok_or("no saved batch inputs")?;
+    if run_dir.file_name().and_then(|name| name.to_str()) != Some(previous.inputs.run_id.as_str()) {
+        return Err("saved batch inputs name another run".into());
+    }
+    let steps = previous.inputs.files.steps.clone();
+    if steps.parent() != Some(run_dir) {
+        return Err("saved steps file is outside the run directory".into());
+    }
+    let saved = read_optional(&steps, "steps file")?.ok_or("bound steps file is missing")?;
+    if previous.steps_sha256 != digest(&saved) {
+        return Err("steps file digest differs from the saved batch inputs".into());
+    }
+    if read_optional(&run_dir.join(INTENT), "step intent")?.is_some() {
+        return Err("a step is in flight".into());
+    }
+    decode(&saved, &steps, "steps file")
+}
+
 fn verify_worktree(steps: &BatchSteps, expected: &Path) -> Result<(), String> {
     for row in &steps.rows {
         if let Step::Worktree {

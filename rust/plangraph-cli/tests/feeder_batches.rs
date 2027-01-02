@@ -309,6 +309,11 @@ fn dry_run_shows_the_batch_without_claiming() {
     assert_eq!(prefix, golden_prefix);
     let payload: Value = serde_json::from_str(payload).unwrap();
     assert_eq!(payload, serde_json::from_str::<Value>(golden).unwrap());
+    // The start carries the one repair limit of the worker core, not a number of its own.
+    assert_eq!(
+        payload["run"]["round_cap"],
+        pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS
+    );
     // The host pushes to the lane the brief names: one lane per run, from the production card.
     assert_eq!(
         row["card"]["push_ref"],

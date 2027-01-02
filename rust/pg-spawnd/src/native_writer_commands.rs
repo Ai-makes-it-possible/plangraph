@@ -176,6 +176,11 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]
     if request["state_root"].is_string() && super::launch_claim::registered(&request["card"]) {
+        if native_writer::rounds::limited(&request["record"]) {
+            pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+                request["prompt"].as_str().unwrap_or(""),
+            )?;
+        }
         return match super::batch_steps::start_registered(&request, Path::new(request_path)) {
             Err(reason) if crate::native_writer_cpu::reason(&reason).is_some() => {
                 eprintln!("{reason}");
@@ -213,6 +218,18 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let directory = record_path.parent().ok_or("record directory missing")?;
     if let Err(reason) = crate::card_sandbox::refuse(&request["card"]) {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
+        return refuse_card(record, &record_path, reason);
+    }
+    // A request saved before the limit keeps the limit it was saved with.
+    let capped = if native_writer::rounds::limited(&record) {
+        pg_spawnd::batch_writer_brief::refuse_new_round_cap(
+            request["prompt"].as_str().unwrap_or(""),
+        )
+    } else {
+        Ok(())
+    };
+    if let Err(reason) = capped {
+        // A new start above the repair limit is refused before any disk or claim is taken.
         return refuse_card(record, &record_path, reason);
     }
     record["run_id"]
@@ -270,13 +287,20 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
         return Err("saved writer request names another record".into());
     }
     crate::card_sandbox::refuse(&request["card"])?;
+    #[cfg(target_os = "linux")]
+    super::batch_steps::check_legacy(&prior)?;
     if let Some(reason) = native_writer::rounds::resume_stop(&prior) {
+        if let (Some(state), Ok(receipt)) = (
+            record.ancestors().nth(3),
+            crate::writer_control::stop_receipt(record),
+        ) {
+            let proof = native_writer::rounds::Proof::Receipt(receipt);
+            native_writer::rounds::stop_saved(state, record, &prior, &proof)?;
+        }
         return Err(format!(
             "{reason}: native writer stopped by the batch ledger"
         ));
     }
-    #[cfg(target_os = "linux")]
-    super::batch_steps::check_legacy(&prior)?;
     let placement = cargo_admission(prior.get("cargo_build"), true, &prior)?;
     let mut resumed = crate::writer_control::take_resume(record)?;
     resumed.as_object().ok_or("invalid saved writer record")?;

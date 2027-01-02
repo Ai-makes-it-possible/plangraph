@@ -40,6 +40,8 @@ The write and fix steps use the managed staged gates and save outstanding edits 
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.
 
+The runner allows three repair rounds (`MAX_REPAIR_ROUNDS`): the first review after the write step is not a repair round, so a run has at most four reviews. The fourth repair request is refused with `round_cap`, also for a resumed run, and queues one replan.
+
 ## Batch review vote
 
 Install compact vote readers on every controller before setting `publish_review_vote = true` in a launcher-admitted Linux writer card's `batch_steps` object. Publication is off by default and the runner uses the existing review path.

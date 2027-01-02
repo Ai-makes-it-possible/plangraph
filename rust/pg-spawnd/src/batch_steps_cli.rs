@@ -206,7 +206,7 @@ impl ReceiptOutcome {
             | Self::NotSaved { reason, .. }
             | Self::Invalid { reason, .. } => Some(reason),
             Self::CiRed { .. } => Some("pull request checks are red"),
-            Self::FixRoundsExhausted { .. } => Some("writer fix rounds exhausted"),
+            Self::FixRoundsExhausted { .. } => Some("round_cap: writer fix rounds exhausted"),
             Self::Joined { .. } => None,
         }
     }
@@ -283,6 +283,11 @@ pub fn dispatch_native<A: StepActions>(
     run(args, maximum_reviews, admit, out, clock)
 }
 
+/// The bound, settled step list of a run directory; refuses a list its binding does not name.
+pub fn verified_journal(run_dir: &Path) -> Result<serde_json::Value, String> {
+    state::verified_journal(run_dir)
+}
+
 /// Allow a fix round only when another review will still fit in the shared review budget.
 pub fn review_limits(maximum_reviews: u64) -> Result<Limits, Refusal> {
     let fix_rounds = maximum_reviews
@@ -326,4 +331,12 @@ fn run<A: StepActions>(
     writeln!(out).map_err(output)?;
     out.flush().map_err(output)?;
     Ok(code)
+}
+
+#[cfg(test)]
+#[test]
+fn an_exhausted_journal_reports_the_round_cap_reason() {
+    let (code, outcome) = ReceiptOutcome::report(Outcome::FixRoundsExhausted { rounds: 3 });
+    assert_eq!(code, 5);
+    assert!(outcome.reason().unwrap().starts_with("round_cap:"));
 }

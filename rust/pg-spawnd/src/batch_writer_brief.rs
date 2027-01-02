@@ -9,6 +9,8 @@ use std::{borrow::Cow, fmt::Write, path::Path};
 
 const FAST_CHECKS_COMMAND: &str = "plangraph fast-checks --owned-worktree";
 const RUN_WORD_LIMIT: usize = 150;
+/// The largest `round_cap` a brief saved before the limit of three repair rounds can carry.
+pub(crate) const SAVED_ROUND_CAP_MAX: u64 = 8;
 
 fn single_line(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
@@ -28,12 +30,13 @@ fn render_run(run: RunValues, brief: &mut String, checkout: &Path) -> Result<(),
     if fields.iter().any(|(_, value)| !single_line(value))
         || !single_line(&run.review_cmd)
         || run.review_wait_seconds == 0
-        || !(1..=8).contains(&run.round_cap)
+        || !(1..=SAVED_ROUND_CAP_MAX).contains(&u64::from(run.round_cap))
         || run.trailers.is_empty()
         || run.trailers.iter().any(|value| !single_line(value))
     {
         return Err("invalid batch writer Run values".into());
     }
+    let round_cap = u64::from(run.round_cap);
     brief.push_str("# Run values\n");
     let run_start = brief.len();
     for (label, value) in fields {
@@ -53,7 +56,7 @@ fn render_run(run: RunValues, brief: &mut String, checkout: &Path) -> Result<(),
     writeln!(
         brief,
         "REVIEW_CMD: {}\nREVIEW_WAIT_SECONDS: {}\nROUND_CAP: {}\nTrailers:",
-        run.review_cmd, run.review_wait_seconds, run.round_cap
+        run.review_cmd, run.review_wait_seconds, round_cap
     )
     .unwrap();
     for trailer in run.trailers {
@@ -189,6 +192,21 @@ pub fn typed_keys(text: &str) -> Option<Result<Vec<String>, String>> {
         check_items(&input.items)?;
         Ok(input.items.into_iter().map(|item| item.key).collect())
     }))
+}
+
+/// A new start carries the current repair limit: a brief that names more is refused with
+/// `round_cap`. A request saved before the limit keeps the cap its brief names.
+pub fn refuse_new_round_cap(text: &str) -> Result<(), String> {
+    let Some(parsed) = parse(text) else {
+        return Ok(());
+    };
+    let limit = pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS;
+    match u64::from(parsed?.run.round_cap) {
+        cap if cap > limit => Err(format!(
+            "round_cap: a new batch writer brief allows at most {limit} repair rounds (got {cap})"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Render a versioned batch input for the checkout of the current directory.

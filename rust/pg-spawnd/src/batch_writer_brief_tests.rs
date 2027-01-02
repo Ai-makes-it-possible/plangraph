@@ -1,4 +1,7 @@
-use super::{include_required_tests, render, render_in, typed_keys, Cow, PREFIX};
+use super::{
+    include_required_tests, refuse_new_round_cap, render, render_in, typed_keys, Cow, PREFIX,
+    SAVED_ROUND_CAP_MAX,
+};
 use serde_json::{json, Value};
 
 const FIXTURE: &str = include_str!("../tests/fixtures/batch-writer-input.txt");
@@ -45,7 +48,7 @@ fn assert_rejected(input: Value, error: &str) {
 fn rejects_invalid_run_values() {
     for (field, value) in [
         ("round_cap", json!(0)),
-        ("round_cap", json!(9)),
+        ("round_cap", json!(SAVED_ROUND_CAP_MAX + 1)),
         ("review_wait_seconds", json!(0)),
         ("trailers", json!([])),
         ("name", json!(" ")),
@@ -127,9 +130,41 @@ fn the_feeder_brief_lists_the_gate_paths_of_the_real_checkout_not_its_display_wo
     );
 }
 
+/// A brief saved under the earlier limit of eight still resumes and is read as it was saved.
+#[test]
+fn a_saved_brief_with_the_earlier_round_cap_renders_as_it_was_saved() {
+    let limit = pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS;
+    for saved in [limit + 1, SAVED_ROUND_CAP_MAX] {
+        let mut input = fixture();
+        input["run"]["round_cap"] = json!(saved);
+        let text = format!("{PREFIX}{input}");
+        let rendered = render(&text).unwrap();
+        assert!(
+            rendered.contains(&format!("ROUND_CAP: {saved}\n")),
+            "{saved}"
+        );
+    }
+}
+
+#[test]
+fn a_new_start_above_the_repair_limit_is_refused_with_round_cap() {
+    let limit = pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS;
+    for cap in [limit + 1, SAVED_ROUND_CAP_MAX] {
+        let mut input = fixture();
+        input["run"]["round_cap"] = json!(cap);
+        let error = refuse_new_round_cap(&format!("{PREFIX}{input}")).unwrap_err();
+        assert!(error.starts_with("round_cap:"), "{error}");
+    }
+    let mut input = fixture();
+    input["run"]["round_cap"] = json!(limit);
+    refuse_new_round_cap(&format!("{PREFIX}{input}")).unwrap();
+    refuse_new_round_cap("a plain brief").unwrap();
+}
+
 #[test]
 fn accepts_round_cap_boundaries() {
-    for cap in [1, 8] {
+    // Each value differs from the fixture's own cap of three, so dropping the override is seen.
+    for cap in [1, 2] {
         let mut input = fixture();
         input["run"]["round_cap"] = json!(cap);
         let text = format!("{PREFIX}{input}");

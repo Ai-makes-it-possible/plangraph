@@ -367,6 +367,7 @@ exception and Keeper checks the relationship against its current ready set.
 When the configured cap would split a related set into a short roster, the
 feeder emits a single-item card using `item_key`. Its
 `PLANGRAPH-BATCH-INPUT-V1` brief gives the batch-writer one `Plan-Item` trailer per key.
+The card's `run.round_cap` is the repair-round limit (three, `MAX_REPAIR_ROUNDS`).
 Each live launch reserves its own status file in the review directory. The batch brief's
 `STATUS_FILE` and the recorded `writer_status_path` name that same file, so review briefs read
 only the DONE lines of their own run.

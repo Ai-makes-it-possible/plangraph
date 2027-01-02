@@ -268,7 +268,7 @@ fn brief_is_deterministic_and_preserves_every_house_rule_and_item_field() {
         "TEST_GAMING",
         "no background",
         "same session",
-        "at most 8 rounds",
+        "the first review and three repair rounds",
         "max 10 lines",
         "role\nreview",
         "writer_families listing the family of every Writer trailer",

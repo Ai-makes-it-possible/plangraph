@@ -13,7 +13,7 @@ fn save_record(state: &std::path::Path, record: &Value) {
 fn initial(state: &std::path::Path, id: &str) -> Value {
     let mut record = json!({
         "run_id": id, "run_kind": "native-codex", "role": "implement",
-        "status": "running", "item_key": "p:I", "host": "fixture"
+        "status": "running", "item_key": "p:I", "host": "fixture", "round_limit": 3
     });
     let args = json!({"role":"implement","card":{
         "item_key":"p:I","batch_key":"p:B","pr":PR
@@ -61,27 +61,27 @@ fn mixed_native_failures_consume_the_same_round_ledger() {
     );
 }
 
-/// The next writer sees the native session's eight numbered failures.
+/// The next writer sees the native session's four numbered failures.
 #[test]
 fn an_external_writer_cannot_bypass_the_native_round_ceiling() {
     let dir = tempfile::tempdir().unwrap();
     let mut driver = Fake {
-        verdicts: [20, 15, 9, 8, 7, 6, 5, 4]
+        verdicts: [20, 12, 6, 5]
             .map(|count| ("REQUEST_CHANGES", count))
             .to_vec(),
         distinct_review_paths: true,
         round_state: Some(dir.path().into()),
         ..fake()
     };
-    let record = run(&mut driver, initial(dir.path(), "run-eight"), "fixture");
+    let record = run(&mut driver, initial(dir.path(), "run-four"), "fixture");
     save_record(dir.path(), &record);
     assert_eq!(record["round_stop"], "round_cap");
-    assert_eq!(driver.calls.len(), 8);
+    assert_eq!(driver.calls.len(), 4);
     let args = json!({"card":{"item_key":"p:I","batch_key":"p:B","pr":PR,
         "round_cause":"fast_check","failing_checks":1}});
     let refusal = crate::round_progress::admit(dir.path(), args.as_object().unwrap())
         .err()
-        .expect("ninth round refused");
+        .expect("fourth repair refused");
     assert!(refusal.into_error_data().message.starts_with("round_cap:"));
 }
 

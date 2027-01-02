@@ -66,7 +66,7 @@ fn production_typed_batch_input_needs_no_explicit_initial_cause() {
 }
 
 #[test]
-fn the_saved_replan_holds_a_retry_with_fewer_failing_checks_until_delivery() {
+fn the_fourth_repair_is_refused_and_a_delivered_replan_gives_the_ledger_no_new_allowance() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let mut args = card(
@@ -86,20 +86,18 @@ fn the_saved_replan_holds_a_retry_with_fewer_failing_checks_until_delivery() {
     }
     let stopped = admit(state, &args)
         .err()
-        .expect("three equal rounds must stop");
-    assert!(stopped
-        .into_error_data()
-        .message
-        .starts_with("round_replan_pending"));
+        .expect("the fourth repair round must stop");
+    assert!(stopped.into_error_data().message.starts_with("round_cap"));
     args["card"]["failing_checks"] = json!(2);
     args["card"]["item_key"] = json!("p:B");
     let stopped = admit(state, &args)
         .err()
-        .expect("a lower count must wait for the report");
-    assert!(stopped
-        .into_error_data()
-        .message
-        .starts_with("round_replan_pending"));
+        .expect("a lower count does not reopen the ledger");
+    assert!(stopped.into_error_data().message.starts_with("round_cap"));
+    // Even with a delivered replan of the capped PR the ledger keeps its count: no fresh allowance.
+    crate::round_replan::enqueue(state, "p:BATCH", "p:A", PR, "round_cap")
+        .ok()
+        .unwrap();
     let job = std::fs::read_dir(state.join("replans"))
         .unwrap()
         .filter_map(Result::ok)
@@ -107,15 +105,15 @@ fn the_saved_replan_holds_a_retry_with_fewer_failing_checks_until_delivery() {
         .find(|path| path.extension().is_some_and(|ext| ext == "json"))
         .unwrap();
     let mut saved = read_json(&job).ok().unwrap();
-    saved["report"] = json!("sending");
-    std::fs::write(&job, saved.to_string()).unwrap();
-    assert!(admit(state, &args).is_err());
     saved["plan"] = json!({"slices":[]});
     saved["report"] = json!("sent");
     std::fs::write(job, saved.to_string()).unwrap();
-    let resumed = admit(state, &args).ok().unwrap();
-    assert_eq!(resumed.fields["writer_round"], 4);
-    assert_eq!(resumed.fields["round_escalation"], 1);
+    assert!(admit(state, &args)
+        .err()
+        .expect("a delivered replan does not reopen the ledger")
+        .into_error_data()
+        .message
+        .starts_with("round_cap"));
 }
 
 #[test]
@@ -194,4 +192,209 @@ fn a_fix_admitted_native_run_without_saved_turns_still_needs_its_verdict() {
         .into_error_data()
         .message
         .starts_with("round_verdict_missing"));
+}
+
+#[test]
+fn the_saved_replan_holds_a_retry_with_fewer_failing_checks_until_delivery() {
+    let _earlier_ceiling = crate::round_progress::legacy_ceiling::lift();
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let mut args = card(
+        "p:A",
+        json!({"pr":PR,"round_cause":"fast_check","failing_checks":5}),
+    );
+    for i in 1..=3 {
+        let admitted = admit(state, &args).ok().unwrap();
+        assert_eq!(admitted.fields["writer_round"], i);
+        save_run(
+            state,
+            &format!("run-fix{i}"),
+            "p:A",
+            &admitted.fields,
+            Status::Completed,
+        );
+    }
+    let stopped = admit(state, &args)
+        .err()
+        .expect("three equal rounds must stop");
+    assert!(stopped
+        .into_error_data()
+        .message
+        .starts_with("round_replan_pending"));
+    args["card"]["failing_checks"] = json!(2);
+    args["card"]["item_key"] = json!("p:B");
+    let stopped = admit(state, &args)
+        .err()
+        .expect("a lower count must wait for the report");
+    assert!(stopped
+        .into_error_data()
+        .message
+        .starts_with("round_replan_pending"));
+    let job = std::fs::read_dir(state.join("replans"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let mut saved = read_json(&job).ok().unwrap();
+    saved["report"] = json!("sending");
+    std::fs::write(&job, saved.to_string()).unwrap();
+    assert!(admit(state, &args).is_err());
+    saved["plan"] = json!({"slices":[]});
+    saved["report"] = json!("sent");
+    std::fs::write(job, saved.to_string()).unwrap();
+    let resumed = admit(state, &args).ok().unwrap();
+    assert_eq!(resumed.fields["writer_round"], 4);
+    assert_eq!(resumed.fields["round_escalation"], 1);
+}
+
+/// Job files of the replan queue: every `.json` is a job, a job in work also keeps a `.lock`.
+fn jobs(state: &Path) -> Vec<Value> {
+    let mut found: Vec<_> = std::fs::read_dir(state.join("replans"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    found.sort();
+    found
+        .iter()
+        .map(|path| read_json(path).ok().unwrap())
+        .collect()
+}
+
+fn capped_batch(state: &Path) -> Args {
+    let args = card(
+        "p:A",
+        json!({"pr":PR,"round_cause":"fast_check","failing_checks":5}),
+    );
+    for i in 1..=pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS {
+        let admitted = admit(state, &args).ok().unwrap();
+        save_run(
+            state,
+            &format!("run-cap{i}"),
+            "p:A",
+            &admitted.fields,
+            Status::Completed,
+        );
+    }
+    args
+}
+
+#[test]
+fn the_limit_and_a_pending_stall_never_create_two_jobs_for_one_batch_and_pr() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let args = capped_batch(state);
+    crate::round_replan::enqueue_stall(state, "p:BATCH", "p:A", PR, 1, "no_progress")
+        .ok()
+        .unwrap();
+    let held = admit(state, &args).err().expect("a pending stall holds");
+    assert!(held
+        .into_error_data()
+        .message
+        .starts_with("round_replan_pending"));
+    // A retry that reaches the limit records its refusal and queues nothing beside the stall job.
+    let again = admit(state, &args).err().unwrap();
+    let record = record_refusal(state, "fixture", &args, again).ok().unwrap();
+    assert_eq!(record["reason"], "round_replan_pending");
+    assert!(
+        !crate::round_replan::enqueue(state, "p:BATCH", "p:A", PR, "round_cap")
+            .ok()
+            .unwrap()
+    );
+    let queued = jobs(state);
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0]["kind"], "stall");
+}
+
+#[test]
+fn a_stall_job_is_not_queued_beside_the_job_of_the_limit_and_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    assert!(
+        crate::round_replan::enqueue(state, "p:BATCH", "p:A", PR, "round_cap")
+            .ok()
+            .unwrap()
+    );
+    crate::round_replan::enqueue_stall(state, "p:BATCH", "p:A", PR, 1, "no_progress")
+        .ok()
+        .unwrap();
+    assert_eq!(jobs(state).len(), 1);
+    // A stall job that the worker has advanced keeps its progress when a starter repeats.
+    let other = tempfile::tempdir().unwrap();
+    let state = other.path();
+    crate::round_replan::enqueue_stall(state, "p:BATCH", "p:A", PR, 1, "no_progress")
+        .ok()
+        .unwrap();
+    let path = std::fs::read_dir(state.join("replans"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let mut saved = read_json(&path).ok().unwrap();
+    saved["report"] = json!("sent");
+    saved["plan"] = json!({"slices":[]});
+    std::fs::write(&path, saved.to_string()).unwrap();
+    crate::round_replan::enqueue_stall(state, "p:BATCH", "p:A", PR, 1, "slow_progress")
+        .ok()
+        .unwrap();
+    assert_eq!(read_json(&path).ok().unwrap(), saved);
+}
+
+#[test]
+fn concurrent_starters_create_one_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().to_path_buf();
+    let created: usize = (0..8)
+        .map(|_| {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                crate::round_replan::enqueue(&state, "p:BATCH", "p:A", PR, "round_cap")
+                    .ok()
+                    .unwrap()
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|thread| usize::from(thread.join().unwrap()))
+        .sum();
+    assert_eq!(created, 1);
+    assert_eq!(jobs(&state).len(), 1);
+}
+
+#[test]
+fn repeated_files_keep_their_reason_when_the_limit_is_reached_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    for i in 1..=pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS {
+        let id = format!("run-churn{i}");
+        let source = state.join(format!("verdict-{i}.json"));
+        std::fs::write(
+            &source,
+            json!({"writer_run_id":id, "item_key":"p:A", "pr":PR, "verdict":"REQUEST_CHANGES",
+            "findings":[{"severity":"HIGH", "confirmed":true, "clear_fix":true,
+                "text":"src/lib.rs:7 the same defect again"}]})
+            .to_string(),
+        )
+        .unwrap();
+        save_run(
+            state,
+            &id,
+            "p:A",
+            &json!({"writer_round":i, "batch_key":"p:BATCH", "round_item_key":"p:A",
+            "round_cause":"review_finding", "round_pr":PR, "round_verdict_file":source}),
+            Status::Completed,
+        );
+    }
+    let args = card("p:A", json!({"pr":PR}));
+    let refused = admit(state, &args)
+        .err()
+        .expect("the fourth round is refused");
+    assert!(refused
+        .into_error_data()
+        .message
+        .starts_with("high_file_churn"));
 }

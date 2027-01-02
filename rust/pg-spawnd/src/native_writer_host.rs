@@ -916,6 +916,9 @@ pub(crate) use launch_claim::{
     registered as has_registered_batch_claim,
 };
 #[cfg(target_os = "linux")]
+#[path = "batch_claim_recovery.rs"]
+mod claim_recovery;
+#[cfg(target_os = "linux")]
 #[path = "batch_claim_watch.rs"]
 mod claim_watch;
 #[cfg(all(test, target_os = "linux"))]

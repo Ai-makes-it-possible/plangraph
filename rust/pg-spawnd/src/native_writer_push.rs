@@ -12,7 +12,7 @@ pub(super) fn cargo_refusal(failure: &str) -> bool {
 }
 
 /// Require a genuine ACCEPT for this head or a bounded check-fix descendant.
-fn accepted_review(record: &Value, head: &str) -> bool {
+pub(super) fn accepted_review(record: &Value, head: &str) -> bool {
     let review = &record["review"];
     review["verdict"] == "ACCEPT"
         && review["head"].is_string()

@@ -575,6 +575,8 @@ fn save_launch(
         record["item_key"] = json!(pg_worker_core::run::record::normalize_item_key(key));
     }
     record["attempt_capture"] = json!(1);
+    // The limit this run is held to for its life, in every command that reads the record.
+    record["round_limit"] = json!(pg_worker_core::fix_rounds::MAX_REPAIR_ROUNDS);
     let effort = &record["plan"]["effort"];
     if let Some(lowered) = effort.get("lowered").filter(|value| !value.is_null()) {
         let event = json!({"event":"effort_level_lowered", "ts":record["started"],

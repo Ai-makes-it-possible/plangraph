@@ -9,3 +9,7 @@ The detached adapter uses the existing writer-place reply. An ordinary CPU refus
 The receiver scrubs credential assignments in startup refusal paths and diagnostics before writing the lifecycle journal and `record.json`. Ordinary paths remain readable. The private request keeps its original launch values for replay checks.
 
 These diagnostics carry no new Keeper grant-return authority. A filesystem failure before the adapter saves the private request occurs before the Rust receiver starts.
+
+- A resume of an ended native writer that sits at the repair limit settles its replan on the
+  ended record and keeps the resume refused; it does not ask for `landing-stop.json`, which only
+  the stop for landing needs. A claim released without a replan files an incident on its items.

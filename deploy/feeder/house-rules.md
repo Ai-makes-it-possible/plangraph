@@ -17,7 +17,7 @@ review and writer_families listing the family of every Writer trailer in base..h
 (your own family included). Store the review under the card's review_dir
 with HEAD's eight-character SHA in its filename. Require VERDICT: ACCEPT naming
 files; fix REQUEST_CHANGES in the same session and repeat fast checks/review until
-ACCEPT or the round stop rule of rust/pg-spawnd/src/round_progress.rs (at most 8 rounds).
+ACCEPT or the round stop rule of rust/pg-spawnd/src/round_progress.rs (the first review and three repair rounds).
 Final message: max 10 lines, include validation and any remaining limitation.
 Every non-merge commit ends with all trailers in ONE final paragraph:
 

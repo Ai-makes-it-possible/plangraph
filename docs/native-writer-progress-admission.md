@@ -85,19 +85,17 @@ directory. Admission counts numbered implement rounds and skips prompt-only
 directories, dry runs, refusals, and voided attempts. Malformed existing
 records refuse admission.
 
-The coordinating session applies the [batch writer repair limit](../skills/batch-writer/SKILL.md#when-all-items-are-committed), while the native admission backstop in `rust/pg-spawnd/src/round_progress.rs` allows up to eight rounds. A count must be
+The coordinating session applies the [batch writer repair limit](../skills/batch-writer/SKILL.md#when-all-items-are-committed), while the native admission backstop in `rust/pg-spawnd/src/round_progress.rs` allows the first implementation and three repair rounds (`MAX_REPAIR_ROUNDS` in `rust/worker-core/src/fix_rounds.rs`, four reviews). A count must be
 strictly below the earlier best to reset the miss streak. Round 1 counts as
 a miss. Three consecutive misses trigger `no_progress`. From round 3 at the
 initial level, a count above half the round-1 count triggers `slow_progress`.
-Round 9 always refuses with `round_cap`. At a stall, `card.narrow_fix: true`
-permits a single final fix within the cap when the latest verdict has 1–2
-confirmed MED findings, all marked `clear_fix: true`, and zero confirmed HIGH
-findings.
+The fourth repair round always refuses with `round_cap` and queues one replan; the batch brief (`ROUND_CAP`), the feeder start and the batch-step runner use the same constant, and a resume or a narrow fix never resets the count. A record saved under the earlier limit of eight that stands above three rounds stops at its next repair request the same way, and a saved run that meets the limit on an explicit resume keeps the stop and queues its replan before the resume is refused. An accepted head, or its bounded check-fix descendant, that waits for its push is published after the limit: that is a retry of the push, never a repair.
+The stall reasons (`no_progress`, `slow_progress`) stay in the ledger for a stall job that an earlier worker already queued, but three rounds cannot stall before the fourth is refused, and a ledger at the cap, whatever limit it was saved under, refuses with `round_cap`: a delivered stall plan does not admit a further fix and `card.narrow_fix` changes nothing at the cap.
 
 Reviews use the primary `file:line` citation of each HIGH finding to detect
 churn. A pair of adjacent reviews churns when they cite a shared file. Two
 consecutive churn pairs stop the lane with `high_file_churn`, which names the stop even when
-`no_progress` also applies. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
+`no_progress` or `round_cap` also applies, so the planner keeps the evidence of the repeated files. One batch and PR never holds more than one replan job: a pending stall job holds the batch, and the job of the limit is created under a lock that every starter and the worker share. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
 lane the terminal replan receives the three review rounds and defines the
 slices before closing the original PR. An unpublished lane uses the existing
 claim return and reports its findings to routing.
@@ -161,7 +159,7 @@ A native Codex writer with an item identity takes the host admission lock
 before its first turn. Its run record stores numbered `native_fix_rounds`
 with the head, failure cause, blocker count and redacted failure output.
 Admission reads them alongside standalone rounds. Failed checks and review
-findings share the eight-round ceiling across sessions. A stall queues the
+findings share the three-repair-round ceiling across sessions. A stall queues the
 existing PR replan or PR-less return job.
 
 Native submit and typed fleet writer briefs use the same host run and Keeper lane
@@ -235,3 +233,12 @@ The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and
 after the last survivor exits. The Keeper cases cover configured responses
 separately, including when Keeper returns the current checkout's own lane.
+
+A run that stops at the repair limit owes one replan, kept in its record as `replan_state`:
+`wanted`, `filed`, `failed` (reason, attempts) or `impossible`. One pure function, `replan_state::next`,
+decides the state, whether to try the enqueue and what the claim does; `settle_round_stop` is the one
+function that applies it. It re-reads `record.json` under the record lock and writes back only the
+replan fields, never the status, end time or exit code. The claim is held while the replan is
+wanted or failing below 5 attempts and one hour from the first wish, goes over to the replan job
+once it is filed, and is released with an incident on the items when the replan is impossible or
+the limit is reached. A failed enqueue ends the review with "review ended, replan not filed yet".

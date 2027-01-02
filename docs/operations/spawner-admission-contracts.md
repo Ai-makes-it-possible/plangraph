@@ -36,6 +36,9 @@ selection. It publishes its start or a terminal CPU refusal with exit 3. The ref
 carries the launch's status path so the feeder can settle a queued start. Batch starts
 return their claim on CPU refusal and use exit 2 with the measured CPU code in
 the error. The compatibility adapter reserves registration exit 3 for place waits.
+
+A batch brief's `run.round_cap` must be an integer from 1 to `MAX_REPAIR_ROUNDS` (three);
+the feeder start writes that constant.
 Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal
 and tells the caller to start there. The receiving adapter also refuses cards

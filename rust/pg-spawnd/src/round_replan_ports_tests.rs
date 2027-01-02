@@ -58,7 +58,7 @@ fn a_refusal_runs_to_completion_through_the_command_ports() {
         .cloned()
         .collect();
     assert_eq!(sent.len(), 1);
-    assert!(sent[0].contains("routing REPLAN p:I no_progress | PR https://forge/p/1 closed unmerged | slices p:I-S1 p:I-S2 p:I-S3"));
+    assert!(sent[0].contains("routing REPLAN p:I round_cap | PR https://forge/p/1 closed unmerged | slices p:I-S1 p:I-S2 p:I-S3"));
     // The next pass changes nothing.
     let before = exec.calls.borrow().len();
     assert_eq!(pass(dir.path(), &exec)[0].1, "done");
