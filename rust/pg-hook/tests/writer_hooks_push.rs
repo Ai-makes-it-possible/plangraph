@@ -270,6 +270,35 @@ fn hand_and_attended_launches_run_the_managed_hooks_on_push() {
     }
 }
 
+/// A push of hosted main adds no commit: the lane is created without an order; one commit more needs it.
+#[test]
+fn a_push_of_hosted_main_creates_the_lane_and_a_commit_more_needs_its_order() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone("hosted");
+    writer_hooks::arm(&clone, &fixture.registry, fixture.cargo()).unwrap();
+    let push = |branch: &str| {
+        let mut command = fixture.push_command(&clone, &format!("lane/{branch}"));
+        command.env("PG_WRITER_RUN_ID", "run-fixture");
+        command.output().unwrap()
+    };
+    let fresh = push("fresh");
+    assert!(fresh.status.success(), "{fresh:?}");
+    assert!(fixture.published("fresh"));
+    write(&clone.join("more.txt"), b"more\n");
+    run(&clone, &["add", "."]);
+    run(
+        &clone,
+        &["commit", "-qm", "more\n\nWriter: codex run-fixture"],
+    );
+    let more = push("more");
+    let report = String::from_utf8_lossy(&more.stderr);
+    assert!(
+        !more.status.success() && report.contains("review order"),
+        "{report}"
+    );
+    assert!(!fixture.published("more"));
+}
+
 /// The native writer installs into a linked worktree; the host checkout keeps its own setting.
 #[test]
 fn a_native_writer_worktree_installs_hooks_for_itself_only() {

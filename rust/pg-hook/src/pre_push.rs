@@ -210,19 +210,25 @@ fn check(
     // Every writer push, spawner or hand-started, needs the stored order of exactly this head:
     // a verdict of the review and a green test run that started after it. The drivers store it
     // through `review_order::store_from_record`, the hand-started writer with `--then-tests`.
-    // Planned exemption, and nothing else: the spawner wrote the lane's admitted base before its
-    // reservation push. Exempt exactly when that record (ours, mode checked) names this branch,
-    // the pushed head is the admitted base and the remote branch does not exist yet. A missing
-    // or unreadable record, another head or an existing branch asks for the order evidence.
-    let adds_nothing =
-        pg_worker_core::review_order::reservation_covers(&repo, remote_ref, head, remote_oid);
+    // The rule is about commits: every commit this push adds to the hosted repository needs a
+    // reading and its tests. The remote itself says whether the pushed head is already hosted main
+    // (or an ancestor of it); then there is nothing to read. No answer counts as commits added.
     if order
-        && !adds_nothing
         && (writer
             || std::env::var_os(writer_publish::WRITER_RUN_ID).is_some()
             || std::env::var_os(writer_publish::WRITER_MODEL).is_some())
     {
-        pg_worker_core::review_order::check_stored(&repo, head)?;
+        let remote = std::env::var(MANAGED_REMOTE).unwrap_or_else(|_| "origin".into());
+        match pg_worker_core::review_order::hosted_main(&repo, &remote, head) {
+            pg_worker_core::review_order::Hosted::AddsNothing => {}
+            hosted => pg_worker_core::review_order::check_stored(&repo, head).map_err(|e| {
+                if hosted == pg_worker_core::review_order::Hosted::NoAnswer {
+                    format!("{e} (the remote gave no answer about hosted main, so the push counts as adding commits)")
+                } else {
+                    e
+                }
+            })?,
+        }
     }
     let ancestry = ancestry::Git(None);
     if let Some(launch) = launch {

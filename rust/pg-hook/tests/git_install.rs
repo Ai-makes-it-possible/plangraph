@@ -327,16 +327,13 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             )
         })
         .concat();
-    // The pushes of the fresh lanes are reservations of the admitted base.
-    for name in ["lane/one", "batch-two"] {
-        pg_worker_core::review_order::store_reservation(
-            &root,
-            &format!("refs/heads/{name}"),
-            head.trim(),
-            "run-fixture",
-        )
-        .unwrap();
-    }
+    // The pushes of the fresh lanes send hosted main itself: the remote says so, no commit is added.
+    assert!(git(
+        &root,
+        &["remote", "add", "fixture-remote", "../upstream.git"]
+    )
+    .status
+    .success());
     let target = fixture.path().join("target");
     let events = fixture.path().join("events");
     let updates = fixture.path().join("updates");

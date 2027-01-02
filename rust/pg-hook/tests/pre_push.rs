@@ -16,36 +16,51 @@ struct Repo {
     base: String,
 }
 
-/// The reservation push of a fresh lane needs no order; any other push of a writer branch does.
+/// A push whose head is hosted main adds no commit and needs no order; any other head does.
 #[test]
-fn only_the_recorded_reservation_passes_the_order_gate() {
-    const SPEC: &str = "PG_RESERVATION_FIXTURE";
+fn only_a_push_that_adds_nothing_to_hosted_main_passes_the_order_gate() {
+    const SPEC: &str = "PG_HOSTED_FIXTURE";
     if let Ok(spec) = std::env::var(SPEC) {
-        let [head, oid] = spec.split('|').collect::<Vec<_>>()[..] else {
-            panic!("bad spec");
-        };
         let code = pg_hook::pre_push::run(&[
             "refs/heads/lane/fixture".into(),
-            oid.into(),
-            head.into(),
-            head.into(),
+            "0".repeat(40),
+            spec.clone(),
+            spec,
         ]);
         eprintln!("GATE-CODE={code}");
         return;
     }
     let repo = Repo::new();
-    let zero = "0".repeat(40);
-    let run = |head: &str, oid: &str| {
+    let more = repo.commit("more", &[&repo.base]);
+    let hosted = repo.dir.path().join("hosted.git");
+    git(
+        repo.dir.path(),
+        &["init", "-q", "--bare", hosted.to_str().unwrap()],
+    );
+    git(
+        repo.dir.path(),
+        &[
+            "push",
+            "-q",
+            hosted.to_str().unwrap(),
+            &format!("{}:refs/heads/main", repo.base),
+        ],
+    );
+    git(
+        repo.dir.path(),
+        &["remote", "add", "origin", hosted.to_str().unwrap()],
+    );
+    let run = |head: &str| {
         let mut child = Command::new(std::env::current_exe().unwrap());
         git_test_support::configure(&mut child, repo.dir.path());
         let out = child
             .args([
                 "--nocapture",
                 "--exact",
-                "only_the_recorded_reservation_passes_the_order_gate",
+                "only_a_push_that_adds_nothing_to_hosted_main_passes_the_order_gate",
             ])
-            .env(SPEC, format!("{head}|{oid}"))
-            .env_remove("PG_WRITER_RUN_ID")
+            .env(SPEC, head)
+            .env("PG_WRITER_RUN_ID", "run-fixture")
             .env_remove("PG_WRITER_MODEL")
             .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
             .current_dir(repo.dir.path())
@@ -55,16 +70,18 @@ fn only_the_recorded_reservation_passes_the_order_gate() {
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
     let asks = |report: &str| report.contains("review order") || report.contains("no Writer line");
-    assert!(asks(&run(&repo.base, &zero)), "no record yet");
-    pg_worker_core::review_order::store_reservation(
+    assert!(!asks(&run(&repo.base)), "hosted main itself");
+    assert!(asks(&run(&more)), "one commit more");
+    git(
         repo.dir.path(),
-        "refs/heads/lane/fixture",
-        &repo.base,
-        "run-fixture",
-    )
-    .unwrap();
-    assert!(!asks(&run(&repo.base, &zero)), "the recorded reservation");
-    assert!(asks(&run(&repo.base, &repo.base)), "the branch exists");
+        &["update-ref", "refs/remotes/origin/main", &more],
+    );
+    assert!(asks(&run(&more)), "a forged local origin/main");
+    git(
+        repo.dir.path(),
+        &["remote", "set-url", "origin", "/nonexistent/hosted.git"],
+    );
+    assert!(asks(&run(&repo.base)), "an unreachable remote");
 }
 
 /// Managed branch updates refuse even before the open-PR query without the shim's context.

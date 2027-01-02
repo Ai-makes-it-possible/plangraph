@@ -167,6 +167,14 @@ fn check_only_admission_binds_the_writer_the_head_and_the_range() {
     assert!(!batches.bind_part(&mut part));
     record["fast_checks"]["status"] = json!("passed");
     let batches = save(&record);
+    assert!(
+        !batches.bind_part(&mut part),
+        "a deferred review without its stored order is no admission"
+    );
+    let repo = fixture.fx.path();
+    pg_worker_core::review_order::store_review(repo, &head, base, "review-fixture", 10.0).unwrap();
+    pg_worker_core::review_order::store_tests(repo, &head, true, 11.0).unwrap();
+    let batches = save(&record);
     assert!(batches.bind_part(&mut part));
     let gate =
         accept::AcceptGate::new(home.join("absent-answers"), "").with_native_batches(&batches);

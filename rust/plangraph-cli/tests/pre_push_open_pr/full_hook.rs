@@ -1,5 +1,5 @@
 //! Run the full hook with the CLI installed and a hermetic preflight fixture.
-use super::{test_python, write_ready_script, Fixture, Output, Path};
+use super::{git, test_python, write_ready_script, Fixture, Output, Path};
 use std::io::Write;
 use std::process::Stdio;
 
@@ -138,34 +138,46 @@ fn the_fast_check_open_pr_check_does_not_need_the_order_the_push_does() {
     );
 }
 
-/// A lane reservation pushes the admitted base before any writer turn: no order is stored for it.
+/// A push whose head is hosted main adds no commit: no order is asked; every other head is.
 #[test]
-fn a_base_only_reservation_needs_no_review_order() {
+fn a_push_that_adds_no_commit_to_hosted_main_needs_no_review_order() {
     let fixture = Fixture::new();
+    let repo = fixture.dir.path();
+    let hosted = repo.join("hosted.git");
+    git(repo, &["init", "-q", "--bare", hosted.to_str().unwrap()]);
+    git(
+        repo,
+        &[
+            "push",
+            "-q",
+            hosted.to_str().unwrap(),
+            &format!("{}:refs/heads/main", fixture.base),
+        ],
+    );
+    git(repo, &["remote", "add", "origin", hosted.to_str().unwrap()]);
     let zero = "0".repeat(fixture.base.len());
-    let asks = |extra: &[(&str, &str)], head: &str, remote: &str| {
-        let output = run_hook_with_remote(&fixture, "refs/heads/lane/topic", head, remote, extra);
+    let writer = [("PG_WRITER_RUN_ID", "run-fixture")];
+    let asks = |head: &str| {
+        let output = run_hook_with_remote(&fixture, "refs/heads/lane/topic", head, &zero, &writer);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         stderr.contains("review order") || stderr.contains("no Writer line")
     };
-    let writer = [("PG_WRITER_RUN_ID", "run-fixture")];
-    assert!(asks(&writer, &fixture.base, &zero), "no reservation record");
-    pg_worker_core::review_order::store_reservation(
-        fixture.dir.path(),
-        "refs/heads/lane/topic",
-        &fixture.base,
-        "run-fixture",
-    )
-    .unwrap();
-    assert!(!asks(&[], &fixture.base, &zero), "the recorded reservation");
-    assert!(
-        asks(&writer, &fixture.part, &zero),
-        "one writer commit more"
+    assert!(!asks(&fixture.base), "hosted main itself adds nothing");
+    assert!(asks(&fixture.part), "one commit more is asked for");
+    // A remote-tracking ref set by hand says nothing about the hosted repository.
+    git(
+        repo,
+        &["update-ref", "refs/remotes/origin/main", &fixture.part],
     );
     assert!(
-        asks(&writer, &fixture.base, &fixture.base),
-        "the remote branch exists"
+        asks(&fixture.part),
+        "a forged local origin/main changes nothing"
     );
+    git(
+        repo,
+        &["remote", "set-url", "origin", "/nonexistent/hosted.git"],
+    );
+    assert!(asks(&fixture.base), "an unreachable remote gives no answer");
 }
 
 /// The hook refuses main if preflight is missing or the lane-only skip flag is set.

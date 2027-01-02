@@ -102,9 +102,7 @@ impl Host {
             policy: writer_publish::is_managed_repository(&self.repo),
         })?;
         let branch = admission.detail.branch.clone();
-        // The hook exempts exactly this push: the admitted base, of a branch that does not exist.
-        pg_worker_core::review_order::store_reservation(&self.cwd, &branch, &base, &self.run_id)?;
-        let reserved = pg_worker_core::fast_check_stamp::reserve_lane(
+        pg_worker_core::fast_check_stamp::reserve_lane(
             &self.cwd,
             &base,
             &branch,
@@ -121,18 +119,13 @@ impl Host {
                 if args.starts_with(&["--no-replace-objects", "push"]) {
                     confirm()?;
                 }
-                // The reservation pushes exactly the recorded base: the hook sees no writer commit.
                 output(
                     git.current_dir(&self.cwd)
                         .args(args)
                         .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0"),
                 )
             },
-        );
-        // The exemption ends with the launcher push, whatever its result.
-        let removed = pg_worker_core::review_order::discard_reservation(&self.cwd, &branch);
-        reserved?;
-        removed
+        )
     }
 }
 

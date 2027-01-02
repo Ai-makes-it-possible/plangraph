@@ -201,14 +201,21 @@ fn read_native_batches(
             continue;
         };
         if let Some((head, at)) = writer_checked_head(&record, base) {
-            merge_batch(
-                &mut batches.accepted,
-                head,
-                base,
-                writer,
-                BTreeSet::new(),
-                Some(at),
-            )?;
+            // A deferred review is no admission by itself: the head needs its stored order
+            // (verdict of another family, then a green test run) like every other path.
+            match pg_worker_core::review_order::check_stored(repo, head) {
+                Ok(()) => merge_batch(
+                    &mut batches.accepted,
+                    head,
+                    base,
+                    writer,
+                    BTreeSet::new(),
+                    Some(at),
+                )?,
+                Err(reason) => eprintln!(
+                    "land: head {head} of writer {writer} is not admitted without its review order: {reason}"
+                ),
+            }
         }
         for review in reviews {
             let acceptance = &review["head_acceptance"];

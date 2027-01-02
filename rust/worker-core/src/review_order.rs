@@ -188,85 +188,54 @@ pub fn load(repo: &std::path::Path, head: &str) -> Result<Option<Value>, String>
     Ok(Some(record))
 }
 
-/// The file of the lane reservation of `branch_ref`, next to the order records.
-fn reservation_path(
-    repo: &std::path::Path,
-    branch_ref: &str,
-) -> Result<std::path::PathBuf, String> {
-    let order = record_path(repo, "reservation")?;
-    let directory = order.parent().ok_or("review order: no directory")?;
-    let name: String = branch_ref
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    Ok(directory.join(format!("lane-{name}.json")))
+/// What the remote says about a push: whether it adds any commit to hosted main.
+#[derive(Debug, PartialEq)]
+pub enum Hosted {
+    /// The pushed head is hosted main or an ancestor of it: no commit is added.
+    AddsNothing,
+    /// The head is not contained in hosted main: its commits need the order.
+    Adds,
+    /// The remote gave no usable answer: the normal check applies.
+    NoAnswer,
 }
 
-/// The spawner records the admitted base of a fresh lane before its reservation push: the one
-/// push that carries no writer commit. The file is written with mode 0600.
-pub fn store_reservation(
-    repo: &std::path::Path,
-    branch_ref: &str,
-    base: &str,
-    run_id: &str,
-) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = reservation_path(repo, branch_ref)?;
-    let directory = path.parent().ok_or("review order: no directory")?;
-    std::fs::create_dir_all(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
-    let temp = directory.join(format!("lane.{}.tmp", std::process::id()));
-    let record =
-        serde_json::json!({"version": 1, "run_id": run_id, "branch": branch_ref, "base": base});
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temp)
-        .map_err(|e| format!("{}: {e}", temp.display()))?;
-    file.write_all(record.to_string().as_bytes())
-        .map_err(|e| format!("{}: {e}", temp.display()))?;
-    std::fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// True for exactly the reservation push of a fresh lane: the stored record (ours, not writable
-/// by others) names this branch, the pushed head is its admitted base, and the remote branch
-/// does not exist yet. A missing or unreadable record, or anything else, is not a reservation.
-pub fn reservation_covers(
-    repo: &std::path::Path,
-    branch_ref: &str,
-    head: &str,
-    remote_oid: &str,
-) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    if remote_oid.is_empty() || !remote_oid.bytes().all(|b| b == b'0') {
-        return false;
-    }
-    let Ok(path) = reservation_path(repo, branch_ref) else {
-        return false;
+/// Ask the remote itself (never a local remote-tracking ref, which can be set by hand) for
+/// `refs/heads/main` and decide whether pushing `head` adds a commit to the hosted repository.
+pub fn hosted_main(repo: &std::path::Path, remote: &str, head: &str) -> Hosted {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .ok()
     };
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
-        return false;
-    };
-    // SAFETY: geteuid reads the calling process identity and takes no pointers.
-    let mine = meta.uid() == unsafe { libc::geteuid() };
-    if !meta.is_file() || !mine || meta.mode() & 0o022 != 0 || meta.len() > 4096 {
-        return false;
-    }
-    let Some(record) = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    let url = git(&["remote", "get-url", "--push", remote])
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_else(|| remote.to_owned());
+    let Some(answer) = git(&["ls-remote", "--exit-code", &url, "refs/heads/main"])
+        .filter(|out| out.status.success())
     else {
-        return false;
+        return Hosted::NoAnswer;
     };
-    record["version"] == 1 && record["branch"] == branch_ref && record["base"] == head
+    let text = String::from_utf8_lossy(&answer.stdout).into_owned();
+    let Some(tip) = text
+        .split_whitespace()
+        .next()
+        .filter(|oid| oid.len() >= 40 && oid.bytes().all(|b| b.is_ascii_hexdigit()))
+    else {
+        return Hosted::NoAnswer;
+    };
+    if tip.eq_ignore_ascii_case(head) {
+        return Hosted::AddsNothing;
+    }
+    // An object the local repository does not know cannot be an ancestor of the answer.
+    match git(&["merge-base", "--is-ancestor", head, tip]).and_then(|out| out.status.code()) {
+        Some(0) => Hosted::AddsNothing,
+        _ => Hosted::Adds,
+    }
 }
 
 /// The only writer of the order file: replace it atomically.
@@ -313,11 +282,6 @@ pub fn store_tests(
 /// Remove a stored order: a later review of the head found changes, so the old verdict is void.
 pub fn discard(repo: &std::path::Path, head: &str) -> Result<(), String> {
     remove_file(&record_path(repo, head)?)
-}
-
-/// The reservation record lives for the one launcher push only: remove it, whatever happened.
-pub fn discard_reservation(repo: &std::path::Path, branch_ref: &str) -> Result<(), String> {
-    remove_file(&reservation_path(repo, branch_ref)?)
 }
 
 /// A file that is already gone is removed; any other failure is reported.
@@ -455,38 +419,65 @@ mod tests {
     }
 
     #[test]
-    fn only_the_reservation_of_a_fresh_lane_needs_no_order() {
+    fn a_push_that_adds_no_commit_to_hosted_main_is_told_by_the_remote_only() {
         let (dir, head) = repo();
-        let zero = "0".repeat(40);
-        let branch = "refs/heads/lane/topic";
-        assert!(
-            !reservation_covers(dir.path(), branch, &head, &zero),
-            "no record"
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        let remote = tempfile::tempdir().unwrap();
+        git(remote.path(), &["init", "-q", "--bare"]);
+        let url = remote.path().to_str().unwrap();
+        git(
+            dir.path(),
+            &["push", "-q", url, &format!("{head}:refs/heads/main")],
         );
-        store_reservation(dir.path(), branch, &head, "run-1").unwrap();
-        assert!(reservation_covers(dir.path(), branch, &head, &zero));
-        assert!(
-            !reservation_covers(dir.path(), branch, "f".repeat(40).as_str(), &zero),
-            "one commit more"
+        assert_eq!(hosted_main(dir.path(), url, &head), Hosted::AddsNothing);
+        // A commit more is not on hosted main.
+        git(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@e.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "more",
+            ],
         );
-        assert!(
-            !reservation_covers(dir.path(), branch, &head, &head),
-            "the remote branch exists"
+        let more = String::from_utf8(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        assert_eq!(hosted_main(dir.path(), url, &more), Hosted::Adds);
+        // A forged local remote-tracking ref changes nothing.
+        git(
+            dir.path(),
+            &["update-ref", "refs/remotes/origin/main", &more],
         );
-        assert!(
-            !reservation_covers(dir.path(), "refs/heads/lane/other", &head, &zero),
-            "another branch"
+        assert_eq!(hosted_main(dir.path(), url, &more), Hosted::Adds);
+        assert_eq!(
+            hosted_main(dir.path(), "/nonexistent/remote", &head),
+            Hosted::NoAnswer
         );
-        let path = reservation_path(dir.path(), branch).unwrap();
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o666))
-            .unwrap();
-        assert!(
-            !reservation_covers(dir.path(), branch, &head, &zero),
-            "writable by others"
-        );
-        discard_reservation(dir.path(), branch).unwrap();
-        discard_reservation(dir.path(), branch).unwrap();
-        assert!(!path.exists());
+        // An ancestor of hosted main adds nothing; an object the repository lacks counts as added.
+        assert_eq!(hosted_main(dir.path(), url, &"a".repeat(40)), Hosted::Adds);
     }
 
     #[test]
