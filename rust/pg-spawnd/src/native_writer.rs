@@ -116,6 +116,11 @@ pub(crate) trait Driver {
     fn check_ended(&mut self, _head: &str) -> bool {
         true
     }
+    /// Whether the check program of an attempt that began at `since_ms` (epoch milliseconds) or
+    /// later was launched and ended. A marker that names no attempt is unknown: not counted.
+    fn check_ended_since(&mut self, _head: &str, _since_ms: i64) -> bool {
+        true
+    }
     /// Start one review run on `head` and return its structured verdict, read from the
     /// review run record: `verdict` (ACCEPT, REQUEST_CHANGES or no_verdict), `head`,
     /// `run_id`, `text`. `previous` is the last REQUEST_CHANGES review, for a delta review.

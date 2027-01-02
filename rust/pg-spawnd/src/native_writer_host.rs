@@ -501,7 +501,8 @@ impl Host {
         // Only the wrapper's launch line says that the check program ran; a host run's exit does not.
         let launched = stdout.lines().any(|line| line == pg_worker_core::fast_check_stamp::CHECK_LAUNCHED);
         if launched && error.as_deref().is_none_or(crate::native_writer::check_ran) {
-            fs::write(&ran, "")?;
+            // The marker names the attempt: a later retry can tell its own run from this one.
+            fs::write(&ran, chrono::Utc::now().timestamp_millis().to_string())?;
         }
         if let Some(error) = error {
             return Err(error.into());
@@ -770,6 +771,13 @@ impl Driver for Host {
         self.check_writer_test_inventory(head)?;
         self.fast_checks_with_scrub_at(head, review::scrub_words().as_deref(), placement)
             .map_err(|error| error.to_string())
+    }
+    fn check_ended_since(&mut self, head: &str, since_ms: i64) -> bool {
+        self.stamp(head)
+            .ok()
+            .and_then(|stamp| fs::read_to_string(stamp.with_extension("ran")).ok())
+            .and_then(|text| text.trim().parse::<i64>().ok())
+            .is_some_and(|attempt| attempt >= since_ms)
     }
     fn check_ended(&mut self, head: &str) -> bool {
         self.stamp(head)

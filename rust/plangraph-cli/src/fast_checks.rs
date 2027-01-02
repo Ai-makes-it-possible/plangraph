@@ -257,6 +257,7 @@ fn execute(args: &[String]) -> Result<()> {
         }
     }
     let start = Instant::now();
+    pg_worker_core::review_order::note_run_start();
     let root = PathBuf::from(
         output(
             Path::new("."),

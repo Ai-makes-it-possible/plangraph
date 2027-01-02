@@ -136,6 +136,30 @@ mod tests {
     }
 
     #[test]
+    fn the_documented_steps_review_then_fast_checks_then_push_are_accepted() {
+        let (dir, head) = repo();
+        // Step 9: the review alone stores the verdict; the push then names the missing run.
+        assert_eq!(finish(dir.path(), &head, 0, false, None), Ok(0));
+        let error = check_push(dir.path(), &head).unwrap_err();
+        assert!(error.contains("plangraph fast-checks"), "{error}");
+        assert!(!error.contains("plangraph review"), "{error}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        // Step 11: a red run of `fast-checks` refuses, the green run after it is accepted.
+        pg_worker_core::review_order::record_run(dir.path(), &head, false, &[]);
+        assert!(check_push(dir.path(), &head)
+            .unwrap_err()
+            .contains("no green test run"));
+        pg_worker_core::review_order::record_run(dir.path(), &head, true, &["cargo test".into()]);
+        assert_eq!(check_push(dir.path(), &head), Ok(()));
+        // Without a verdict a run writes nothing and the push names the review.
+        let (other, other_head) = repo();
+        pg_worker_core::review_order::record_run(other.path(), &other_head, true, &[]);
+        assert!(check_push(other.path(), &other_head)
+            .unwrap_err()
+            .contains("plangraph review"));
+    }
+
+    #[test]
     fn findings_start_no_test_and_store_no_verdict() {
         let (dir, head) = repo();
         let marker = dir.path().join("ran");

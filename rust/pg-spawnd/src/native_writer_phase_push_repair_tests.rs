@@ -183,7 +183,7 @@ fn next_main(directory: &Path, host: &Host, edit: impl FnOnce(&Path)) -> String 
             "commit",
             "--allow-empty",
             "-qm",
-            "fixture main update\n\nWriter: codex run-fixture",
+            "fixture main update\n\nWriter: fixture",
         ],
     );
     git_in(

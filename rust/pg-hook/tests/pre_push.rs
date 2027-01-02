@@ -217,7 +217,7 @@ fn writer_provenance_hook_checks_public_and_private_remotes() {
             &[
                 "commit",
                 "-qm",
-                "fixture\n\nGate-Edit: D-7381\nWriter: codex run-fixture",
+                "fixture\n\nGate-Edit: D-7381\nWriter: codex",
             ],
         );
     }

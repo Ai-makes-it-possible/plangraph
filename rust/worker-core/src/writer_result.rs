@@ -124,25 +124,7 @@ pub fn check_result(
             return Err(WriterError::Verify);
         }
         let message = git(checkout, &["show", "-s", "--format=%B", commit])?;
-        let mut child = git_command(checkout)
-            .args(["interpret-trailers", "--parse"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        child
-            .stdin
-            .take()
-            .ok_or(WriterError::Io)?
-            .write_all(message.as_bytes())?;
-        let out = child.wait_with_output()?;
-        if !out.status.success()
-            || !String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-                line.split_once(':').is_some_and(|(key, value)| {
-                    key.eq_ignore_ascii_case("Writer") && !value.trim().is_empty()
-                })
-            })
-        {
+        if !has_writer_trailer(checkout, &message)? {
             return Err(WriterError::Verify);
         }
     }
@@ -210,6 +192,28 @@ pub fn export_result(
         return Err(WriterError::Verify);
     }
     blobs.seal(&bytes)
+}
+
+/// Whether `message` carries a non-empty `Writer` trailer, read by Git's own trailer parser.
+pub fn has_writer_trailer(checkout: &Path, message: &str) -> Result<bool, WriterError> {
+    let mut child = git_command(checkout)
+        .args(["interpret-trailers", "--parse"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or(WriterError::Io)?
+        .write_all(message.as_bytes())?;
+    let out = child.wait_with_output()?;
+    Ok(out.status.success()
+        && String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+            line.split_once(':').is_some_and(|(key, value)| {
+                key.eq_ignore_ascii_case("Writer") && !value.trim().is_empty()
+            })
+        }))
 }
 
 #[cfg(test)]

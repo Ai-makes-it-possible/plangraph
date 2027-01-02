@@ -187,11 +187,7 @@ impl Fixture {
         run(checkout, &["add", "."]);
         run(
             checkout,
-            &[
-                "commit",
-                "-qm",
-                "fixture change\n\nWriter: codex run-fixture",
-            ],
+            &["commit", "-qm", "fixture change\n\nWriter: codex/gpt-test"],
         );
         // The hook holds a writer push to the stored order: review first, then tests.
         let head = run(checkout, &["rev-parse", "HEAD"]);
@@ -286,10 +282,7 @@ fn a_push_of_hosted_main_creates_the_lane_and_a_commit_more_needs_its_order() {
     assert!(fixture.published("fresh"));
     write(&clone.join("more.txt"), b"more\n");
     run(&clone, &["add", "."]);
-    run(
-        &clone,
-        &["commit", "-qm", "more\n\nWriter: codex run-fixture"],
-    );
+    run(&clone, &["commit", "-qm", "more\n\nWriter: codex/gpt-test"]);
     let more = push("more");
     let report = String::from_utf8_lossy(&more.stderr);
     assert!(

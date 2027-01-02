@@ -109,6 +109,25 @@ fn red_test_output_reaches_the_writer_redacted_and_capped_from_the_tail() {
     assert!(text.len() < 30_000, "{}", text.len());
 }
 
+/// A marker of an older attempt is no red of this one: an infrastructure failure is tried again.
+#[test]
+fn an_old_marker_does_not_turn_an_infrastructure_failure_into_a_repair_round() {
+    let (_root, mut actions, head) = red_batch();
+    let stamp = actions.host.stamp(&head).unwrap();
+    // A directory in the place of the stamp fails the run before any check program starts.
+    fs::create_dir_all(&stamp).unwrap();
+    fs::write(stamp.with_extension("ran"), "1").unwrap();
+    assert!(actions.fast_checks(&head, "run-accept").is_err());
+    assert!(
+        actions.record["batch_review_receipts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|receipt| receipt["verdict"] != "REQUEST_CHANGES"),
+        "no repair round for an infrastructure failure"
+    );
+}
+
 /// A step that fails before the check program is launched leaves the batch unbuilt.
 #[test]
 fn a_batch_whose_check_was_never_launched_stays_unbuilt() {

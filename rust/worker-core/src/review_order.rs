@@ -71,11 +71,12 @@ pub fn evidence_unknown(record: &Value, head: &str) -> bool {
 }
 
 fn order(record: &Value, head: &str, test_command: &str) -> Result<(), String> {
-    // A hand-started writer recovers with the combined command wherever a new review is needed.
-    let review_command = if test_command == THEN_TESTS_COMMAND {
-        THEN_TESTS_COMMAND
+    // The refusal names the one command that is missing: the review, or the test run after it.
+    let review_command = REVIEW_COMMAND;
+    let tests_command = if test_command == THEN_TESTS_COMMAND {
+        TEST_COMMAND
     } else {
-        REVIEW_COMMAND
+        test_command
     };
     let missing = |what: &str, command: &str| {
         Err(format!("review order: {what} for {head}; run `{command}`"))
@@ -104,13 +105,13 @@ fn order(record: &Value, head: &str, test_command: &str) -> Result<(), String> {
     };
     let tests = &record["fast_checks"];
     if tests["head"] != head || tests["status"] != "passed" {
-        return missing("no green test run", test_command);
+        return missing("no green test run", tests_command);
     }
     match seconds(&tests["started_at"]) {
         Some(started) if (started * 1000.0).floor() >= (verdict * 1000.0).floor() => Ok(()),
         Some(_) => missing(
             "the green test run started before the verdict",
-            test_command,
+            tests_command,
         ),
         None => missing(
             "the green test run has no start time (a record from before the review order); repeat the review and the test run on this head, the code stays as it is, or resume the spawner run so its push repeats them",
@@ -136,14 +137,6 @@ pub fn record_path(repo: &std::path::Path, head: &str) -> Result<std::path::Path
         .join(format!("order-{head}.json")))
 }
 
-/// Whether a commit message names its writer: a `Writer: <model> <id>` line.
-pub fn has_writer_line(message: &str) -> bool {
-    message.lines().any(|line| {
-        line.strip_prefix("Writer: ")
-            .is_some_and(|rest| rest.split_whitespace().count() >= 2)
-    })
-}
-
 /// Refuse a head whose own commits (not those of `origin/main`) lack a Writer line. Without it
 /// no reader of another family can be chosen, and the refusal must say so.
 pub fn check_writer_lines(repo: &std::path::Path, head: &str) -> Result<(), String> {
@@ -162,7 +155,7 @@ pub fn check_writer_lines(repo: &std::path::Path, head: &str) -> Result<(), Stri
         .unwrap_or_default();
     for commit in commits.split_whitespace() {
         let message = git(&["log", "-1", "--format=%B", commit]).unwrap_or_default();
-        if !has_writer_line(&message) {
+        if !crate::writer_result::has_writer_trailer(repo, &message).unwrap_or(false) {
             return Err(format!(
                 "no Writer line, no reader can be chosen: commit {commit} names no writer; put `Writer: claude-<model> <run or session id> (<note>)` into the last paragraph of its message"
             ));
@@ -188,53 +181,52 @@ pub fn load(repo: &std::path::Path, head: &str) -> Result<Option<Value>, String>
     Ok(Some(record))
 }
 
-/// What the remote says about a push: whether it adds any commit to hosted main.
-#[derive(Debug, PartialEq)]
-pub enum Hosted {
-    /// The pushed head is hosted main or an ancestor of it: no commit is added.
-    AddsNothing,
-    /// The head is not contained in hosted main: its commits need the order.
-    Adds,
-    /// The remote gave no usable answer: the normal check applies.
-    NoAnswer,
-}
-
-/// Ask the remote itself (never a local remote-tracking ref, which can be set by hand) for
-/// `refs/heads/main` and decide whether pushing `head` adds a commit to the hosted repository.
-pub fn hosted_main(repo: &std::path::Path, remote: &str, head: &str) -> Hosted {
+/// The additional refusal of the pre-push hook: the commits the push adds beyond what the
+/// remote has need the stored order of `head`. A push of `head` that is already the remote's
+/// branch tip (`remote_oid`, given by Git for the real destination) or its ancestor, or that is
+/// hosted main or its ancestor, adds no commit and has nothing to check. The remote's own answer
+/// decides (`git ls-remote`, bounded), never a local remote-tracking ref; no answer counts as
+/// commits added.
+pub fn check_push(
+    repo: &std::path::Path,
+    remote: &str,
+    remote_oid: &str,
+    head: &str,
+) -> Result<(), String> {
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        command
             .arg("-C")
             .arg(repo)
             .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .ok()
+            .env("GIT_TERMINAL_PROMPT", "0");
+        crate::host_command::capture(&mut command, std::time::Duration::from_secs(20)).ok()
     };
+    let ancestor = |of: &str| {
+        git(&["merge-base", "--is-ancestor", head, of]).is_some_and(|out| out.status.success())
+    };
+    if !remote_oid.bytes().all(|b| b == b'0') && ancestor(remote_oid) {
+        return Ok(());
+    }
     let url = git(&["remote", "get-url", "--push", remote])
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         .unwrap_or_else(|| remote.to_owned());
-    let Some(answer) = git(&["ls-remote", "--exit-code", &url, "refs/heads/main"])
+    let tip = git(&["ls-remote", "--exit-code", &url, "refs/heads/main"])
         .filter(|out| out.status.success())
-    else {
-        return Hosted::NoAnswer;
-    };
-    let text = String::from_utf8_lossy(&answer.stdout).into_owned();
-    let Some(tip) = text
-        .split_whitespace()
-        .next()
-        .filter(|oid| oid.len() >= 40 && oid.bytes().all(|b| b.is_ascii_hexdigit()))
-    else {
-        return Hosted::NoAnswer;
-    };
-    if tip.eq_ignore_ascii_case(head) {
-        return Hosted::AddsNothing;
-    }
-    // An object the local repository does not know cannot be an ancestor of the answer.
-    match git(&["merge-base", "--is-ancestor", head, tip]).and_then(|out| out.status.code()) {
-        Some(0) => Hosted::AddsNothing,
-        _ => Hosted::Adds,
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .next()
+                .filter(|oid| oid.len() >= 40 && oid.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_owned)
+        });
+    match tip {
+        Some(tip) if ancestor(&tip) => Ok(()),
+        Some(_) => check_stored(repo, head),
+        None => check_stored(repo, head).map_err(|e| {
+            format!("{e} (the remote gave no answer about hosted main, so the push counts as adding commits)")
+        }),
     }
 }
 
@@ -271,12 +263,51 @@ pub fn store_tests(
     passed: bool,
     started_at: f64,
 ) -> Result<(), String> {
+    store_tests_run(repo, head, passed, started_at, &[])
+}
+
+/// [`store_tests`] with the labels of the checks that ran.
+pub fn store_tests_run(
+    repo: &std::path::Path,
+    head: &str,
+    passed: bool,
+    started_at: f64,
+    commands: &[String],
+) -> Result<(), String> {
     let mut record = load(repo, head)?.ok_or_else(|| {
         format!("review order: no verdict stored for {head}; run `{REVIEW_COMMAND}`")
     })?;
     record["fast_checks"] = serde_json::json!({"head": head,
-        "status": if passed { "passed" } else { "failed" }, "started_at": started_at});
+        "status": if passed { "passed" } else { "failed" }, "started_at": started_at,
+        "commands": commands});
     write_order(repo, head, &record)
+}
+
+static RUN_STARTED: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
+/// Note the wall-clock start of this process's check run (the first call counts).
+pub fn note_run_start() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let _ = RUN_STARTED.set(now);
+}
+
+/// `plangraph fast-checks` ran for `head`: write its result into the order record of the head,
+/// when a verdict is stored for it. Without one nothing is written and the upload names the
+/// review as the missing command.
+pub fn record_run(repo: &std::path::Path, head: &str, passed: bool, commands: &[String]) {
+    if !matches!(load(repo, head), Ok(Some(_))) {
+        return;
+    }
+    let started = RUN_STARTED.get().copied().unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64())
+    });
+    if let Err(error) = store_tests_run(repo, head, passed, started, commands) {
+        eprintln!("fast-checks: {error}");
+    }
 }
 
 /// Remove a stored order: a later review of the head found changes, so the old verdict is void.
@@ -313,7 +344,7 @@ pub fn store_from_record(repo: &std::path::Path, run: &Value, head: &str) -> Res
 pub fn check_stored(repo: &std::path::Path, head: &str) -> Result<(), String> {
     check_writer_lines(repo, head)?;
     let Some(record) = load(repo, head)? else {
-        return Err(format!("review order: no verdict and green tests stored for {head}; run `{THEN_TESTS_COMMAND}`"));
+        return Err(format!("review order: no verdict and green tests stored for {head}; run `{REVIEW_COMMAND}`, then `{TEST_COMMAND}`"));
     };
     order(&record, head, THEN_TESTS_COMMAND)
 }
@@ -330,15 +361,6 @@ mod tests {
             "review": {"head": HEAD, "verdict": "ACCEPT", "accepted_at": verdict},
             "fast_checks": {"head": HEAD, "status": "passed", "started_at": started},
         })
-    }
-
-    #[test]
-    fn a_writer_line_needs_a_model_and_an_id() {
-        assert!(has_writer_line(
-            "subject\n\nWriter: claude-sonnet-5-6 session_1 (lane)\nClaude-Session: x"
-        ));
-        assert!(!has_writer_line("subject\n\nClaude-Session: x"));
-        assert!(!has_writer_line("subject\n\nWriter: claude-sonnet-5-6"));
     }
 
     fn repo() -> (tempfile::TempDir, String) {
@@ -419,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn a_push_that_adds_no_commit_to_hosted_main_is_told_by_the_remote_only() {
+    fn a_push_that_adds_no_commit_is_told_by_the_remote_only() {
         let (dir, head) = repo();
         let git = |dir: &std::path::Path, args: &[&str]| {
             let out = std::process::Command::new("git")
@@ -429,7 +451,9 @@ mod tests {
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
         };
+        let zero = "0".repeat(40);
         let remote = tempfile::tempdir().unwrap();
         git(remote.path(), &["init", "-q", "--bare"]);
         let url = remote.path().to_str().unwrap();
@@ -437,8 +461,7 @@ mod tests {
             dir.path(),
             &["push", "-q", url, &format!("{head}:refs/heads/main")],
         );
-        assert_eq!(hosted_main(dir.path(), url, &head), Hosted::AddsNothing);
-        // A commit more is not on hosted main.
+        assert!(check_push(dir.path(), url, &zero, &head).is_ok());
         git(
             dir.path(),
             &[
@@ -450,34 +473,23 @@ mod tests {
                 "-q",
                 "--allow-empty",
                 "-m",
-                "more",
+                "more\n\nWriter: claude-x s (t)",
             ],
         );
-        let more = String::from_utf8(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(dir.path())
-                .args(["rev-parse", "HEAD"])
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .unwrap()
-        .trim()
-        .to_owned();
-        assert_eq!(hosted_main(dir.path(), url, &more), Hosted::Adds);
+        let more = git(dir.path(), &["rev-parse", "HEAD"]);
+        assert!(check_push(dir.path(), url, &zero, &more)
+            .unwrap_err()
+            .contains("review order"));
+        // A branch tip the remote reports that contains the head adds nothing.
+        assert!(check_push(dir.path(), url, &more, &head).is_ok());
         // A forged local remote-tracking ref changes nothing.
         git(
             dir.path(),
             &["update-ref", "refs/remotes/origin/main", &more],
         );
-        assert_eq!(hosted_main(dir.path(), url, &more), Hosted::Adds);
-        assert_eq!(
-            hosted_main(dir.path(), "/nonexistent/remote", &head),
-            Hosted::NoAnswer
-        );
-        // An ancestor of hosted main adds nothing; an object the repository lacks counts as added.
-        assert_eq!(hosted_main(dir.path(), url, &"a".repeat(40)), Hosted::Adds);
+        assert!(check_push(dir.path(), url, &zero, &more).is_err());
+        let err = check_push(dir.path(), "/nonexistent/remote", &zero, &head).unwrap_err();
+        assert!(err.contains("no answer"), "{err}");
     }
 
     #[test]

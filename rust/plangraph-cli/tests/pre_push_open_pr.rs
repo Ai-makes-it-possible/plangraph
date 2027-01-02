@@ -50,10 +50,7 @@ impl Fixture {
             git(repo, &["checkout", "-qb", name, &base]);
             fs::write(repo.join(name), name).unwrap();
             git(repo, &["add", name]);
-            git(
-                repo,
-                &["commit", "-qm", "part\n\nWriter: codex run-fixture"],
-            );
+            git(repo, &["commit", "-qm", "part\n\nWriter: codex/gpt-test"]);
         }
         let part = git(repo, &["rev-parse", "part"]);
         let other = git(repo, &["rev-parse", "other"]);
@@ -65,7 +62,7 @@ impl Fixture {
                 "-q",
                 "--no-ff",
                 "-m",
-                "merge\n\nWriter: codex run-fixture",
+                "merge\n\nWriter: codex/gpt-test",
                 "part",
                 "other",
             ],
@@ -313,7 +310,7 @@ fn pre_push_batch_folded_heads_are_exact() {
         &[
             "commit",
             "-qm",
-            "move\n\nWriter: codex run-fixture",
+            "move\n\nWriter: codex/gpt-test",
             "--allow-empty",
         ],
     );

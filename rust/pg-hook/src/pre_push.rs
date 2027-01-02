@@ -207,28 +207,15 @@ fn check(
         })
         .transpose()?;
     let writer = launch.is_some() || writer_branch(branch);
-    // Every writer push, spawner or hand-started, needs the stored order of exactly this head:
-    // a verdict of the review and a green test run that started after it. The drivers store it
-    // through `review_order::store_from_record`, the hand-started writer with `--then-tests`.
-    // The rule is about commits: every commit this push adds to the hosted repository needs a
-    // reading and its tests. The remote itself says whether the pushed head is already hosted main
-    // (or an ancestor of it); then there is nothing to read. No answer counts as commits added.
+    // Additional refusal, after every check above: the commits this push adds beyond what the
+    // remote has need a reading and their tests (`review_order::check_push`).
     if order
         && (writer
             || std::env::var_os(writer_publish::WRITER_RUN_ID).is_some()
             || std::env::var_os(writer_publish::WRITER_MODEL).is_some())
     {
         let remote = std::env::var(MANAGED_REMOTE).unwrap_or_else(|_| "origin".into());
-        match pg_worker_core::review_order::hosted_main(&repo, &remote, head) {
-            pg_worker_core::review_order::Hosted::AddsNothing => {}
-            hosted => pg_worker_core::review_order::check_stored(&repo, head).map_err(|e| {
-                if hosted == pg_worker_core::review_order::Hosted::NoAnswer {
-                    format!("{e} (the remote gave no answer about hosted main, so the push counts as adding commits)")
-                } else {
-                    e
-                }
-            })?,
-        }
+        pg_worker_core::review_order::check_push(&repo, &remote, remote_oid, head)?;
     }
     let ancestry = ancestry::Git(None);
     if let Some(launch) = launch {

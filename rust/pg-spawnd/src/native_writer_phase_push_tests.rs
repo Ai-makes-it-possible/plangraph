@@ -172,11 +172,7 @@ fn protected_tree(root: &Path) {
     git_in(root, &["add", "--all"]);
     git_in(
         root,
-        &[
-            "commit",
-            "-qm",
-            "fixture policy base\n\nWriter: codex run-fixture",
-        ],
+        &["commit", "-qm", "fixture policy base\n\nWriter: fixture"],
     );
     git_in(root, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
 }
@@ -370,11 +366,7 @@ fn commit_fixture(checkout: &Path, source: &str) -> String {
     git_in(checkout, &["add", SOURCE]);
     git_in(
         checkout,
-        &[
-            "commit",
-            "-qm",
-            "fixture change\n\nWriter: codex run-fixture",
-        ],
+        &["commit", "-qm", "fixture change\n\nWriter: fixture"],
     );
     let head = git_in(checkout, &["rev-parse", "HEAD"]);
     // The hook holds every writer push to the stored order: review first, then tests.

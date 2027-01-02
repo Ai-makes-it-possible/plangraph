@@ -424,12 +424,14 @@ impl StepActions for Actions {
         let started = chrono::Utc::now().timestamp_millis();
         let checked = self.host.fast_checks(head);
         // A check program that ran and failed has ended too: the writer is no longer unbuilt.
-        let ran = self.host.check_ended(head);
-        if ran {
+        if self.host.check_ended(head) {
             self.record["first_check_ended"] = json!(true);
             self.host.save(&self.record)?;
         }
-        if let (Err(failure), true) = (&checked, ran) {
+        // Red means the test command of THIS attempt ended with a test exit code. A lease
+        // refusal, a timeout or a lost host is infrastructure: the step is tried again and no
+        // repair round is used. A marker of an older attempt counts as unknown.
+        if let (Err(failure), true) = (&checked, self.host.check_ended_since(head, started)) {
             return self.red_checks(head, failure);
         }
         checked?;

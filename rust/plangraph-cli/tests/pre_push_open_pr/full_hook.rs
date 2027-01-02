@@ -350,7 +350,7 @@ fn test_open_pr_gate_uses_the_pushed_pr_and_its_train_plan() {
             "commit",
             "--allow-empty",
             "-qm",
-            "Retired part\n\nWriter: codex run-fixture",
+            "Retired part\n\nWriter: codex/gpt-test",
         ],
     );
     let retired = git(repo, &["rev-parse", "HEAD"]);
