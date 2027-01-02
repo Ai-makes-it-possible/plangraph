@@ -440,7 +440,7 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
         }
     }
     for wrapper in &wrappers {
-        let program = wrapper_program(wrapper, settings.get(std::ffi::OsStr::new("PATH")))?;
+        let program = wrapper_program(wrapper, settings.get(std::ffi::OsStr::new("PATH")), root)?;
         add(
             &format!("wrapper:{}", wrapper.to_string_lossy()),
             &Sha256::digest(fs::read(program).ok()?),
@@ -449,19 +449,24 @@ pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8
     Some((key, stamp))
 }
 
-/// The file a wrapper names, looked up on `path` when it names no folder.
+/// The program a wrapper names as Cargo starts it: a path with a folder from the checkout Cargo
+/// runs in, else the first executable file on `path`.
 #[cfg(unix)]
 fn wrapper_program(
     program: &std::ffi::OsStr,
     path: Option<&std::ffi::OsString>,
+    root: &Path,
 ) -> Option<PathBuf> {
+    let runs = |candidate: &PathBuf| {
+        fs::metadata(candidate).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
+    };
     let program = Path::new(program);
     if program.components().count() > 1 {
-        return program.is_file().then(|| program.to_owned());
+        return Some(root.join(program)).filter(runs);
     }
     std::env::split_paths(path?)
         .map(|folder| folder.join(program))
-        .find(|candidate| candidate.is_file())
+        .find(runs)
 }
 
 /// The key alone.

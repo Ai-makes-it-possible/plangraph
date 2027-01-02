@@ -299,6 +299,8 @@ set -eu
 [ "${CARGO_TARGET_DIR%/*}" = "${PG_FIXTURE_TARGET%/*}/writer-publication-programs" ]
 case "${CARGO_TARGET_DIR##*/}" in .build-*) ;; *) exit 1 ;; esac
 case "$(ls -ld "$CARGO_TARGET_DIR")" in drwx------*) ;; *) exit 1 ;; esac
+if [ -f "$PG_FIXTURE_DIRS" ] && grep -qxF "$CARGO_TARGET_DIR" "$PG_FIXTURE_DIRS"; then exit 1; fi
+printf '%s\n' "$CARGO_TARGET_DIR" >> "$PG_FIXTURE_DIRS"
 [ "$PWD" != "$PG_FIXTURE_REPO" ]
 PG_FIXTURE_BUILD_TARGET="$PG_FIXTURE_TARGET" \
     "$PG_FIXTURE_TEST" --exact writer_provenance_managed_hook_prepares_policy_before_delegation --nocapture >&2
@@ -331,6 +333,7 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
         .concat();
     let target = fixture.path().join("target");
     let events = fixture.path().join("events");
+    let build_dirs = fixture.path().join("build-dirs");
     let updates = fixture.path().join("updates");
     let python = test_python::command().get_program().to_owned();
     let run = |fail_build: bool, input: &str, stale_base: &str| {
@@ -387,6 +390,7 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             .env("PG_FIXTURE_POLICY", tools.join("plangraph"))
             .env("PG_FIXTURE_TEST", std::env::current_exe().unwrap())
             .env("PG_FIXTURE_EVENTS", &events)
+            .env("PG_FIXTURE_DIRS", &build_dirs)
             .env("PG_FIXTURE_UPDATES", &updates)
             .env("PG_FIXTURE_FAIL_BUILD", if fail_build { "1" } else { "0" })
             .stdin(Stdio::piped())
@@ -523,6 +527,13 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
         fs::read_to_string(&events).unwrap(),
         "build\ndelegate\nbuild\nbuild\ndelegate\nbuild\ndelegate\n"
     );
+    // Every cold build had a folder of its own, and each is gone after its build.
+    let dirs = fs::read_to_string(&build_dirs).unwrap();
+    let folders: Vec<&str> = dirs.lines().collect();
+    assert!(folders.len() >= 4, "{folders:?}");
+    for folder in &folders {
+        assert!(!Path::new(folder).exists(), "{folder} was left");
+    }
 }
 
 /// Use the real validator and a legacy delegate which echoes its received hook inputs.

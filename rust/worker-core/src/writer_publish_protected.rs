@@ -719,10 +719,7 @@ fn private_build_dir(
     cache
         .and_then(cache::Cache::build_dir)
         .or_else(|| {
-            tempfile::Builder::new()
-                .prefix(".pg-build-")
-                .tempdir_in(root.join(".git"))
-                .ok()
+            crate::run::record_io::private_temp_dir(&root.join(".git"), ".pg-build-", "").ok()
         })
         .ok_or_else(|| "writer publication: cannot make a private build folder".to_owned())
 }

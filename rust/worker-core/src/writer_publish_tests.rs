@@ -524,3 +524,17 @@ fn writer_provenance_status_timeout_is_not_a_stale_refusal() {
     fs::write(checkout.path().join("one.txt"), "changed\n").unwrap();
     assert!(!checkout_unchanged(checkout.path(), Duration::from_secs(20)).unwrap());
 }
+
+/// Without a cache folder the build folder is made inside the checkout and is owner-only.
+#[cfg(unix)]
+#[test]
+fn writer_provenance_fallback_build_folder_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join(".git")).unwrap();
+    let folder = private_build_dir(None, root.path()).unwrap();
+    assert_eq!(
+        fs::metadata(folder.path()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
