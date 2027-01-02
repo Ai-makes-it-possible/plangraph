@@ -16,7 +16,7 @@ const COMPACT_VOTE_BYTES: u64 = 4 * 1024;
 
 #[path = "chain_record_vote.rs"]
 mod vote;
-pub use vote::{refuse_waiting, ReaderFamily, VoteSummary};
+pub use vote::{refuse_waiting, refuse_waiting_before, ReaderFamily, VoteSummary};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Item {
@@ -350,7 +350,16 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, true, &|| Ok(()))
+    write_receipt(state, receipt, true, None, &|| Ok(()))
+}
+
+/// [`write`] whose waits for the run folder and the journal end at the monotonic `cutoff`.
+pub fn write_before<T: Step>(
+    state: &Path,
+    receipt: &Receipt<T>,
+    cutoff: std::time::Instant,
+) -> io::Result<()> {
+    write_receipt(state, receipt, true, Some(cutoff), &|| Ok(()))
 }
 
 /// Publish a vote whose live basis must still match just before its atomic rename.
@@ -359,12 +368,12 @@ pub fn write_vote_checked(
     receipt: &Receipt<Vote>,
     check: impl Fn() -> io::Result<()>,
 ) -> io::Result<()> {
-    write_receipt(state, receipt, true, &check)
+    write_receipt(state, receipt, true, None, &check)
 }
 
 /// Save a timed rollback receipt without waiting for a journal notification.
 pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, false, &|| Ok(()))
+    write_receipt(state, receipt, false, None, &|| Ok(()))
 }
 
 /// Persist the receipt and leave its notification pending when the caller must return promptly.
@@ -372,6 +381,7 @@ fn write_receipt<T: Step>(
     state: &Path,
     receipt: &Receipt<T>,
     notify_now: bool,
+    cutoff: Option<std::time::Instant>,
     check: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
@@ -379,7 +389,9 @@ fn write_receipt<T: Step>(
     let dir = directory(state, run)?;
     record_io::ensure_private_dir(&dir)?;
     let wait = if notify_now {
-        Duration::from_secs(3)
+        cutoff.map_or(Duration::from_secs(3), |end| {
+            Duration::from_secs(3).min(end.saturating_duration_since(std::time::Instant::now()))
+        })
     } else {
         Duration::ZERO
     };
@@ -394,11 +406,13 @@ fn write_receipt<T: Step>(
     };
     let notify = || {
         sync()?;
-        super::lifecycle::chain_changed(state, run)?;
+        super::lifecycle::chain_changed_after(state, run, cutoff, || Ok(()))?;
         fs::remove_file(&pending)
     };
     let publish_vote = |commit: &dyn Fn() -> io::Result<()>| {
-        super::lifecycle::chain_changed_after(state, run, || commit().and_then(|()| sync()))?;
+        super::lifecycle::chain_changed_after(state, run, cutoff, || {
+            commit().and_then(|()| sync())
+        })?;
         fs::remove_file(&pending)
     };
     let attempt = if let Some(previous) = read::<T>(state, run)? {

@@ -243,8 +243,16 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
     let (url, token_file) = login.parts()?;
     let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
+    let left = deadline.saturating_duration_since(Instant::now());
+    let retry_time = left.as_secs().min(15).to_string();
     let args = [
         "--fail",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "2",
+        "--retry-max-time",
+        retry_time.as_str(),
         "--get",
         "--data-urlencode",
         "open=1",

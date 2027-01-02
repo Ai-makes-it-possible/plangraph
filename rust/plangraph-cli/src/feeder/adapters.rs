@@ -296,8 +296,55 @@ const CURL_NOT_CONNECTED: [i32; 5] = [5, 6, 7, 35, 60];
 /// curl ends with these on a URL it cannot use.
 const CURL_BAD_URL: [i32; 2] = [1, 3];
 
-/// Send a Keeper request and preserve the feeder's transport error classification.
+/// Waits before the retries of a snapshot read the Keeper refused while it builds the snapshot.
+const SNAPSHOT_RETRY_WAITS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+
+/// The wait before the next try of a body-less snapshot read refused with 503 unavailable.
+fn snapshot_retry_wait(verb: &str, has_body: bool, error: &str, tries: usize) -> Option<Duration> {
+    (!has_body
+        && verb.split('?').next() == Some("snapshot")
+        && error.starts_with("keeper HTTP error: http=503 error=unavailable"))
+    .then(|| SNAPSHOT_RETRY_WAITS.get(tries).copied())
+    .flatten()
+}
+
+/// Send a Keeper request; a snapshot read refused while the snapshot is built waits and asks again.
 fn post(
+    env: &Env,
+    verb: &str,
+    body: Option<Value>,
+    max_time_secs: u32,
+    end: Option<Instant>,
+) -> Result<Value, CallError> {
+    let mut tries = 0;
+    // A snapshot read and its retries share one budget: the caller's, else one request's.
+    let end = if body.is_none() && verb.split('?').next() == Some("snapshot") {
+        end.or_else(|| Some(Instant::now() + Duration::from_secs(max_time_secs.into())))
+    } else {
+        end
+    };
+    loop {
+        let result = post_once(env, verb, body.clone(), max_time_secs, end);
+        let wait = result
+            .as_ref()
+            .err()
+            .and_then(|call| snapshot_retry_wait(verb, body.is_some(), &call.error, tries));
+        match wait {
+            Some(wait) if end.is_none_or(|end| Instant::now() + wait < end) => {
+                std::thread::sleep(wait);
+                tries += 1;
+            }
+            _ => return result,
+        }
+    }
+}
+
+/// Send one Keeper request and preserve the feeder's transport error classification.
+fn post_once(
     env: &Env,
     verb: &str,
     body: Option<Value>,

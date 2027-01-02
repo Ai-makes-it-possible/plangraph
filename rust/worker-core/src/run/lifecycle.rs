@@ -93,10 +93,19 @@ impl<'a> Journal<'a> {
 
     /// Open with the caller's lock budget, including a single immediate attempt.
     fn open_for(state: &'a Path, wait: Duration) -> io::Result<Self> {
+        Self::open_until(state, wait, None)
+    }
+
+    /// Open waiting at most `wait` and never past the absolute `cutoff`, counted after the
+    /// directory work so slow file-system calls do not lengthen the lock wait.
+    fn open_until(state: &'a Path, wait: Duration, cutoff: Option<Instant>) -> io::Result<Self> {
         let dir = state.join("run-lifecycle");
         ensure_private_dir(&dir)?;
         #[cfg(unix)]
         fs::File::open(state)?.sync_all()?;
+        let wait = cutoff.map_or(wait, |end| {
+            wait.min(end.saturating_duration_since(Instant::now()))
+        });
         let lock =
             lock_with_retry(&dir.join("lock"), wait, &mut rand::rng()).map_err(
                 |error| match error {
@@ -298,15 +307,34 @@ pub fn try_update(
 
 /// Publish a snapshot, failing a native startup write whose cancellation already settled.
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
+    publish_cutoff(state, path, record, None)
+}
+
+/// [`publish`] whose wait for the journal lock ends at the monotonic `cutoff`.
+pub fn publish_before(
+    state: &Path,
+    path: &Path,
+    record: &Value,
+    cutoff: Instant,
+) -> io::Result<()> {
+    publish_cutoff(state, path, record, Some(cutoff))
+}
+
+fn publish_cutoff(
+    state: &Path,
+    path: &Path,
+    record: &Value,
+    cutoff: Option<Instant>,
+) -> io::Result<()> {
     if super::record::native_supervisor_signalled(record) {
         let mut orphaned = record.clone();
         if record["error"].is_null() || record["error"] == record["reason"] {
             orphaned["error"] = json!("orphaned");
         }
         orphaned["reason"] = json!("orphaned");
-        return publish_snapshot(state, path, &orphaned, None, None, || Ok(()));
+        return publish_snapshot(state, path, &orphaned, None, cutoff, || Ok(()));
     }
-    publish_snapshot(state, path, record, None, None, || Ok(()))
+    publish_snapshot(state, path, record, None, cutoff, || Ok(()))
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -348,20 +376,22 @@ pub fn publish_recovered_checked(
 }
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
+#[cfg(test)]
 pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
-    chain_changed_after(state, run, || Ok(()))
+    chain_changed_after(state, run, None, || Ok(()))
 }
 
 /// Publish the chain file under the journal lock before waking page consumers.
 pub(super) fn chain_changed_after(
     state: &Path,
     run: &str,
+    cutoff: Option<Instant>,
     commit: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let path = super::record::run_dir(state, run)
         .map_err(io::Error::other)?
         .join("record.json");
-    let journal = Journal::open(state)?;
+    let journal = Journal::open_until(state, LOCK_WAIT, cutoff)?;
     let published = journal.recover()?;
     commit()?;
     match super::record_file::read_json(&path) {
@@ -378,12 +408,29 @@ pub(super) fn chain_changed_after(
 
 /// Use the journal for native records and serialize legacy cancellation projections in place.
 pub fn publish_cancellation_projection(path: &Path, record: &Value) -> io::Result<()> {
+    publish_cancellation_projection_cutoff(path, record, None)
+}
+
+/// [`publish_cancellation_projection`] whose journal wait of a native record ends at `cutoff`.
+pub fn publish_cancellation_projection_before(
+    path: &Path,
+    record: &Value,
+    cutoff: Instant,
+) -> io::Result<()> {
+    publish_cancellation_projection_cutoff(path, record, Some(cutoff))
+}
+
+fn publish_cancellation_projection_cutoff(
+    path: &Path,
+    record: &Value,
+    cutoff: Option<Instant>,
+) -> io::Result<()> {
     if record["run_kind"] == "native-codex" {
         let state = path
             .ancestors()
             .nth(3)
             .ok_or_else(|| invalid("native record has no state root"))?;
-        return publish(state, path, record);
+        return publish_cutoff(state, path, record, cutoff);
     }
     let parent = path
         .parent()
@@ -471,10 +518,10 @@ fn publish_snapshot(
     if !valid_relative(relative) || !record["run_id"].as_str().is_some_and(valid_run_id) {
         return Err(invalid("invalid lifecycle record identity"));
     }
-    let wait = cutoff.map_or(LOCK_WAIT, |end| {
-        LOCK_WAIT.min(end.saturating_duration_since(Instant::now()))
-    });
-    let journal = Journal::open_for(state, wait)?;
+    let journal = Journal::open_until(state, LOCK_WAIT, cutoff)?;
+    if cutoff.is_some_and(|end| Instant::now() >= end) {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
     let published = journal.recover()?;
     let previous =
         read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
