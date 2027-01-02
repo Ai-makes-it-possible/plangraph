@@ -51,6 +51,7 @@ fn only_the_recorded_reservation_passes_the_order_gate() {
             .current_dir(repo.dir.path())
             .output()
             .unwrap();
+        assert!(out.status.success(), "child failed: {out:?}");
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
     let asks = |report: &str| report.contains("review order") || report.contains("no Writer line");

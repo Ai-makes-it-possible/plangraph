@@ -709,7 +709,7 @@ pub fn run(args: &[String]) -> i32 {
         .and_then(|pinned| {
             // The verdict stored earlier is void from the moment a new review starts.
             if !parsed.dry_run {
-                pg_worker_core::review_order::discard(&parsed.repo, &pinned);
+                pg_worker_core::review_order::discard(&parsed.repo, &pinned)?;
             }
             let code = timed_review(&ReviewArgs {
                 head: pinned.clone(),

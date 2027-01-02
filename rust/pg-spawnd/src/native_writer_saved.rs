@@ -104,7 +104,7 @@ impl Host {
         let branch = admission.detail.branch.clone();
         // The hook exempts exactly this push: the admitted base, of a branch that does not exist.
         pg_worker_core::review_order::store_reservation(&self.cwd, &branch, &base, &self.run_id)?;
-        pg_worker_core::fast_check_stamp::reserve_lane(
+        let reserved = pg_worker_core::fast_check_stamp::reserve_lane(
             &self.cwd,
             &base,
             &branch,
@@ -128,7 +128,11 @@ impl Host {
                         .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0"),
                 )
             },
-        )
+        );
+        // The exemption ends with the launcher push, whatever its result.
+        let removed = pg_worker_core::review_order::discard_reservation(&self.cwd, &branch);
+        reserved?;
+        removed
     }
 }
 

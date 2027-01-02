@@ -65,7 +65,7 @@ pub(crate) fn finish(
         return Ok(code);
     }
     if code != 0 {
-        discard(repo, pinned);
+        discard(repo, pinned)?;
         if tests.is_some() {
             println!("ORDER head={pinned} tests=not-started: repair the findings, commit, call the same command again");
         }

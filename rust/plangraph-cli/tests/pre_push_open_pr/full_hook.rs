@@ -123,6 +123,7 @@ fn the_fast_check_open_pr_check_does_not_need_the_order_the_push_does() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
+        assert!(output.status.success(), "child failed: {output:?}");
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
     let push = run("0");
@@ -130,9 +131,10 @@ fn the_fast_check_open_pr_check_does_not_need_the_order_the_push_does() {
         push.contains("review order") && push.contains("GATE-CODE=1"),
         "the push must refuse for the order: {push}"
     );
+    let before = run("1");
     assert!(
-        !run("1").contains("review order"),
-        "the open-PR check before the tests must not"
+        !before.contains("review order") && !before.contains("GATE-CODE=1"),
+        "the open-PR check before the tests must not refuse: {before}"
     );
 }
 

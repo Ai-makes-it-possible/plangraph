@@ -311,9 +311,21 @@ pub fn store_tests(
 }
 
 /// Remove a stored order: a later review of the head found changes, so the old verdict is void.
-pub fn discard(repo: &std::path::Path, head: &str) {
-    if let Ok(path) = record_path(repo, head) {
-        let _ = std::fs::remove_file(path);
+pub fn discard(repo: &std::path::Path, head: &str) -> Result<(), String> {
+    remove_file(&record_path(repo, head)?)
+}
+
+/// The reservation record lives for the one launcher push only: remove it, whatever happened.
+pub fn discard_reservation(repo: &std::path::Path, branch_ref: &str) -> Result<(), String> {
+    remove_file(&reservation_path(repo, branch_ref)?)
+}
+
+/// A file that is already gone is removed; any other failure is reported.
+fn remove_file(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("review order: {}: {e}", path.display())),
     }
 }
 
@@ -417,7 +429,7 @@ mod tests {
         store_review(dir.path(), &head, "base", "run-2", 12.0).unwrap();
         let error = check_stored(dir.path(), &head).unwrap_err();
         assert!(error.contains("no green test run") && error.contains("--then-tests"));
-        discard(dir.path(), &head);
+        discard(dir.path(), &head).unwrap();
         assert!(load(dir.path(), &head).unwrap().is_none());
     }
 
@@ -472,6 +484,9 @@ mod tests {
             !reservation_covers(dir.path(), branch, &head, &zero),
             "writable by others"
         );
+        discard_reservation(dir.path(), branch).unwrap();
+        discard_reservation(dir.path(), branch).unwrap();
+        assert!(!path.exists());
     }
 
     #[test]
