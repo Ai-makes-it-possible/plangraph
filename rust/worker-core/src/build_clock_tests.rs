@@ -150,6 +150,48 @@ fn a_timeout_stops_what_the_outside_compiler_started() {
     assert!(gone, "the linker {linker} still runs");
 }
 
+/// A compiler that keeps starting children while the build is being stopped leaves none alive.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_timeout_leaves_no_child_started_during_the_stop() {
+    use std::os::unix::process::CommandExt;
+    let target = tempfile::tempdir().unwrap();
+    let pids = target.path().join("pids");
+    let script = format!(
+        "end=$(( $(date +%s) + 60 )); while [ $(date +%s) -lt $end ]; do sleep 60 & echo $! >> {}; done",
+        pids.display()
+    );
+    let mut outside = Command::new("sh");
+    outside
+        .args(["-c", &script, "rustc", "--out-dir"])
+        .arg(target.path().join("deps"))
+        .process_group(0);
+    let mut outside = outside.spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while !pids.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut command = shell("sleep 30");
+    command.env("CARGO_TARGET_DIR", target.path());
+    let error = run(&mut command, FAR, SECOND * 2).unwrap_err();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+    let alive: Vec<String> = std::fs::read_to_string(&pids)
+        .unwrap()
+        .lines()
+        .filter(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|text| {
+                !text
+                    .rsplit_once(") ")
+                    .is_some_and(|rest| rest.1.starts_with('Z'))
+            })
+        })
+        .map(str::to_owned)
+        .collect();
+    assert!(alive.is_empty(), "children still run: {alive:?}");
+}
+
 /// The separate build folder counts like the target, and a relative folder is taken from the
 /// command's own working folder even when that is relative itself.
 #[cfg(target_os = "linux")]

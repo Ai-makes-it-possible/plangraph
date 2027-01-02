@@ -23,8 +23,7 @@ fn bytes(cache: &Cache) -> Option<Vec<u8>> {
 }
 
 fn private_folder(path: &Path) {
-    fs::create_dir(path).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::run::record_io::create_private_dir(path).unwrap();
 }
 
 fn names(folder: &Path) -> Vec<String> {
@@ -78,6 +77,28 @@ fn the_loser_of_two_writers_keeps_the_first_entry_and_drops_its_own() {
         .filter(|name| name != ".lock")
         .collect();
     assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[test]
+fn a_publication_waits_for_the_lock_of_replacements() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = cache_in(parent.path(), b"one");
+    cache.keep("tool", &built(parent.path(), b"first"));
+    let entry = cache.entry("tool").unwrap();
+    fs::write(entry.join("tool"), b"changed").unwrap();
+    // A writer that holds the lock has found the entry invalid and not yet removed it.
+    let lock = cache.lock().unwrap();
+    let second = parent.path().join("second");
+    fs::write(&second, b"second").unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| cache.keep("tool", &second));
+        std::thread::sleep(Duration::from_millis(300));
+        // The entry it would replace is still the invalid one: nothing was renamed or removed.
+        assert_eq!(fs::read(entry.join("tool")).unwrap(), b"changed");
+        drop(lock);
+        writer.join().unwrap();
+    });
+    assert_eq!(bytes(&cache).as_deref(), Some(&b"second"[..]));
 }
 
 #[test]

@@ -7,6 +7,8 @@
 //! the folders and files are the user's own, private, not links, the key is the present one and
 //! the program hashes to the digest stored beside it. Anything else is no entry, and the program
 //! is built anew.
+#[cfg(unix)]
+use crate::run::record_io::{create_private_dir, private_temp_dir};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
@@ -57,11 +59,7 @@ impl Cache {
     #[cfg(unix)]
     pub(super) fn build_dir(&self) -> Option<tempfile::TempDir> {
         self.ensure_root()?;
-        tempfile::Builder::new()
-            .prefix(".build-")
-            .permissions(private())
-            .tempdir_in(&self.root)
-            .ok()
+        private_temp_dir(&self.root, ".build-", "").ok()
     }
 
     #[cfg(not(unix))]
@@ -75,9 +73,7 @@ impl Cache {
     fn ensure_root(&self) -> Option<()> {
         match fs::symlink_metadata(&self.root) {
             Ok(meta) => own_folder(&meta).then_some(()),
-            Err(_) => fs::create_dir(&self.root)
-                .and_then(|()| fs::set_permissions(&self.root, private()))
-                .ok(),
+            Err(_) => create_private_dir(&self.root).ok(),
         }
     }
 
@@ -102,7 +98,11 @@ impl Cache {
             .ok()?;
         self.copy_checked(name, &mut staged)?;
         staged.flush().ok()?;
-        fs::set_permissions(staged.path(), private()).ok()?;
+        // The program keeps the mode it was built with.
+        let mode = fs::metadata(self.entry(name)?.join(name))
+            .ok()?
+            .permissions();
+        fs::set_permissions(staged.path(), mode).ok()?;
         if let Ok(folder) = fs::File::open(self.entry(name)?) {
             let _ = folder.set_modified(SystemTime::now());
         }
@@ -170,15 +170,9 @@ impl Cache {
     fn store(&self, name: &str, program: &Path) -> Option<()> {
         let entry = self.entry(name)?;
         self.ensure_root()?;
-        let folder = tempfile::Builder::new()
-            .prefix(".entry-")
-            .permissions(private())
-            .tempdir_in(&self.root)
-            .ok()?;
+        let folder = private_temp_dir(&self.root, ".entry-", "").ok()?;
         let mut input = fs::File::open(program).ok()?;
-        let mut output = fs::OpenOptions::new();
-        output.write(true).create_new(true).mode(0o600);
-        let mut output = output.open(folder.path().join(name)).ok()?;
+        let mut output = fs::File::create_new(folder.path().join(name)).ok()?;
         let mut hash = Sha256::new();
         let mut bytes = [0; 64 * 1024];
         loop {
@@ -189,7 +183,9 @@ impl Cache {
             hash.update(&bytes[..count]);
             output.write_all(&bytes[..count]).ok()?;
         }
-        output.set_permissions(private()).ok()?;
+        output
+            .set_permissions(input.metadata().ok()?.permissions())
+            .ok()?;
         drop(output);
         for (file, text) in [
             ("digest", format!("{:x}\n", hash.finalize())),
@@ -292,7 +288,7 @@ impl Cache {
 /// effective settings of the command, `cargo -vV` and `rustc -vV` of the compiler it really
 /// uses, and every Cargo configuration file that applies. `None` when any of it cannot be read.
 #[cfg(unix)]
-pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
+pub(super) fn inputs_of(cargo: &Command, root: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
     use std::collections::BTreeMap;
     use std::ffi::OsString;
     let mut settings: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
@@ -303,6 +299,7 @@ pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
         };
     }
     let mut key = Vec::new();
+    let mut stamp = Vec::new();
     let mut add = |label: &str, bytes: &[u8]| {
         key.extend_from_slice(format!("{label}:{}:", bytes.len()).as_bytes());
         key.extend_from_slice(bytes);
@@ -376,6 +373,8 @@ pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
             Err(_) => file.to_string_lossy().into_owned(),
         };
         add(&label, &Sha256::digest(&bytes));
+        let meta = fs::metadata(&file).ok()?;
+        stamp.extend(format!("{label}:{}:{:?}\n", meta.len(), meta.modified().ok()?).bytes());
         // A configuration file can include others, relative to its own folder.
         if let Ok(value) = std::str::from_utf8(&bytes).ok()?.parse::<toml::Table>() {
             // A compiler named by the configuration is not the one probed: no reuse.
@@ -407,11 +406,17 @@ pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
             return None;
         }
     }
-    Some(key)
+    Some((key, stamp))
+}
+
+/// The key alone.
+#[cfg(all(test, unix))]
+pub(super) fn key_of(cargo: &Command, root: &Path) -> Option<Vec<u8>> {
+    inputs_of(cargo, root).map(|(key, _)| key)
 }
 
 #[cfg(not(unix))]
-pub(super) fn key_of(_: &std::process::Command, _: &Path) -> Option<Vec<u8>> {
+pub(super) fn inputs_of(_: &std::process::Command, _: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
     None
 }
 
@@ -432,12 +437,6 @@ fn is_entry_name(name: &str) -> bool {
     )
 }
 
-/// The permissions of every folder and program the cache makes: the owner only.
-#[cfg(unix)]
-fn private() -> fs::Permissions {
-    fs::Permissions::from_mode(0o700)
-}
-
 /// A real folder (no link) of this user that nobody else can enter or change.
 #[cfg(unix)]
 fn own_folder(meta: &Metadata) -> bool {
@@ -445,14 +444,12 @@ fn own_folder(meta: &Metadata) -> bool {
     meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o777 == 0o700
 }
 
-/// A plain file (no link, no second name) of this user that nobody else can read or change.
+/// A plain file (no link, no second name) of this user. Nobody else reaches it: its folder is
+/// checked to be this user's own and closed to everyone else.
 #[cfg(unix)]
 fn own_file(meta: &Metadata) -> bool {
     // SAFETY: `geteuid` only reads the process's credentials.
-    meta.is_file()
-        && meta.nlink() == 1
-        && meta.uid() == unsafe { libc::geteuid() }
-        && meta.mode() & 0o077 == 0
+    meta.is_file() && meta.nlink() == 1 && meta.uid() == unsafe { libc::geteuid() }
 }
 
 #[cfg(all(test, unix))]

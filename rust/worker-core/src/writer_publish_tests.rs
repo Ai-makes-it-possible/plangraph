@@ -464,8 +464,15 @@ fn writer_provenance_prepares_origin_relative_to_source() {
             command.env("RUSTC", &script);
             command
         };
-        let first = prepare_publication(&root, &base, stub()).unwrap();
-        let second = prepare_publication(&root, &base, stub()).unwrap();
+        // The commit carries a Cargo configuration: each preparation checks it out in a new
+        // folder, and the second still finds the programs of the first.
+        fs::create_dir_all(root.join(".cargo")).unwrap();
+        fs::write(root.join(".cargo/config.toml"), "[build]\njobs = 2\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "committed cargo configuration"]);
+        let configured = git(&root, &["rev-parse", "HEAD"]);
+        let first = prepare_publication(&root, &configured, stub()).unwrap();
+        let second = prepare_publication(&root, &configured, stub()).unwrap();
         assert_eq!(fs::read_to_string(&counts).unwrap().lines().count(), 2);
         assert_eq!(
             fs::read(second.ci_cli().unwrap()).unwrap(),

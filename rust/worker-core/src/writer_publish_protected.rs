@@ -436,17 +436,22 @@ fn prepare_in(
         crate::rust_build::configure_policy_probe(&mut probe);
         (target, probe)
     });
-    let key = probe
+    let inputs = probe
         .as_ref()
-        .and_then(|(_, probe)| cache::key_of(probe, root));
-    let cache = probe
-        .as_ref()
-        .and_then(|(target, _)| cache::Cache::beside(Path::new(target), base, key.as_deref()));
-    // What a build produced is kept only when what decides it is still what the key named.
+        .and_then(|(_, probe)| cache::inputs_of(probe, root));
+    let cache = probe.as_ref().and_then(|(target, _)| {
+        cache::Cache::beside(
+            Path::new(target),
+            base,
+            inputs.as_ref().map(|(key, _)| key.as_slice()),
+        )
+    });
+    // What a build produced is kept only when the key and the time and size of every
+    // configuration file are still what they were before the build.
     let unchanged = || {
         probe
             .as_ref()
-            .is_some_and(|(_, probe)| cache::key_of(probe, root) == key)
+            .is_some_and(|(_, probe)| cache::inputs_of(probe, root) == inputs)
     };
     let kept_policy = cache
         .as_ref()
