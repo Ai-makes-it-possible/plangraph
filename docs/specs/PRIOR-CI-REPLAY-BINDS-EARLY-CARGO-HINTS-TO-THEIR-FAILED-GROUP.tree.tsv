@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/land/prior_ci/replay.rs	write	yes	E1	select, normalized, selector_binary and the call in run_with (changed) / 1500 tokens
+rust/plangraph-cli/src/land/prior_ci/early_hint.rs	write	yes	E1	bind: the one early-hint shape (new) / 3500 tokens
+rust/plangraph-cli/src/land/prior_ci/replay_tests.rs	write	yes	E1	cargo_hints_bind_only_inside_one_target, an_unclear_early_hint_binds_nothing, the_general_reader_always_answers_first (new) / 3000 tokens
+rust/plangraph-cli/src/land/prior_ci/fixtures	write	yes	E1	the six recorded failed-step logs and the two recorded service failures (new) / 1500 tokens
+rust/plangraph-cli/src/land/prior_ci_tests.rs	write	yes	E2	paired_job_replay_keeps_both_jobs, incomplete_replay_runs_nothing, service_replay_requires_both_target_identities (new) / 3500 tokens
+docs/landing-train.md	write	yes	E2	Replay earlier CI failures, the early-hint shape (changed) / 500 tokens
+changelog.d/PRIOR-CI-REPLAY-BINDS-EARLY-CARGO-HINTS-TO-THEIR-FAILED-GROUP.md	write	yes	E2	Document earlier Cargo hint handling and retained refusals (new) / 500 tokens
+rust/plangraph-cli/src/fast_check_red.rs	read	yes	E1	RustFailures::observe and cargo_target
+rust/plangraph-cli/src/ci_watch/logs.rs	read	yes	E1	named_failures
+rust/plangraph-cli/src/ci_watch/train_reds.rs	read	yes	E1	rust_case and valid_node
+rust/plangraph-cli/src/land/prior_ci.rs	read	yes	E2	record_with, receipt and require_receipt
+rust/plangraph-cli/src/land/prior_ci/history.rs	read	yes	E2	unresolved

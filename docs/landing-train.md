@@ -348,7 +348,15 @@ nothing.
 
 The replay needs a job with exactly one step that did not pass, and that step
 failed. It runs the named failed tests, and each must report that it ran and
-passed: an ignored, skipped or missing test refuses. A failed Windows job
+passed: an ignored, skipped or missing test refuses. The names come from the
+log as the general reader takes them, and its answer is kept. Only when it names
+nothing, and the Cargo rerun hint stands before its failed cases as the docs jobs
+print it, and only in the lines of the sole failed step (read from the pinned failed-step output when the full log has no step boundaries), one program binds: its `Running` line fits the hint (a `--bin` or `--lib` is
+compared with the executable's name), one hint, its failed cases and one result
+line after the last case with the same count, and Cargo's list of failed targets,
+where present, names exactly that target. A compile error, a killed program, a
+nextest run, a second failed program, a program without a result line, another command or guard in the step, a step name shared by two steps of the job or any other doubt names nothing and keeps
+the refusal. A failed Windows job
 without a named test runs the pinned Cargo `check`, `build`, `clippy` or `fmt`
 command of its step; a `cargo test` step without a named test has no replay,
 and neither has a step whose name the workflow uses twice. The `ci-gate` job
