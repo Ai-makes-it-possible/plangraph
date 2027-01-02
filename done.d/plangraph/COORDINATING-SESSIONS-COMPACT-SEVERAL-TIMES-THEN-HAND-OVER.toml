@@ -1,0 +1,51 @@
+item = "plangraph:COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER"
+
+[[point]]
+text = "Every compaction refreshes orders, and the fifth issues a handoff order."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::fifth_compaction_orders_handoff_and_each_refreshes_orders"
+
+[[point]]
+text = "The 24-hour threshold and hourly repeat use the same session timestamps, and a new ID starts fresh."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::age_and_hourly_repeat_use_persisted_timestamps"
+
+[[point]]
+text = "Unlisted roles, workers, missing roles and unusable global policies are silent."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::excluded_roles_and_unusable_policy_are_silent"
+
+[[point]]
+text = "Malformed role entries produce a single generic diagnostic."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::malformed_role_entry_has_one_generic_diagnostic"
+
+[[point]]
+text = "Subagent events and unsafe session IDs cannot affect the count."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::subagent_and_unsafe_session_events_are_silent"
+
+[[point]]
+text = "Twenty simultaneous compactions retain all twenty journal entries."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::twenty_concurrent_compactions_keep_twenty_rows"
+
+[[point]]
+text = "Concurrent tool events share one hourly order."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::concurrent_tool_calls_share_the_hourly_limit"
+
+[[point]]
+text = "An unavailable state folder fails open."
+state = "proved"
+proof = "rust/pg-hook/tests/session_compaction.rs::unwritable_state_fails_open"
+
+[[point]]
+text = "Register the two advisory hooks in the operator's effective settings."
+state = "live"
+proof = "Inspect effective settings and observe a compact event and a PostToolUse event in a participating session after registration."
+
+[[point]]
+text = "Compare cost and lost orders with the previous behavior over 24 hours."
+state = "live"
+proof = "Record session cost and missed order acknowledgements for comparable coordinating sessions before and during the 24-hour rollout."

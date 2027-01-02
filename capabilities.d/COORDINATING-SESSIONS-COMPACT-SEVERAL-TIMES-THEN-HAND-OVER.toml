@@ -1,2 +1,5 @@
 ["pg-spawnd session-lifecycle successor"]
 documentation = "docs/SESSION-LIFECYCLE.md#context-watchdog-pass"
+
+["pg-hook session-compaction"]
+documentation = "docs/guard-hooks.md#session-compaction"

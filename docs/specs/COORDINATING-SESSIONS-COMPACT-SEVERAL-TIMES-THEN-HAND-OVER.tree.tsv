@@ -1,0 +1,16 @@
+path	disposition	required	row IDs	label
+rust/pg-hook/src/main.rs	write	yes	E1	Advisory hook contract
+rust/pg-hook/src/session_compaction.rs	write	yes	E1	Advisory hook contract
+rust/pg-hook/tests/session_compaction.rs	write	yes	E1 X1 X2 X3 X4 X5 X6 X7 X8	Binary fixtures
+docs/guard-hooks.md	write	yes	E1	Advisory hook contract
+docs/rust-hooks.md	write	yes	E1	Advisory hook contract
+done.d/plangraph/COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER.toml	write	yes	E1	Advisory hook contract
+changelog.d/COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER.md	write	yes	E1	Advisory hook contract
+capabilities.d/COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER.toml	write	yes	E1	Advisory hook contract
+docs-map.d/c7826e5cb95d3a96439d0db99814454ffbe21139f49e3c0563ce3e46522b8b4e.map	write	yes	E1	Advisory hook contract
+docs-map.d/7fa52e0aefc5121a38c28a28f5705c5d0af90be8db5dc2c4fbff8b267be45b97.map	write	yes	E1	Advisory hook contract
+docs-map.d/97e2c16d441d107d9bf17ac64dade6d8c4a6b4f18e08123800e34249f325e49c.map	write	yes	E1	Advisory hook contract
+rust/pg-spawnd/src/session/launch_local.rs	read	yes	E1	Advisory hook contract
+tools/hooks/context_guard.py	read	yes	E1	Advisory hook contract
+rust/worker-core/src/turn_budget/mod.rs	read	yes	E1	Advisory hook contract
+rust/worker-core/src/run/record_io.rs	read	yes	E1	Advisory hook contract
