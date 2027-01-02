@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER": {
+      "outcome": "Coordinating sessions refresh their orders at every compaction and receive a handoff advisory after five compactions or 24 hours.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/launch_local.rs",
+        "tools/hooks/context_guard.py",
+        "rust/worker-core/src/turn_budget/mod.rs",
+        "rust/worker-core/src/run/record_io.rs"
+      ],
+      "write_set": [
+        "rust/pg-hook/src/main.rs",
+        "rust/pg-hook/src/session_compaction.rs",
+        "rust/pg-hook/tests/session_compaction.rs",
+        "docs/guard-hooks.md",
+        "docs/rust-hooks.md",
+        "done.d/plangraph/COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER.toml",
+        "changelog.d/COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER.md",
+        "capabilities.d/COORDINATING-SESSIONS-COMPACT-SEVERAL-TIMES-THEN-HAND-OVER.toml",
+        "docs-map.d/c7826e5cb95d3a96439d0db99814454ffbe21139f49e3c0563ce3e46522b8b4e.map",
+        "docs-map.d/7fa52e0aefc5121a38c28a28f5705c5d0af90be8db5dc2c4fbff8b267be45b97.map",
+        "docs-map.d/97e2c16d441d107d9bf17ac64dade6d8c4a6b4f18e08123800e34249f325e49c.map"
+      ],
+      "exports": [
+        "pg-hook session-compaction --policy FILE"
+      ],
+      "forbid_paths": [
+        "ops/",
+        "rust/pg-spawnd/",
+        "tools/hooks/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test session_compaction",
+      "risk_tags": [
+        "live-step"
+      ]
+    }
+  }
+}

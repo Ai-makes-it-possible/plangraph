@@ -4,12 +4,21 @@ mod message_route;
 mod message_time;
 mod secret_read;
 mod secret_watchdog;
+mod session_compaction;
 
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
 
+/// Run session compaction or the shadow harness through the shared fail-open wrapper.
 fn run(args: &[std::ffi::OsString]) -> std::io::Result<i32> {
+    if args.get(1).is_some_and(|arg| arg == "session-compaction") {
+        return session_compaction::run(
+            &args[2..],
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+        );
+    }
     let Some((entry, log)) = fault_target(args) else {
         let _ = writeln!(
             std::io::stderr(),
