@@ -13,9 +13,10 @@ default_receiver = "router"
 # sign_out_url = "https://auth.example.invalid/logout"
 # Set pass_dir to the existing pass folder where this host's sessions wait.
 # Run plangraph setup check --component pg-owner-web to check this setting.
+# When pass_dir is unset, delivery uses the default state folder's pass directory.
+# The path below shows that fallback under the default state location.
 # pass_dir = "~/.local/state/plangraph/pass"
-# Set overseer_role to a role with an events, seen or lock file in pass_dir.
-# The same setup check confirms that this fallback role is known.
+# Set overseer_role to a role that has completed a wait and left its seen mark in pass_dir.
 # overseer_role = "overseer"
 
 # Keeper principal that takes the answers of a project.

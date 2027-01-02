@@ -219,10 +219,12 @@ answers` lists the open requests, and `--take <seq>` takes an answer or a reques
 
 ### Notice readiness
 
-Set `pass_dir` to the folder this host's sessions actually use and `overseer_role` to a role
-known there. The service logs notice readiness at startup and when it changes after a delivery
-round. An unset `pass_dir` is reported even when delivery uses the default folder. Readiness
-is advisory, so the service continues saving answers and attempting delivery.
+Set `pass_dir` to the folder this host's sessions use and `overseer_role` to a role that has
+completed a wait there. Readiness looks for the role's `ROLE.seen` mark and checks that the
+service can list, search and write the folder and append to the overseer's events.
+The service logs readiness at startup and when it changes after a delivery round. An unset
+`pass_dir` is reported even when delivery uses the default folder. Readiness is advisory, so
+the service continues saving answers and attempting delivery.
 See [the setup check](setup-components.md#owner-answer-notices).
 
 The page says at an answer `Saved`, `Delivered to <role> at <time>`, `Taken at <time>` or `Nobody has taken it

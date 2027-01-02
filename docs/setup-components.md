@@ -72,7 +72,9 @@ reports `out-of-scope`.
 
 Run `plangraph setup check --component pg-owner-web` as the service user. The
 check reads the installed `owner-web.toml` resolved by `plangraph owner serve`.
-Exit 0 means the configured pass folder is readable and knows the overseer role.
+Exit 0 means the service can list, search and write the configured pass folder,
+the overseer role has a completed wait's `ROLE.seen` mark there, and any
+existing events file for that role can be appended to.
 Exit 1 names the notice setting that needs attention. Exit 2 names a settings
 file or validation problem. The check leaves the pass folder untouched and
 omits setting values from its output.

@@ -66,9 +66,11 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
     fs::write(pass.join("fixture-overseer.urgent"), "00:00 notice\n").unwrap();
     fs::create_dir(pass.join("fixture-overseer.events")).unwrap();
     check(&fixture, 1, "pass_dir has no known role");
-    fs::write(pass.join("writer.events"), "00:00 fixture event\n").unwrap();
+    fs::write(pass.join("writer.seen"), "0\n").unwrap();
     check(&fixture, 1, "overseer_role is not known");
-    fs::write(pass.join("fixture-overseer.lock"), "").unwrap();
+    fs::write(pass.join("fixture-overseer.seen"), "0\n").unwrap();
+    check(&fixture, 1, "pass_dir cannot be written");
+    fs::remove_dir(pass.join("fixture-overseer.events")).unwrap();
     check(&fixture, 0, "ready");
 
     fs::rename(&file, config.join("owner-web.toml")).unwrap();
@@ -81,6 +83,54 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(output.stdout, b"pg-owner-web ready\n");
+}
+
+/// The setup command applies the service's proxy identity check before reporting readiness.
+#[test]
+fn owner_web_setup_rejects_the_service_user_as_proxy() {
+    let fixture = Fixture::new();
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    let text = settings(&fixture).replace("proxy_uid = 4000000", &format!("proxy_uid = {uid}"));
+    fs::write(fixture.config.join("owner-web.toml"), text).unwrap();
+    check(
+        &fixture,
+        2,
+        "proxy_uid is the user of this service; name the user of the proxy",
+    );
+}
+
+/// Probe directory search and append permissions without modifying the destination.
+#[test]
+fn owner_web_setup_checks_pass_permissions() {
+    // SAFETY: geteuid has no preconditions. Root can bypass the fixture's permissions.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fixture = Fixture::new();
+    let pass = fixture.home.join("pass");
+    let events = pass.join("overseer.events");
+    fs::create_dir(&pass).unwrap();
+    fs::write(
+        fixture.config.join("owner-web.toml"),
+        format!("pass_dir = {pass:?}\n{}", settings(&fixture)),
+    )
+    .unwrap();
+    let open = fs::metadata(&pass).unwrap().permissions();
+    fs::set_permissions(&pass, fs::Permissions::from_mode(0o600)).unwrap();
+    check(&fixture, 1, "pass_dir does not exist or cannot be read");
+    fs::set_permissions(&pass, open.clone()).unwrap();
+    fs::write(pass.join("overseer.seen"), "0\n").unwrap();
+    fs::write(&events, "00:00 fixture event\n").unwrap();
+    fs::set_permissions(&events, fs::Permissions::from_mode(0o400)).unwrap();
+    check(&fixture, 1, "pass_dir cannot be written");
+    fs::set_permissions(&events, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut closed = open.clone();
+    closed.set_readonly(true);
+    fs::set_permissions(&pass, closed).unwrap();
+    check(&fixture, 1, "pass_dir cannot be written");
+    fs::set_permissions(&pass, open).unwrap();
+    check(&fixture, 0, "ready");
 }
 
 /// A settings error names the file or setting without quoting supplied values.

@@ -16,11 +16,11 @@ Show when the owner's write service has settings that can address a session. Con
 
 ## Decision sources
 
-`owner_web/mod.rs::start` supplies the default pass folder for delivery. `pass/folder.rs::Folder::knows` defines when delivery recognizes a role. The installed unit invokes `plangraph owner serve` with its default settings path.
+`owner_web/serve.rs::start` supplies the default pass folder for delivery. The installed unit invokes `plangraph owner serve` with its default settings path. `pass/wait.rs::wait` writes the completed wait's seen mark.
 
 ## State and ownership
 
-The probe reads the explicit `pass_dir` and the configured or default `overseer_role`. Its ordered results are unset folder, missing or unreadable folder, no known role, unknown overseer role, and ready. It reads directory entries and uses the same file predicate as delivery. The service logs the startup result and transitions after each round. Setup prints one line under `pg-owner-web` with the status or a settings error. The probe has no stored state.
+The probe reads the explicit `pass_dir` and the configured or default `overseer_role`. It checks folder access and recognizes roles by a regular seen mark from a completed wait. Ready also requires append access to the overseer's events file if present. The service logs the startup result and transitions after each round. Setup prints one line under `pg-owner-web` with the status or a settings error. The probe has no stored state.
 
 ## Call paths
 
@@ -29,13 +29,14 @@ The probe reads the explicit `pass_dir` and the configured or default `overseer_
 
 ## Reuse
 
-Keep the service's fallback folder and use the installed settings path, config validation and `Folder::knows` in both callers.
+Keep the service's fallback folder and share the installed settings path, config validation and readiness probe between the callers. Delivery continues using `Folder::knows` for routing.
 
 ## Tests
 
-- X1. E2, changed. cargo target setup_components::owner_web::owner_web_setup_checks_notice_destination_without_writing. Asserts B1's five outcomes, effective config root and unchanged filesystem.
-- X2. E2, changed. cargo target setup_components::owner_web::owner_web_setup_reports_settings_errors_without_values. Asserts B1's file and validation errors without disclosure.
+- X1. E2, changed. The setup destination and permissions tests assert B1's readiness outcomes, effective config root and unchanged filesystem. The fallback delivery test checks that a delivered answer leaves readiness unchanged until the overseer waits.
+- X2. E2, changed. The setup settings and proxy tests assert B1's file and validation errors without disclosure.
 - X3. E1, changed. cargo target owner_web::notice::owner_web_saves_with_each_notice_destination. Asserts B2's durable Keeper save through the service socket with no role, an unknown overseer, and a known overseer.
+- X4. E1, changed. The service stderr tests assert B3 with a usable default folder and after the overseer completes a wait.
 
 ## Non-goals
 
@@ -45,5 +46,6 @@ Delivery routing, the waiter, and the ledger and seen mark formats are outside t
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E2 | Setup reports the relevant setting or ready without writes or value disclosure. | X1 X2 |
+| B1 | E2 | Setup reports the relevant setting, or ready, while leaving the files untouched and omitting setting values. | X1 X2 |
 | B2 | E1 | The service saves answers in all three folder states. | X3 |
+| B3 | E1 | The service names an unset setting even when delivery uses the default folder, and logs each readiness transition once. | X4 |
