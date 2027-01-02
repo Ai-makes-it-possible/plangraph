@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(check_stored(dir.path(), &head), Ok(()));
         store_review(dir.path(), &head, "base", "run-2", 12.0).unwrap();
         let error = check_stored(dir.path(), &head).unwrap_err();
-        assert!(error.contains("no green test run") && error.contains("--then-tests"));
+        assert!(error.contains("no green test run") && error.contains("plangraph fast-checks"));
         discard(dir.path(), &head).unwrap();
         assert!(load(dir.path(), &head).unwrap().is_none());
     }
