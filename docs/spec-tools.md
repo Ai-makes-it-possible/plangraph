@@ -172,3 +172,5 @@ Run the same query before and after switching the serving build.
 ```sh
 pg ready --all --json | jq '[.items[] | select(.kind == "lane")] | length'
 ```
+
+A Keeper row with an invalid key, state or dependency does not stop the report. It appears as a finding with reason `invalid_keeper_row` and the row's key; only a duplicate row is refused.

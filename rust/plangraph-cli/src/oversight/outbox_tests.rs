@@ -116,6 +116,41 @@ fn a_hundred_lines_of_two_checks_and_two_roles_go_as_two_messages() {
 }
 
 #[test]
+fn two_failed_units_of_one_owner_are_each_named_in_the_message_that_records_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let urgent = file(&store, "units.failed", "overseer", 2, NOW - 60);
+    let (sends, _) = run(&store, &urgent, NOW, Ok(()));
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    for line in &urgent {
+        assert!(sends[0].1.contains(&line.id), "{}", sends[0].1);
+        assert!(sends[0].1.contains(&line.summary), "{}", sends[0].1);
+    }
+    assert!(owed(&store).is_empty(), "both lines have their receipt");
+}
+
+#[test]
+fn groups_that_do_not_fit_are_counted_and_the_message_is_never_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let mut urgent = Vec::new();
+    for check in [
+        "a.check", "b.check", "c.check", "d.check", "e.check", "f.check",
+    ] {
+        urgent.extend(file(&store, check, "overseer", 4, NOW - 60));
+    }
+    let (sends, _) = run(&store, &urgent, NOW, Ok(()));
+    let message = &sends[0].1;
+    assert!(message.chars().count() <= MESSAGE_CHARS, "{message}");
+    assert!(
+        message.contains("f.check"),
+        "the last check is not cut off: {message}"
+    );
+    assert!(message.contains("lines, oldest"), "{message}");
+    assert!(owed(&store).is_empty());
+}
+
+#[test]
 fn a_line_older_than_a_day_is_counted_and_not_sent() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path());

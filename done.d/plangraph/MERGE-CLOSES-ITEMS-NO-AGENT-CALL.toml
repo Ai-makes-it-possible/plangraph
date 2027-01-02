@@ -1,0 +1,36 @@
+item = "plangraph:MERGE-CLOSES-ITEMS-NO-AGENT-CALL"
+
+[[point]]
+text = "By test: after a fixture merge, items in open, claimed and in_review named by Plan-Item trailers are done with merge evidence, claim and lease cleared, with no router principal"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/scheduled_tests.rs::scheduled_pass_closes_merged_items_and_records_the_deployment_as_a_duty"
+
+[[point]]
+text = "a Plan-Item-Part key stays open"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/scheduled_tests.rs::scheduled_pass_closes_merged_items_and_records_the_deployment_as_a_duty"
+
+[[point]]
+text = "a sensitive key is listed"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/scheduled_tests.rs::scheduled_pass_closes_merged_items_and_records_the_deployment_as_a_duty"
+
+[[point]]
+text = "Live: 30 minutes after a batch merge on main no item named by its trailers is open, claimed or in_review"
+state = "live"
+proof = "thirty minutes after a batch merge on main no item named by its trailers is open, claimed or in_review"
+
+[[point]]
+text = "the timer is active on the keeper host"
+state = "live"
+proof = "the timer is active on the keeper host"
+
+[[point]]
+text = "the count of merged-but-not-done items is printed by one command and is 0"
+state = "live"
+proof = "the count of merged-but-not-done items is printed by one command and is 0"
+
+[[point]]
+text = "Merged, CI green, review ACCEPT"
+state = "live"
+proof = "merge, CI and review ACCEPT on the pull request"

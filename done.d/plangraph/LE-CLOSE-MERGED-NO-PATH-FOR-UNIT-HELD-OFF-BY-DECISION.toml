@@ -1,0 +1,21 @@
+item = "plangraph:LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION"
+
+[[point]]
+text = "By test: the verified hold lookup for a unit that a decision holds off reads valid, absent and wrong-unit hold rows (rust/plangraph-cli/src/keeper_policy/deploy_hold.rs)"
+state = "proved"
+proof = "rust/plangraph-cli/tests/keeper_deploy_hold.rs::decision_hold_binds_exact_pair_and_never_proves_live"
+
+[[point]]
+text = "D-7457: holds do not matter for merge-to-done"
+state = "proved"
+proof = "rust/plangraph-cli/tests/keeper_deploy_hold.rs::a_decision_hold_does_not_clear_the_merge_close_gate"
+
+[[point]]
+text = "an item whose diff ships a held unit closes at the merge like any other"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/scheduled_tests.rs::scheduled_pass_closes_merged_items_and_records_the_deployment_as_a_duty"
+
+[[point]]
+text = "the recorded hold with item, unit and D-id, and its Live check, moved to plangraph:SETTLEMENT-HOLDS-AND-UNIT-LIVE-STATE with this item's history (PR #1678)"
+state = "live"
+proof = "the Keeper item plangraph:SETTLEMENT-HOLDS-AND-UNIT-LIVE-STATE, created 2027-01-01, carries the recorded hold and its Live check with the history of PR 1678"
