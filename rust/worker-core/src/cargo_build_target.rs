@@ -132,10 +132,12 @@ fn invalid_pin() -> io::Error {
 /// Export the pinned build paths for a native child which invokes Cargo directly.
 pub fn pinned_environment(pin: &Placement) -> io::Result<[(&'static str, String); 4]> {
     let target = pin.primary.to_str().ok_or_else(invalid_pin)?;
+    let [first, second, third] = crate::cargo_caller_env::target_vars(&pin.primary)
+        .map(|(key, _)| (key, String::from(target)));
     Ok([
-        ("CARGO_TARGET_DIR", target.into()),
-        ("CARGO_BUILD_BUILD_DIR", target.into()),
-        ("PLANGRAPH_CARGO_TARGET_DIR", target.into()),
+        first,
+        second,
+        third,
         (
             PIN_ENV,
             serde_json::to_string(pin).map_err(io::Error::other)?,

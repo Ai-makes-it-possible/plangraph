@@ -62,6 +62,12 @@ pub(super) fn check() {
         dead_path.exists() && running_path.exists(),
         "recent targets stay"
     );
+    let two_hours = SystemTime::now() + Duration::from_secs(2 * 3600);
+    sweep_at_for_tests(&primary, Some(&state), true, two_hours, &mut report).unwrap();
+    assert!(
+        dead_path.exists(),
+        "a known terminal run keeps its resumable target"
+    );
     sweep_at_for_tests(&primary, Some(&state), false, day(1), &mut report).unwrap();
     assert!(dead_path.exists() && receipt.exists());
     sweep_at_for_tests(&primary, Some(&state), true, day(1), &mut report).unwrap();
@@ -91,4 +97,19 @@ pub(super) fn check() {
         "an idle target of a now-terminal run goes: {report:?}"
     );
     assert!(live.path.exists(), "a held target is never removed");
+
+    // One unreadable owner file skips its own target, not the cleanup of the others.
+    let broken = acquire_run_target(&primary, "run-broken", u64::MAX).unwrap();
+    let late = acquire_run_target(&primary, "run-late", u64::MAX).unwrap();
+    let (broken_path, late_path) = (broken.path.clone(), late.path.clone());
+    drop(broken);
+    drop(late);
+    fs::write(broken_path.join(".pg-writer-owner"), "not a run id").unwrap();
+    let dir = state.join("runs/run-late");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("record.json"), r#"{"status":"failed"}"#).unwrap();
+    sweep_at_for_tests(&primary, Some(&state), true, day(6), &mut report)
+        .expect("a bad owner file is skipped");
+    assert!(broken_path.exists(), "a target with a bad owner stays");
+    assert!(!late_path.exists(), "the other idle target still goes");
 }

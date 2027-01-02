@@ -17,7 +17,7 @@ imported timing report is outside this admission check.
 
 The three Temporal CLI consumers share a SHA-pinned cache action keyed by OS, architecture and CLI version; cache misses retain the archive SHA-256 check and retry downloads across a six-minute window.
 
-Native fast checks run `pg-policy --fast-check --base REV` through Cargo.
+Native fast checks run `pg-policy --fast-check --base REV` through Cargo. Its target folder comes from the one builder (`cargo_caller_env::set_target`).
 Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.

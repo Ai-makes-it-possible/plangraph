@@ -156,32 +156,51 @@ impl RustBuild {
             .collect()
     }
 
-    /// Emit host build settings, including the admitted shared target in a hand-writer checkout.
+    /// Emit host build settings and the admitted Cargo paths for a writer checkout.
     pub fn env_for_directory(
         &self,
         home: &std::path::Path,
         primary: Option<&std::path::Path>,
         effective: &BTreeMap<String, String>,
-        sample: impl FnOnce(&std::path::Path) -> std::io::Result<crate::disk_runtime::DiskSpace>,
+        sample: impl Fn(&std::path::Path) -> std::io::Result<crate::disk_runtime::DiskSpace>,
     ) -> std::io::Result<Vec<String>> {
         #[cfg(target_os = "linux")]
-        if let Some(placement) =
-            crate::cargo_build_target::hand_writer_target(home, effective, sample)?
         {
-            let primary = placement.primary.as_path();
-            let value = primary
-                .to_str()
-                .filter(|value| !value.chars().any(char::is_control))
-                .ok_or_else(|| {
-                    std::io::Error::other("disk_low: shared Cargo target cannot be exported")
-                })?;
-            let mut lines = self.env_lines(Some(primary));
-            lines.push(format!("CARGO_TARGET_DIR={value}"));
-            lines.push(format!("CARGO_BUILD_BUILD_DIR={value}"));
-            return Ok(lines);
+            // The live free-space floor applies to an inherited slot as well as to the shared target.
+            let admitted = crate::cargo_build_target::hand_writer_target(home, effective, &sample)?;
+            let mut inherited = None;
+            if let Some(pin) = crate::cargo_build_target::inherited_pin()? {
+                pin.revalidate()?;
+                if let Some((target, _)) = crate::cargo_pool::inherited_writer_slot(&pin.primary)? {
+                    crate::disk_pressure::admit()?;
+                    admit_inherited_drive(&target, &sample)?;
+                    inherited = Some((pin.primary, target));
+                }
+            }
+            let placement =
+                inherited.or_else(|| admitted.map(|pin| (pin.primary.clone(), pin.primary)));
+            if let Some((primary, target)) = placement {
+                let value = target
+                    .to_str()
+                    .filter(|value| !value.chars().any(char::is_control))
+                    .ok_or_else(|| {
+                        std::io::Error::other("disk_low: shared Cargo target cannot be exported")
+                    })?;
+                let mut lines = self.env_lines(Some(&primary));
+                lines.push(format!("CARGO_TARGET_DIR={value}"));
+                lines.push(format!("CARGO_BUILD_BUILD_DIR={value}"));
+                // The cap of the host reaches every check of the clone.
+                if let Some(cap) = effective
+                    .get("PLANGRAPH_CARGO_TARGET_CAP_GB")
+                    .filter(|cap| cap.chars().all(|c| c.is_ascii_digit()))
+                {
+                    lines.push(format!("PLANGRAPH_CARGO_TARGET_CAP_GB={cap}"));
+                }
+                return Ok(lines);
+            }
         }
         #[cfg(not(target_os = "linux"))]
-        let _ = (home, effective, sample);
+        let _ = (home, effective, &sample);
         Ok(self.env_lines(primary))
     }
 
@@ -244,4 +263,58 @@ pub fn configure_policy_probe(command: &mut Command) {
     }
     // Cargo can retain a failed rustc -vV probe after the wrapper environment changes.
     command.env("CARGO_CACHE_RUSTC_INFO", "0");
+}
+
+/// The live free-space floor applies to the drive of an inherited writer slot, not only to the
+/// drive the host would choose now.
+#[cfg(target_os = "linux")]
+fn admit_inherited_drive(
+    target: &std::path::Path,
+    sample: impl FnOnce(&std::path::Path) -> std::io::Result<crate::disk_runtime::DiskSpace>,
+) -> std::io::Result<()> {
+    let space = sample(target)
+        .and_then(crate::disk_runtime::DiskSpace::validate)
+        .map_err(|error| {
+            std::io::Error::other(format!(
+                "disk_low: cannot read the drive of writer slot {}: {error}",
+                target.display()
+            ))
+        })?;
+    if space.free < crate::work_disks::MIN_FREE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::StorageFull,
+            format!(
+                "disk_low: the drive of writer slot {} has {} bytes free",
+                target.display(),
+                space.free
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod inherited_drive_tests {
+    use super::admit_inherited_drive;
+    use crate::disk_runtime::DiskSpace;
+    use std::path::Path;
+
+    #[test]
+    fn a_full_drive_does_not_hand_out_its_inherited_slot() {
+        let target = Path::new("/srv/fixture/pool/run-hand-x");
+        let sample = |free| {
+            move |path: &Path| {
+                assert_eq!(path, target);
+                Ok(DiskSpace {
+                    free,
+                    total: 100 << 30,
+                })
+            }
+        };
+        let full = admit_inherited_drive(target, sample(1 << 30)).expect_err("full drive");
+        assert!(full.to_string().starts_with("disk_low:"), "{full}");
+        assert!(admit_inherited_drive(target, sample(80 << 30)).is_ok());
+        let unreadable = admit_inherited_drive(target, |_| Err(std::io::Error::other("gone")));
+        assert!(unreadable.is_err(), "an unreadable drive is not admitted");
+    }
 }

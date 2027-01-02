@@ -1,8 +1,9 @@
 //! Explicit foreground and user-unit launch for hand-started train jobs.
 use pg_spawnd::external_run::Registered;
 use pg_worker_core::{
-    cargo_build_target::{self, Placement, PIN_ENV},
-    cargo_cache,
+    cargo_build_target,
+    cargo_caller_env::Caller,
+    cargo_run_target::WriterSlot,
     priority::{self, Class},
     writer_publish::{self, WRITER_MODEL, WRITER_RUN_ID},
 };
@@ -16,15 +17,26 @@ use std::{
 
 const USAGE: &str = "Usage: pg-spawnd hand-run [--writer-model MODEL] [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
 
-fn writer_target(cwd: &Path) -> Result<(PathBuf, Placement), String> {
-    let pin = cargo_build_target::resolve_child().map_err(|e| e.to_string())?;
-    let target = cargo_cache::require_writer_target(
-        cwd,
-        env::var_os("CARGO_TARGET_DIR").as_deref(),
-        &pin.primary,
-    )
-    .map_err(|error| error.to_string())?;
-    Ok((target, pin))
+fn writer_target(cwd: &Path, command: &mut Command, args: &[String]) -> Result<WriterSlot, String> {
+    let state = crate::state::resolve_state(None, |key| env::var_os(key))?;
+    let lease = WriterSlot::acquire(cwd, &state, env::var_os("CARGO_TARGET_DIR").as_deref())
+        .map_err(|error| error.to_string())?;
+    lease
+        .configure(command, Caller::HandClone, args)
+        .map_err(|error| error.to_string())?;
+    Ok(lease)
+}
+
+/// The arguments of a `cargo` command, which the build decision reads; any other program has none.
+fn cargo_args<'a>(program: &str, args: &'a [String]) -> &'a [String] {
+    if Path::new(program)
+        .file_name()
+        .is_some_and(|name| name == "cargo")
+    {
+        args
+    } else {
+        &[]
+    }
 }
 
 fn status_code(status: ExitStatus) -> i32 {
@@ -56,26 +68,21 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
     match options {
         [] => {
             verify_writer_launch(&cwd, model)?;
-            let (target, pin) = writer_target(&cwd)?;
-            let _lease = cargo_cache::build_writer_lease(&pin, &target)
-                .map_err(|error| error.to_string())?;
             let mut child = Command::new(program);
-            let encoded = serde_json::to_string(&pin).map_err(|e| e.to_string())?;
-            child
-                .args(&command[1..])
-                .env("CARGO_TARGET_DIR", &target)
-                .env("CARGO_BUILD_BUILD_DIR", &target)
-                .env(PIN_ENV, encoded);
-            pin.revalidate().map_err(|e| e.to_string())?;
-            run_registered(&mut child, "implement", model)
+            child.args(&command[1..]);
+            let lease = writer_target(&cwd, &mut child, cargo_args(program, &command[1..]))?;
+            run_registered(&mut child, "implement", model, Some(&lease))
                 .map(status_code)
                 .map_err(|error| format!("hand-run {program}: {error}"))
         }
-        [review] if review == "--review" => {
-            run_registered(Command::new(program).args(&command[1..]), "review", None)
-                .map(status_code)
-                .map_err(|error| format!("hand-run {program}: {error}"))
-        }
+        [review] if review == "--review" => run_registered(
+            Command::new(program).args(&command[1..]),
+            "review",
+            None,
+            None,
+        )
+        .map(status_code)
+        .map_err(|error| format!("hand-run {program}: {error}")),
         [child, result, review] if child == "--unit-child" => run_unit_child(
             &cwd,
             Path::new(result),
@@ -118,10 +125,16 @@ fn start_unit(
     command: &[String],
     model: Option<&str>,
 ) -> Result<i32, String> {
-    if review.is_none() {
+    let pin = if review.is_none() {
         verify_writer_launch(cwd, model)?;
-    }
-    let target = review.is_none().then(|| writer_target(cwd)).transpose()?;
+        let state = crate::state::resolve_state(None, |key| env::var_os(key))?;
+        Some(
+            WriterSlot::validate(cwd, &state, env::var_os("CARGO_TARGET_DIR").as_deref())
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
     let tools = crate::native_writer_tools::snapshot(false)?;
     let path = tools["tool_path"]
         .as_str()
@@ -150,21 +163,27 @@ fn start_unit(
         "XDG_STATE_HOME",
         "PLANGRAPH_HOST",
         "PLANGRAPH_SPAWN_ITEM",
+        "PLANGRAPH_CARGO_TARGET_CAP_GB",
     ] {
         if let Ok(value) = env::var(key) {
             unit_command.arg(format!("--setenv={key}={value}"));
         }
     }
-    if let Some((target, pin)) = target {
-        pin.revalidate().map_err(|e| e.to_string())?;
-        let encoded = serde_json::to_string(&pin).map_err(|e| e.to_string())?;
-        unit_command
-            .arg(format!("--setenv=CARGO_TARGET_DIR={}", target.display()))
-            .arg(format!(
-                "--setenv=PLANGRAPH_CARGO_TARGET_DIR={}",
-                target.display()
-            ))
-            .arg(format!("--setenv={PIN_ENV}={encoded}"));
+    if let Some(pin) = &pin {
+        pin.revalidate().map_err(|error| error.to_string())?;
+        for key in [
+            cargo_build_target::BUILD_MOUNTS,
+            "PLANGRAPH_BUILD_DRIVE_POLICY",
+        ] {
+            if let Ok(value) = env::var(key) {
+                unit_command.arg(format!("--setenv={key}={value}"));
+            }
+        }
+        for (key, value) in
+            cargo_build_target::pinned_environment(pin).map_err(|error| error.to_string())?
+        {
+            unit_command.arg(format!("--setenv={key}={value}"));
+        }
     }
     unit_command.arg("--").arg(launcher).arg("hand-run");
     if let Some(model) = model.filter(|_| review.is_none()) {
@@ -195,37 +214,35 @@ fn run_unit_child(
     }
     let mut child = Command::new(&command[0]);
     child.args(&command[1..]);
-    let target = review.is_none().then(|| writer_target(cwd)).transpose()?;
-    let _lease = target
-        .as_ref()
-        .map(|(target, pin)| cargo_cache::build_writer_lease(pin, target))
-        .transpose()
-        .map_err(|error| error.to_string())?;
-    if let Some((target, pin)) = target {
-        child
-            .env("CARGO_TARGET_DIR", &target)
-            .env("CARGO_BUILD_BUILD_DIR", &target);
-        pin.revalidate().map_err(|e| e.to_string())?;
-    }
     let started = chrono::Utc::now();
-    let (rc, failure) = match run_registered(
-        &mut child,
-        if review.is_some() {
-            "review"
-        } else {
-            "implement"
-        },
-        model.filter(|_| review.is_none()),
-    ) {
-        Ok(status) => (status_code(status), None),
-        Err(error) => {
-            let rc = if error.kind() == io::ErrorKind::NotFound {
+    let mut launch = || {
+        let lease = review
+            .is_none()
+            .then(|| writer_target(cwd, &mut child, cargo_args(&command[0], &command[1..])))
+            .transpose()
+            .map_err(|error| (2, error))?;
+        run_registered(
+            &mut child,
+            if review.is_some() {
+                "review"
+            } else {
+                "implement"
+            },
+            model.filter(|_| review.is_none()),
+            lease.as_ref(),
+        )
+        .map_err(|error| {
+            let code = if error.kind() == io::ErrorKind::NotFound {
                 127
             } else {
                 126
             };
-            (rc, Some(error.kind()))
-        }
+            (code, format!("spawn_error={}", error.kind()))
+        })
+    };
+    let (rc, failure) = match launch() {
+        Ok(status) => (status_code(status), None),
+        Err((code, error)) => (code, Some(error)),
     };
     let review_status = review
         .map(|file| {
@@ -240,7 +257,7 @@ fn run_unit_child(
     let mut row = format!("START {}\n", started.to_rfc3339());
     if stuck {
         let error = failure
-            .map(|kind| format!(" spawn_error={kind}"))
+            .map(|error| format!(" {}", error.replace(['\r', '\n'], " ")))
             .unwrap_or_default();
         let alert = format!("ALERT stuck-work rc={rc}{review_status}{error}");
         eprintln!("{alert}");
@@ -273,6 +290,7 @@ fn run_registered(
     command: &mut Command,
     role: &str,
     model: Option<&str>,
+    lease: Option<&WriterSlot>,
 ) -> io::Result<ExitStatus> {
     let state =
         crate::state::resolve_state(None, |key| env::var_os(key)).map_err(io::Error::other)?;
@@ -288,8 +306,15 @@ fn run_registered(
         json!({
             "run_kind":"external-harness", "host":host, "role":role, "harness":harness,
             "item_key":env::var("PLANGRAPH_SPAWN_ITEM").ok(), "model":model,
+            "repo":lease.map(WriterSlot::checkout),
         }),
     )?;
+    if let Some(lease) = lease {
+        if let Err(error) = lease.track_owner(lifecycle.id()) {
+            lifecycle.finish("failed", 126, Some("cargo_binding_failed"))?;
+            return Err(error);
+        }
+    }
     command.env_remove(WRITER_MODEL).env_remove(WRITER_RUN_ID);
     priority::apply(command, Class::AGENT);
     if let Some(model) = model {

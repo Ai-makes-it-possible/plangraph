@@ -452,15 +452,20 @@ fn execute(args: &[String]) -> Result<()> {
                 serde_json::Value::Null,
             );
         }
-        let target = match std::env::var_os(LEASED_SLOT_ENV) {
-            Some(named) => Held::inherited(&pin.primary, Path::new(&named))?,
-            None => Held::leased(resolve_cargo_target(
-                &root,
-                &pin.primary,
-                &format!("fast-checks {}", &head[..12]),
-                wait,
-                &mount,
-            )?),
+        let named = std::env::var_os(LEASED_SLOT_ENV);
+        let writer = Held::from_writer(&pin.primary, named.as_deref().map(Path::new))?;
+        let target = match writer {
+            Some(writer) => writer,
+            None => match named {
+                Some(named) => Held::inherited(&pin.primary, Path::new(&named))?,
+                None => Held::leased(resolve_cargo_target(
+                    &root,
+                    &pin.primary,
+                    &format!("fast-checks {}", &head[..12]),
+                    wait,
+                    &mount,
+                )?),
+            },
         };
         if report_lease {
             readiness::phase(

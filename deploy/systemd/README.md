@@ -252,6 +252,8 @@ runs one cache-only reaper pass and then samples the mounts again. The pass
 can remove Cargo targets from verified inactive run worktrees and
 private run pools. It removes a reclaimed private run target's lease receipt
 while holding the target lease.
+Routine Cargo pool cleanup keeps a known terminal run's idle target for 24
+hours, with the existing cancellation exception.
 The same pass also inspects Cargo targets in finished hand-writer clones.
 Those targets start in report-only mode and use the sweep timer's
 `hand-writer-reaper.env` settings. The release log samples proposals in

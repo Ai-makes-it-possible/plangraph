@@ -9,13 +9,11 @@ pub(super) fn configure_build(
     pin: &Placement,
     target: &Path,
 ) -> Result<(), String> {
-    command
-        .env(
-            PIN_ENV,
-            serde_json::to_string(pin).map_err(|error| error.to_string())?,
-        )
-        .env("CARGO_TARGET_DIR", target)
-        .env("CARGO_BUILD_BUILD_DIR", target);
+    command.env(
+        PIN_ENV,
+        serde_json::to_string(pin).map_err(|error| error.to_string())?,
+    );
+    cargo_pool::configure_writer_slot(command, target);
     Ok(())
 }
 
@@ -130,7 +128,8 @@ impl Host {
     /// Apply the writer's target and shared build settings to a direct Cargo command.
     pub(super) fn apply_cargo_build(&self, command: &mut Command) -> Result<(), String> {
         let pin = self.apply_cargo_target(command)?;
-        configure_writer_mode(command, &pin)
+        let slot = &self.cargo_slot(&pin)?.path;
+        configure_writer_mode(command, &pin, slot)
     }
 
     /// Configure a direct Cargo command after preparing its reserved slot.
@@ -138,7 +137,7 @@ impl Host {
         let pin = self.cargo_build()?;
         let target = self.prepare_turn_target(&pin)?;
         configure_build(command, &pin, target)?;
-        configure_writer_mode(command, &pin)?;
+        configure_writer_mode(command, &pin, target)?;
         Ok(target)
     }
 
@@ -264,15 +263,21 @@ fn prepare_directory(checkout: &Path, pin: &Placement, path: &Path) -> std::io::
 }
 
 /// Apply the writer build profile to a configured slot.
-fn configure_writer_mode(command: &mut Command, pin: &Placement) -> Result<(), String> {
-    cargo_pool::configure_build_command(
+fn configure_writer_mode(
+    command: &mut Command,
+    pin: &Placement,
+    target: &Path,
+) -> Result<(), String> {
+    let running = cargo_pool::busy_slots(&pin.primary).map_err(|error| error.to_string())?;
+    pg_worker_core::cargo_caller_env::apply(
         command,
-        &pin.primary,
-        cargo_pool::host_cores(),
-        None,
-        pg_worker_core::rust_build::BuildMode::Writer,
-    )
-    .map_err(|error| error.to_string())
+        pg_worker_core::cargo_caller_env::Caller::SpawnerRun,
+        &[],
+        target,
+        running,
+    )?;
+    pg_worker_core::priority::apply(command, pg_worker_core::priority::Class::BUILD);
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -458,6 +463,9 @@ mod tests {
                 .get_envs()
                 .any(|(key, value)| key == name && value == Some(a.as_os_str())));
         }
+        assert!(checks
+            .get_envs()
+            .any(|(key, value)| key == cargo_pool::WRITER_SLOT_ENV && value.is_some()));
         assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_none());
         drop(first);
         assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_some());

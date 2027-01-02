@@ -377,11 +377,10 @@ fn observe(
             Some(target) => tempfile::tempdir_in(target),
             None => tempfile::tempdir(),
         }?;
-        match child("cargo", path, &receipt.cwd, env)
-            .args(&receipt.argv[1..])
-            .env("CARGO_TARGET_DIR", target.path())
-            .output()
-        {
+        let mut replay = child("cargo", path, &receipt.cwd, env);
+        replay.args(&receipt.argv[1..]);
+        pg_worker_core::cargo_caller_env::set_target(&mut replay, target.path());
+        match replay.output() {
             Ok(output) => {
                 let original = receipt.original.failed_test.as_ref();
                 result = parse(sha, path, &receipt.cwd, cargo, &output, original);

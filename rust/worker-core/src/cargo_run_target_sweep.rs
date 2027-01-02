@@ -8,6 +8,8 @@ enum Sweep<'a> {
         state: &'a Path,
         apply: bool,
         now: SystemTime,
+        /// Bytes to free from the oldest finished targets regardless of their idle grace.
+        need: Option<u64>,
     },
     #[cfg(target_os = "linux")]
     Pressure(&'a crate::automatic_reap::Cleanup<'a>),
@@ -57,9 +59,46 @@ fn sweep_at(
     report: &mut Report,
 ) -> io::Result<u64> {
     match state {
-        Some(state) => sweep(primary, Sweep::Idle { state, apply, now }, report),
+        Some(state) => sweep(
+            primary,
+            Sweep::Idle {
+                state,
+                apply,
+                now,
+                need: None,
+            },
+            report,
+        ),
         None => Ok(0),
     }
+}
+
+/// Keep the private targets of finished runs within `budget` bytes: the oldest finished targets
+/// with no lease and no live owner go first, whatever their idle grace. Returns the bytes freed.
+pub fn trim_run_targets(
+    primary: &Path,
+    state: Option<&Path>,
+    apply: bool,
+    budget: u64,
+    report: &mut Report,
+) -> io::Result<u64> {
+    let Some(state) = state else {
+        return Ok(0);
+    };
+    let total: u64 = run_targets(primary)
+        .iter()
+        .map(|dir| slot_size(dir).unwrap_or(0))
+        .sum();
+    let Some(need) = total.checked_sub(budget).filter(|need| *need > 0) else {
+        return Ok(0);
+    };
+    let scope = Sweep::Idle {
+        state,
+        apply,
+        now: SystemTime::now(),
+        need: Some(need),
+    };
+    sweep(primary, scope, report)
 }
 
 /// Reclaim an owned, tagged target under pressure without waiting for idle grace.
@@ -76,7 +115,21 @@ pub(crate) fn sweep_run_targets_under_pressure(
 fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u64> {
     let root = cargo_pool::pool_root(primary)?;
     let mut targets = run_targets(primary);
+    let need = match scope {
+        Sweep::Idle { need, .. } => need,
+        #[cfg(target_os = "linux")]
+        Sweep::Pressure(_) => None,
+    };
     match scope {
+        Sweep::Idle { need: Some(_), .. } => {
+            let stamp = |dir: &PathBuf| {
+                fs::metadata(dir.join(STAMP))
+                    .or_else(|_| fs::metadata(dir))
+                    .and_then(|meta| meta.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH)
+            };
+            targets.sort_by_key(stamp);
+        }
         Sweep::Idle { .. } => targets.extend(seed_scratch_dirs(&root)),
         #[cfg(target_os = "linux")]
         Sweep::Pressure(cleanup) if !targets.is_empty() => {
@@ -87,10 +140,20 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
     }
     let mut freed = 0u64;
     for dir in targets {
-        let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+        if need.is_some_and(|need| freed >= need) {
+            break;
+        }
+        let Some(target_name) = dir.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        let idle = match scope {
+        let owner_id = || -> io::Result<String> {
+            #[cfg(target_os = "linux")]
+            if let Some(bound) = bound_owner(&dir)? {
+                return Ok(bound);
+            }
+            Ok(target_name.to_owned())
+        };
+        let (name, idle) = match scope {
             Sweep::Idle { state, now, .. } => {
                 let Some(lock) = try_exclusive_lease(&dir)? else {
                     report.skipped.push(format!("{} (busy)", dir.display()));
@@ -101,23 +164,38 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                     .and_then(|meta| meta.modified())
                     .unwrap_or(now);
                 let age = now.duration_since(stamp).unwrap_or_default();
-                let cancelled = age < TERMINAL_GRACE && sweep_runs::cancelled_target(state, name);
+                let name = match owner_id() {
+                    Ok(name) => name,
+                    Err(error) => {
+                        report
+                            .skipped
+                            .push(format!("{} (owner unreadable: {error})", dir.display()));
+                        continue;
+                    }
+                };
+                let cancelled = age < TERMINAL_GRACE && sweep_runs::cancelled_target(state, &name);
                 if age < MISSING_GRACE && !cancelled {
                     report
                         .skipped
                         .push(format!("{} (idle grace)", dir.display()));
                     continue;
                 }
-                Some((lock, age, cancelled))
+                (name, Some((lock, age, cancelled)))
             }
             #[cfg(target_os = "linux")]
             Sweep::Pressure(cleanup) => {
                 cleanup.check_time()?;
-                None
+                match owner_id() {
+                    Ok(name) => (name, None),
+                    Err(error) => {
+                        crate::automatic_reap::keep(report, &dir, error);
+                        continue;
+                    }
+                }
             }
         };
         let policy = Policy::load()?;
-        let owner = match scope.owner(name, &policy) {
+        let owner = match scope.owner(&name, &policy) {
             Ok(owner) => owner,
             Err(error) => {
                 #[cfg(target_os = "linux")]
@@ -140,6 +218,12 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                 } else {
                     MISSING_GRACE
                 };
+                if need.is_some() && !owner.known {
+                    report
+                        .skipped
+                        .push(format!("{} (no recorded owner)", dir.display()));
+                    continue;
+                }
                 if age < grace && !cancelled {
                     report
                         .skipped
@@ -165,8 +249,9 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                         &repo,
                         Some(&receipt),
                         || {
-                            let fresh = pressure_owner(scope.owner(name, &policy)?)?;
-                            if fresh == repo {
+                            let current = owner_id()?;
+                            let fresh = pressure_owner(scope.owner(&current, &policy)?)?;
+                            if current == name && fresh == repo {
                                 Ok(())
                             } else {
                                 Err(io::Error::other("run target owner changed"))

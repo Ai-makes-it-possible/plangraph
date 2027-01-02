@@ -117,6 +117,7 @@ pub mod publication_gate;
 pub mod pytest_postgres;
 #[cfg(target_os = "linux")]
 pub use proc_mounts::filesystem_type_at;
+pub mod cargo_caller_env;
 pub mod readiness_receipt;
 #[cfg(unix)]
 mod reap_journal;
