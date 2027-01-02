@@ -131,6 +131,10 @@ fn run() -> i32 {
     if args.first().map(String::as_str) == Some("bench-fetch") {
         return plangraph_cli::bench_fetch::cli(&args[1..]);
     }
+    #[cfg(target_os = "linux")]
+    if args.first().map(String::as_str) == Some("build-cache-experiment") {
+        return plangraph_cli::build_cache_experiment::cli(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("route-shadow") {
         return plangraph_cli::route_shadow::cli(&args[1..]);
     }

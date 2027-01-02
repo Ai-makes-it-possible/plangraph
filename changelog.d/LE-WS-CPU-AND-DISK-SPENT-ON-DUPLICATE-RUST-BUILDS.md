@@ -1,0 +1,1 @@
+`plangraph build-cache-experiment` compares Rust build configurations on one host (cold and warm `cargo test --no-run --locked` per variant, alternating order, wall and CPU seconds, target bytes, cache counters, lock wait, test counts) and reports which variant, if any, meets the 30 percent adoption threshold with identical test results. It is report-only.
