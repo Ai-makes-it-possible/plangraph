@@ -1,6 +1,6 @@
 //! A landing delivers an item only when its proof file covers every done point.
 use super::{harness::Harness, json, trailers::git, Python};
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_with;
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -66,9 +66,14 @@ fn item(key: &str) -> Value {
 
 #[test]
 fn an_unproved_point_keeps_the_item_open_and_a_complete_item_closes() {
-    let Some(py) = interpreter_for(
+    let Some(py) = interpreter_with(
         module_path!(),
         "an_unproved_point_keeps_the_item_open_and_a_complete_item_closes",
+        |child| {
+            let policy = crate::test_python::cargo_binary("plangraph")
+                .expect("build the checkout's plangraph binary for the Keeper proof fixture");
+            child.env("PG_KEEPER_POLICY_BIN", std::path::absolute(policy).unwrap());
+        },
     ) else {
         return;
     };
